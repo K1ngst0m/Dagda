@@ -143,6 +143,7 @@ impl Game {
             ("quest", ptr(0x57f28c), 0x2100),
             ("navi", self.map_ptr, 0x20648),
             ("navowner", ptr(0x587f28), 0x100),
+            ("worldpos", ptr(0x581288), 0x120),
             ("save", self.save_ptr, 0x724),
             ("play", ptr(0x57f69c), 0x5900),
         ] {
@@ -279,11 +280,13 @@ impl Game {
                     last.id != info.id
                         || last.section != info.section
                         || last.goal != info.goal
+                        || last.world.as_ref().map(|w| &w.area)
+                            != info.world.as_ref().map(|w| &w.area)
                         || last.floor != info.floor
                         || last.rooms != info.rooms
                 }) {
                     self.area = info.name(mem);
-                    if self.atlas.as_ref().is_none_or(|a| a.id != info.id) {
+                    if info.world.is_none() && self.atlas.as_ref().is_none_or(|a| a.id != info.id) {
                         self.atlas = sys
                             .title
                             .as_ref()

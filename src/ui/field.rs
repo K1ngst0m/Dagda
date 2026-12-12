@@ -130,7 +130,7 @@ impl Ui {
                 h: 192,
                 cx: map.x,
                 cy: map.y,
-                zoom: if map.world.is_some() { 1. } else { 1.22 },
+                zoom: if map.world.is_some() { 1. } else { 0.84 },
             }
         };
         let Plane { l, t, w, h, .. } = view;
@@ -211,6 +211,8 @@ impl Ui {
                     [x - r, y - r, size, size],
                     match marker.kind {
                         7001..=7005 => 0x39baff,
+                        7012 => 0x38e292,
+                        7013 => 0xff2336,
                         7015 | 7108 => 0x54e294,
                         7006..=7018 => 0xffce2a,
                         7130 => 0xe9344f,
@@ -220,8 +222,14 @@ impl Ui {
                 );
             }
         }
-        if let Some(region) = map.world.as_ref().filter(|r| r.names && big) {
-            let mut occupied = vec![];
+        if let Some(region) = map.world.as_ref().filter(|r| r.names) {
+            let (px, py) = view.screen(map.x, map.y);
+            let mut occupied = vec![(px - 16, py - 16, px + 16, py + 16)];
+            let (font, height, advance, gap) = if big {
+                (21, 29, 13, 16)
+            } else {
+                (15, 21, 9, 13)
+            };
             for mark in &map.markers {
                 let (x, y) = view.screen(mark.x, mark.y);
                 let radius = if mark.kind == 7122 { 22 } else { 12 };
@@ -236,30 +244,30 @@ impl Ui {
                 if !view.contains(x, y, 12) || name.is_empty() {
                     continue;
                 }
-                let width = (name.chars().count() as i32 * 13 + 18).clamp(68, 224);
+                let width = (name.chars().count() as i32 * advance + 12).clamp(46, 224);
                 let left = x - width / 2;
                 let Some((left, top)) = [
-                    (left, y - 45),
-                    (left, y + 16),
-                    (x + 16, y - 14),
-                    (x - width - 16, y - 14),
-                    (left, y - 54),
+                    (left, y - gap - height),
+                    (left, y + gap),
+                    (x + gap, y - height / 2),
+                    (x - width - gap, y - height / 2),
+                    (left, y - height - 25),
                     (left, y + 25),
                 ]
                 .into_iter()
                 .map(|(lx, ty)| (lx.clamp(l, l + w - width), ty))
                 .find(|&(x, y)| {
                     y >= t
-                        && y + 29 <= t + h
+                        && y + height <= t + h
                         && !occupied
                             .iter()
-                            .any(|&(a, b, c, d)| x < c && x + width > a && y < d && y + 29 > b)
+                            .any(|&(a, b, c, d)| x < c && x + width > a && y < d && y + height > b)
                 }) else {
                     continue;
                 };
-                occupied.push((left, top, left + width, top + 29));
-                self.shade(left, top, width, 29, BG, 214);
-                self.center(left + 3, top + 21, width - 6, 21., LIGHT, name);
+                occupied.push((left, top, left + width, top + height));
+                self.shade(left, top, width, height, BG, 214);
+                self.center(left + 3, top + font, width - 6, font as f32, LIGHT, name);
             }
         }
         let (x, y) = view.screen(map.x, map.y);

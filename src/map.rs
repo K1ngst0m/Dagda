@@ -169,6 +169,48 @@ fn region(mem: &Memory, bank: u32, sprite: u16) -> Option<(i32, i32, i32, i32)> 
         half(&rect, 6) as i32,
     ))
 }
+// Field actors use signed world coordinates and the section's map
+// origin. Each 1000 world units spans one 24-pixel atlas cell.
+fn actor_point(origin: i32, world: i16) -> i32 {
+    (origin as f32 + 0.024 * world as f32) as i32
+}
+fn actors(m: &Memory, base: u32, id: u32, floor: i8, out: &mut Vec<Marker>) {
+    let Some(slots) = words::<644>(m, base + 0x164) else {
+        return;
+    };
+    for (i, slot) in slots[2..].chunks_exact(16).enumerate() {
+        if u32::from(half(slot, 0)) != id || slot[3] == 0 || slot[6] as i8 != floor {
+            continue;
+        }
+        let section = u32::from(slot[2]);
+        if section >= 96 {
+            continue;
+        }
+        let Some(origin) = words::<8>(m, base + 0x148c + section * 8) else {
+            continue;
+        };
+        let (ox, oy) = (word(&origin, 0) as i32, word(&origin, 4) as i32);
+        if ox.unsigned_abs() > 65536 || oy.unsigned_abs() > 65536 {
+            continue;
+        }
+        out.push(Marker {
+            index: i as u8,
+            cat: slot[4],
+            kind: 7013,
+            sprite: region(m, 11, 7013),
+            x: actor_point(ox, half(slot, 8) as i16),
+            y: actor_point(oy, half(slot, 10) as i16),
+        });
+    }
+}
+#[cfg(test)]
+mod actor_tests {
+    #[test]
+    fn location_uses_signed_xz_and_the_section_origin() {
+        assert_eq!(super::actor_point(234, 810), 253);
+        assert_eq!(super::actor_point(168, -2056), 118);
+    }
+}
 impl Map {
     pub fn read(m: &Memory, base: u32) -> Option<Self> {
         if !(0x100000..0x40000000).contains(&base) {
@@ -181,7 +223,12 @@ impl Map {
         let offset = if alt { 0x3c } else { 12 };
         let display = word(&owner, 40);
         let is_region = (101..=103).contains(&display);
-        let offset = if is_region { 0x30 } else { offset };
+        let traveling = is_region && word(&owner, 12) == display && !alt && !goal;
+        let offset = if is_region && !traveling {
+            0x30
+        } else {
+            offset
+        };
         let id = if is_region {
             display
         } else {
@@ -190,7 +237,7 @@ impl Map {
         let section = word(&owner, offset + 4);
         let cat = word(&owner, offset + 8) as u8;
         let world = if is_region {
-            Some(crate::region::Region::read(m, id)?)
+            Some(crate::region::Region::read(m, id, base)?)
         } else {
             None
         };
@@ -278,6 +325,9 @@ impl Map {
                 y,
             });
         }
+        if !is_region {
+            actors(m, base, id, floor, &mut markers);
+        }
         for i in 0..cells {
             let addr = base + 0x84f8 + 48 * i;
             let state = m.plain_read32(addr)?;
@@ -287,7 +337,9 @@ impl Map {
             let data = words::<8>(m, addr + 12)?;
             explored.insert(((state >> 16) as u8, float(&data, 0)?, float(&data, 4)?));
         }
-        let (x, y) = if is_region && goal {
+        let (x, y) = if traveling && id == 101 {
+            crate::region::position(m)?
+        } else if is_region && goal {
             markers
                 .iter()
                 .find(|m| m.kind == 7122)
@@ -327,6 +379,9 @@ impl Map {
                         return name.to_owned();
                     }
                 }
+            }
+            if !self.goal && !world.area.is_empty() {
+                return world.area.clone();
             }
             return place(m, self.id as u16, self.section as u16);
         }

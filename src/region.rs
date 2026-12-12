@@ -1,10 +1,11 @@
 //! Region maps have a separate atlas and discovery bits in the save.
 //! Local floor cells may still belong to the previous map during a switch.
 use crate::data::{table, text};
-use crate::game::words;
+use crate::game::{word, words};
 use zakuro_core::memory::Memory;
 #[derive(Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Region {
+    pub area: String,
     pub names: bool,
     pub visible: Vec<(i32, i32)>,
     pub locations: Vec<(u8, u8, String)>,
@@ -21,8 +22,20 @@ fn cells(id: u32, d: &[u8]) -> Vec<(i32, i32)> {
         .map(|i| (((i % cols) * 64) as i32, ((i / cols) * 64) as i32))
         .collect()
 }
+// Tokyo uses a world-space projection, separate from the local room
+// origins. The two scale factors are the f32 constants in the mapper.
+fn tokyo(x: f32, z: f32) -> Option<(i32, i32)> {
+    let u = (x + 25400.) * f32::from_bits(0x3c8b05b8);
+    let v = (z + 16400.) * f32::from_bits(0x3c8a55a6);
+    (u.abs() < 65536. && v.abs() < 65536.).then_some((u as i32, v as i32))
+}
+pub fn position(m: &Memory) -> Option<(i32, i32)> {
+    let actor = m.plain_read32(0x581288)?;
+    let pos = words::<12>(m, actor.checked_add(0x1c)?)?;
+    tokyo(f32::from_bits(word(&pos, 0)), f32::from_bits(word(&pos, 8)))
+}
 impl Region {
-    pub fn read(m: &Memory, id: u32) -> Option<Self> {
+    pub fn read(m: &Memory, id: u32, base: u32) -> Option<Self> {
         let save = m.plain_read32(0x57f69c)?;
         let names = m.plain_read32(save.checked_add(0x5384)?)? & 255 != 0;
         let visible = cells(id, &words::<24>(m, save.checked_add(0x4c24)?)?);
@@ -45,6 +58,7 @@ impl Region {
         }
         let layer = m.plain_read32(save.checked_add(0x5388)?)? as u8;
         Some(Self {
+            area: text(&words::<64>(m, base + 0x205ac)?),
             names,
             visible,
             locations,
@@ -63,6 +77,12 @@ impl Region {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn tokyo_travel() {
+        assert_eq!(super::tokyo(45., -3068.), Some((431, 225)));
+        assert_eq!(super::tokyo(-168.8, -4814.2), Some((428, 195)));
+        assert_eq!(super::tokyo(f32::NAN, 0.), None);
+    }
     #[test]
     fn discovery_bit_order() {
         let mut bits = [0u8; 24];
