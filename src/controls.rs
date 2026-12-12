@@ -31,6 +31,8 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
     if view.choice.is_some() {
         let gap = (432 / (view.count as i32).max(1)).min(64);
         (824, 316 - gap * view.count as i32 / 2, 394, gap)
+    } else if view.page == Page::Stats {
+        (747, 377, 310, 36)
     } else if view.page == Page::Whisper {
         teach_geometry(view.mode != 4)
     } else if matches!(view.page, Page::Difficulty | Page::Audio) {

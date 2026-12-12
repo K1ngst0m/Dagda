@@ -3,6 +3,11 @@ use crate::results::Summary;
 impl Ui {
     pub(super) fn results(&mut self, summary: &Summary, mask: u8, hover: Option<u8>) {
         match summary {
+            Summary::Points(total) => {
+                self.panel(728, 283, 422, 69);
+                self.label(752, 327, 28., LIGHT, true, "App Points", 268);
+                self.center(1010, 327, 129, 31., AQUA, &total.to_string());
+            }
             Summary::Stock(entries) => {
                 let rows = entries.len().div_ceil(4) as i32;
                 let h = (144 / rows.max(1)).min(75);
@@ -65,5 +70,66 @@ impl Ui {
             }
         }
         self.dialogue(mask, hover);
+    }
+}
+impl Ui {
+    pub(super) fn allocate(&mut self, game: &Game, hover: Option<u8>) {
+        use zakuro_core::services::hid::PadState as Pad;
+        let Some(s) = game.stats.as_ref() else { return };
+        if game.choices.is_some() {
+            return;
+        }
+        let (x, y, w, h) = crate::controls::geometry(game.view);
+        self.panel(x - 11, y - 121, w + 22, h * 5 + 136);
+        self.label(x + 7, y - 85, 24., AQUA, true, "Remaining", 165);
+        self.center(
+            x + 172,
+            y - 85,
+            116,
+            24.,
+            LIGHT,
+            &format!("{} / {}", s.remaining, s.total),
+        );
+        for (j, &(prev, cur)) in s.values.iter().enumerate() {
+            let idx = j as i32 - 2;
+            let top = y + if j < 2 { idx * 37 } else { idx * h };
+            let on = idx == i32::from(s.row);
+            let c = if j < 2 { AQUA } else { LIGHT };
+            if on {
+                self.cursor(x, top, w, h - 2)
+            } else {
+                self.rect(x, top, w, 1, RULE);
+            }
+            if hover.is_some_and(|a| i32::from(a) == idx) {
+                self.rect(x + w - 4, top, 4, h - 2, LIGHT);
+            }
+            let b = top + 26;
+            self.label(
+                x + 43,
+                b,
+                24.,
+                c,
+                true,
+                ["HP", "MP", "St", "Dx", "Ma", "Ag", "Lu"][j],
+                66,
+            );
+            self.center(x + 82, b, 77, 24., PALE, &prev.to_string());
+            self.center(x + 158, b, 41, 22., AQUA, ">");
+            self.center(
+                x + 197,
+                b,
+                91,
+                25.,
+                if cur > prev { 0xaafa52 } else { c },
+                &cur.to_string(),
+            );
+        }
+        if s.ready {
+            self.panel(705, 579, 534, 48);
+            self.label(719, 610, 22., LIGHT, false, &s.help.join(" "), 501);
+            self.panel(858, 642, 384, 59);
+            self.hint(869, 679, 164, Pad::B, "Reset", true);
+            self.hint(1055, 679, 173, Pad::A, "Allot", true);
+        }
     }
 }

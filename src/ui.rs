@@ -784,6 +784,7 @@ impl Ui {
         match game.view.page {
             Page::Name => self.name_form(game, hover),
             Page::Whisper => self.whisper(game, hover),
+            Page::Stats => self.allocate(game, hover),
             Page::Dialogue => {
                 if let Some(summary) = &game.results {
                     self.results(summary, game.view.mode, hover)
