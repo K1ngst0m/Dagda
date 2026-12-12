@@ -19,7 +19,7 @@ pub struct Whisper {
 impl Whisper {
     pub fn read(m: &Memory, p: u32) -> Option<Self> {
         let phase = m.plain_read32(p.checked_add(0x436c)?)?;
-        if !matches!(phase, 3..=5 | 100 | 101) {
+        if !matches!(phase, 3..=5 | 10 | 100 | 101) {
             return None;
         }
         let nth = m.plain_read32(p.checked_add(0x74c0)?)?;

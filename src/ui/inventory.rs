@@ -166,6 +166,45 @@ impl Ui {
             self.market(list, hover);
             return;
         }
+        if list.mode == crate::results::REPLACE {
+            let (x, y, w, h) = crate::controls::geometry(game.view);
+            let bottom = y + h * list.entries.len() as i32;
+            self.panel(x - 12, y - 56, w + 24, bottom - y + 66);
+            self.label(x + 9, y - 20, 27., AQUA, true, &list.heading, w - 16);
+            for (i, e) in list.entries.iter().enumerate() {
+                let top = y + i as i32 * h;
+                let new = i + 1 == list.entries.len() && !list.secondary.is_empty();
+                let active = game.view.ready && list.row as usize == i;
+                if active {
+                    self.cursor(x, top, w, h - 1)
+                } else {
+                    self.rect(x, top, w, 1, RULE)
+                }
+                if hover == Some(i as u8) {
+                    self.rect(x + w - 5, top, 4, h - 2, LIGHT)
+                }
+                if let Some(icon) = e.icon {
+                    self.element(icon, x + 18, top + 4, 23);
+                }
+                let color = if active || new { AQUA } else { LIGHT };
+                self.label(
+                    x + 39,
+                    top + 24,
+                    22.,
+                    color,
+                    true,
+                    &e.name,
+                    if new { 207 } else { 275 },
+                );
+                if new {
+                    self.label(x + 252, top + 23, 18., AQUA, true, "New", 63);
+                }
+                self.label(x + w - 86, top + 24, 21., PALE, true, &e.detail, 80);
+            }
+            self.floating_help(x - 12, bottom + 12, w + 24, &list.help);
+            self.footer(false, list.ready);
+            return;
+        }
         if list.mode == 110 {
             self.panel(44, 62, 524, 88);
             self.label(62, 96, 23., PALE, true, &list.secondary[0], 473);

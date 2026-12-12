@@ -117,6 +117,10 @@ impl Game {
             ("shoproots", 0x588c00, 0x500),
             ("whisper", ptr(0x588c54), 0x3000),
             ("results", ptr(0x588c44), 0x8000),
+            ("notes", ptr(0x57f244), 0x800),
+            ("howto", ptr(0x57f240), 0x478),
+            ("inbox", ptr(0x57f258), 0x1400),
+            ("records", ptr(0x57f278), 0x2000),
             ("uiroots", 0x57f000, 0x800),
             ("battle", ptr(0x573920), 0x14000),
             ("target", ptr(0x57a9a8), 0x2000),
@@ -317,9 +321,8 @@ impl Game {
             self.camp = camp;
         }
         if next.page == Page::Hidden {
-            if let Some(shop) = crate::shop::read(mem) {
-                self.install_list(Some(shop), &mut next, &mut changed);
-            }
+            let list = crate::results::replacement(mem).or_else(|| crate::shop::read(mem));
+            self.install_list(list, &mut next, &mut changed);
         }
         if matches!(next.page, Page::Hidden | Page::Battle) {
             if let Some((row, count)) = crate::menu::panel_cursor(mem) {
@@ -338,9 +341,20 @@ impl Game {
             changed |= self.help != help;
             self.help = help;
         }
-        let whisper = recent(self.seen_teach)
-            .then(|| crate::whisper::Whisper::read(mem, self.results_ptr))
-            .flatten();
+        let whisper = if recent(self.seen_teach) {
+            crate::whisper::Whisper::read(mem, self.results_ptr)
+        } else if next.page == Page::Hidden {
+            mem.plain_read32(crate::results::ROOT)
+                .filter(|&p| {
+                    p >= 0x100000
+                        && p < 0x40000000
+                        && mem.plain_read32(p + 0x4364) == Some(18)
+                        && mem.plain_read32(p + 0x436c) == Some(10)
+                })
+                .and_then(|p| crate::whisper::Whisper::read(mem, p))
+        } else {
+            None
+        };
         if let Some(w) = &whisper {
             next.page = Page::Whisper;
             next.ready = matches!(w.mode, 3 | 4);

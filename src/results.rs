@@ -162,3 +162,84 @@ impl Allocation {
         })
     }
 }
+
+pub const REPLACE: u8 = 140;
+
+/// While an inherited skill is being replaced the status widget holds a
+/// staged copy. The persistent demon still has the previous skills.
+pub fn replacement(m: &Memory) -> Option<crate::inventory::List> {
+    use crate::inventory::{base_cost, skill_cost, skill_icon, Entry, List};
+    let p = m
+        .plain_read32(ROOT)
+        .filter(|p| (0x100000..0x40000000).contains(p))?;
+    if m.plain_read32(p + 0x4364)? != 15 {
+        return None;
+    }
+    let phase = m.plain_read32(p + 0x436c)?;
+    if !matches!(phase, 3 | 6..=8) {
+        return None;
+    }
+    let index = m.plain_read32(p + 0x74c0)?;
+    if index >= 24 {
+        return None;
+    }
+    let id = m.plain_read32(p + 0x442c + index * 0x150)? as u8;
+    if id >= 24 {
+        return None;
+    }
+    let status = m.plain_read32(0x588fe8)?;
+    let s = words::<0x78>(m, status.checked_add(0x59c)?)?;
+    let count = word(&s, 0x6c);
+    let row = word(&s, 0x70);
+    if !(1..=9).contains(&count) || row >= count {
+        return None;
+    }
+    let mut entries = vec![];
+    for i in 0..count as usize {
+        let skill = if i == 8 {
+            0
+        } else {
+            crate::data::half(&s, i * 2)
+        };
+        let new = skill == 0;
+        let skill = if new {
+            crate::data::half(&s, 0x30)
+        } else {
+            skill
+        };
+        if skill == 0 || skill == 0xffff || (new && i + 1 != count as usize) {
+            return None;
+        }
+        let cost = match base_cost(m, skill) {
+            Some(0) => 0,
+            _ => skill_cost(m, id as i16, skill).unwrap_or_default(),
+        };
+        entries.push(Entry {
+            id: skill,
+            name: battle::skill_name(m, skill),
+            icon: skill_icon(m, skill),
+            detail: format!("{cost} MP"),
+        });
+    }
+    let pending = count == 9 || crate::data::half(&s, 2 * (count as usize - 1)) == 0;
+    Some(List {
+        mode: REPLACE,
+        heading: if pending {
+            "Select skill to forget"
+        } else {
+            "Skills"
+        }
+        .into(),
+        entries,
+        row: row as u8,
+        total: count as u16,
+        ready: phase == 6,
+        help: crate::menu::help(m),
+        secondary: if pending {
+            vec!["New skill".into()]
+        } else {
+            vec![]
+        },
+        ..Default::default()
+    })
+}
