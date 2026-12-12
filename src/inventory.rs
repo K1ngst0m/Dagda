@@ -310,6 +310,22 @@ pub fn base_cost(m: &Memory, id: u16) -> Option<u8> {
     Some(r[0x22])
 }
 
+pub const TERMINAL: u8 = 154;
+pub fn terminal(m: &Memory) -> Option<List> {
+    let p = m.plain_read32(0x56fd30)?;
+    let task = words::<20>(m, p)?;
+    if task[4] != 0 || word(&task, 0x10) != 4 || task[9] >= 22 {
+        return None;
+    }
+    // The terminal's unlocked destinations and the displayed commands have
+    // different orderings. Keep the command controller's cursor and order.
+    let mut list = sort_menu(m)?;
+    let origin = words::<60>(m, 0x56fd38 + u32::from(task[9]) * 60)?;
+    list.mode = TERMINAL;
+    list.heading = text(&origin[7..]);
+    Some(list)
+}
+
 pub fn sort_menu(m: &Memory) -> Option<List> {
     let ptr = m.plain_read32(0x57f280)?;
     let work = words::<0xb0>(m, ptr.checked_add(0x744)?)?;

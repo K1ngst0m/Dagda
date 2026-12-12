@@ -106,6 +106,8 @@ impl Game {
         let ptr = |x| mem.plain_read32(x).unwrap_or(0);
         for (tag, addr, size) in [
             ("help", ptr(0x57f0c8), 0x690),
+            ("tmnl", ptr(0x56fd30), 0x604),
+            ("terminals", 0x56fd38, 0x528),
             ("htext", ptr(ptr(0x57f0c8).wrapping_add(0x678)), 0x80),
             ("hcodes", ptr(ptr(ptr(0x57f0c8).wrapping_add(0x678))), 0x880),
             ("party", ptr(0x57f268), 0x2500),
@@ -338,7 +340,9 @@ impl Game {
             self.camp = camp;
         }
         if next.page == Page::Hidden {
-            let list = crate::results::replacement(mem).or_else(|| crate::shop::read(mem));
+            let list = crate::inventory::terminal(mem)
+                .or_else(|| crate::results::replacement(mem))
+                .or_else(|| crate::shop::read(mem));
             self.install_list(list, &mut next, &mut changed);
         }
         if matches!(next.page, Page::Hidden | Page::Battle) {

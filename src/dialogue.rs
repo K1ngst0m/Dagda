@@ -2,13 +2,14 @@
 //! narration can forbid auto-play and some transitions hide all prompts.
 use crate::game::words;
 use zakuro_core::{memory::Memory, services::hid::PadState as Pad};
-pub const COMMANDS: [(Pad, &str); 6] = [
+pub const COMMANDS: [(Pad, &str); 7] = [
     (Pad::L, "Auto"),
     (Pad::R, "Hide text"),
     (Pad::X, "FFWD"),
     (Pad::A, "Next"),
     (Pad::R, "Info"),
     (Pad::R, "Note"),
+    (Pad::X, "Skip"),
 ];
 pub const WIDTH: i32 = 157;
 pub fn top(mask: u8) -> i32 {
@@ -23,7 +24,7 @@ pub fn left(mask: u8) -> i32 {
     (if mask == 12 { 780 } else { 1260 }) - WIDTH * mask.count_ones() as i32
 }
 pub fn actions(mask: u8) -> impl Iterator<Item = (Pad, &'static str)> {
-    [0, 1, 2, 4, 5, 3]
+    [0, 1, 2, 4, 5, 3, 6]
         .into_iter()
         .filter_map(move |i| (mask & (1 << i) != 0).then_some(COMMANDS[i]))
 }
@@ -37,6 +38,9 @@ pub fn read(m: &Memory) -> Option<u8> {
 fn decode(b: &[u8; 60]) -> Option<u8> {
     if b[52] != 1 || b[55] != 0 {
         return None;
+    }
+    if b[12..16] == [3, 0, 0x24, 0] && b[20..24] == [18, 0, 0x51, 0] {
+        return Some(64);
     }
     // The quest screen groups both shoulder buttons into one action
     // and both face buttons into Next. Either shoulder toggles the page.

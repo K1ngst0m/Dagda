@@ -166,6 +166,44 @@ impl Ui {
             return;
         }
         let (x, y, w, h) = crate::controls::geometry(game.view);
+        if list.mode == crate::inventory::TERMINAL {
+            let height = list.entries.len() as i32 * h;
+            self.panel(x - 10, y - 61, w + 20, height + 74);
+            self.rect(x - 10, y - 61, w + 20, 2, RULE);
+            self.label(x + 9, y - 22, 27., AQUA, true, &list.heading, w - 87);
+            self.center(
+                x + w - 85,
+                y - 22,
+                82,
+                21.,
+                PALE,
+                &format!("{} / {}", list.start + u16::from(list.row) + 1, list.total),
+            );
+            for (i, e) in list.entries.iter().enumerate() {
+                let t = y + (i as i32) * h;
+                let selected = i == list.row as usize;
+                if selected {
+                    self.cursor(x, t, w, h - 2);
+                } else {
+                    self.rect(x, t, w, 1, RULE);
+                }
+                if hover == Some(i as u8) {
+                    self.rect(x - 4, t, 3, h - 2, LIGHT);
+                }
+                self.label(
+                    x + 40,
+                    t + 28,
+                    24.,
+                    if selected { AQUA } else { LIGHT },
+                    true,
+                    &e.name,
+                    w - 54,
+                );
+            }
+            self.floating_help(x - 10, y + height + 22, w + 20, &list.help);
+            self.footer(true, list.ready);
+            return;
+        }
         if (crate::shop::APPRAISE..=139).contains(&list.mode) {
             self.market(list, hover);
             return;

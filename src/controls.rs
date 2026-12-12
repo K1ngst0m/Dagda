@@ -38,6 +38,8 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
             316 - h / 2
         };
         (824, top, 394, gap)
+    } else if view.page == Page::List && view.mode == crate::inventory::TERMINAL {
+        (883, 161, 350, 42)
     } else if view.page == Page::List && view.mode == crate::results::REPLACE {
         (817, 134, 420, 33)
     } else if view.page == Page::List
