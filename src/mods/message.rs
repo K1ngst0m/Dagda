@@ -12,7 +12,7 @@ fn encode(s: &str) -> Result<Vec<u8>> {
         .map(|c| match c {
             ' ' => '\u{3000}',
             '!'..='~' => char::from_u32(c as u32 + 0xfee0).unwrap(),
-            c => c,
+            c => super::charset::encode(c),
         })
         .collect::<String>();
     let (bytes, _, bad) = SHIFT_JIS.encode(&wide);

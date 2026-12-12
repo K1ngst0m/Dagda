@@ -204,7 +204,7 @@ impl BitmapFont {
                     if bad || s.chars().count() != 1 {
                         return Some(());
                     }
-                    s.chars().next()?
+                    crate::mods::charset::decode(s.chars().next()?)
                 };
                 let g = id as usize;
                 let info = widths.get((g - start as usize) * 3..)?.get(..3)?;

@@ -8,7 +8,8 @@ pub fn half(s: &[u8], i: usize) -> u16 {
 }
 pub fn text(data: &[u8]) -> String {
     let end = data.iter().position(|&b| b == 0).unwrap_or(data.len());
-    let s = match std::str::from_utf8(&data[..end]) {
+    let utf8 = std::str::from_utf8(&data[..end]);
+    let s = match utf8 {
         Ok(valid) => std::borrow::Cow::Borrowed(valid),
         Err(_) => {
             encoding_rs::SHIFT_JIS
@@ -22,6 +23,7 @@ pub fn text(data: &[u8]) -> String {
         .map(|c| match c {
             '\u{3000}' => ' ',
             '\u{ff01}'..='\u{ff5e}' => char::from_u32(c as u32 - 0xfee0).unwrap(),
+            other if utf8.is_err() => crate::mods::charset::decode(other),
             other => other,
         })
         .collect::<String>()

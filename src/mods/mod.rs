@@ -1,6 +1,7 @@
 //! One immutable, per-launch content tree. User saves and installed packages
 //! stay outside this tree and are never renamed or overlaid by profiles.
 mod archive;
+pub(crate) mod charset;
 pub mod logic;
 mod message;
 mod model;
@@ -47,6 +48,7 @@ struct Manifest {
     #[serde(default)]
     messages: Vec<Message>,
     battle_reward: Option<String>,
+    font: Option<charset::Typeface>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -101,6 +103,8 @@ impl Active {
         self.temp.as_ref().map(|v| v.path().to_path_buf())
     }
     pub fn load(options: &Options) -> Result<Self> {
+        charset::Codec::default().install();
+        let mut font_installed = false;
         let mut result = Self {
             temp: None,
             ui: BTreeMap::new(),
@@ -166,6 +170,29 @@ impl Active {
                 }
             }
             digest.update(Sha256::digest(&manifest));
+            if let Some(spec) = &m.font {
+                if font_installed {
+                    return Err("Only one text alphabet per profile".into());
+                }
+                let codec = charset::Codec::new(&spec.alphabet)?;
+                let bytes = local(&dir, &spec.file)?;
+                let font = ab_glyph::FontArc::try_from_vec(bytes)
+                    .map_err(|_| "Cannot decode package font")?;
+                for size in [9, 12, 14, 16] {
+                    let path = format!("font/TsukuMin_{size}_{size}.bcfnt");
+                    claim(
+                        &mut owners,
+                        format!("romfs/{}", path.to_ascii_lowercase()),
+                        &m,
+                    )?;
+                    content.insert(
+                        path.clone(),
+                        codec.rasterize(&font, original(&title, &path)?)?,
+                    );
+                }
+                codec.install();
+                font_installed = true;
+            }
             for (key, text) in &m.ui {
                 claim(&mut owners, format!("ui/{key}"), &m)?;
                 result.ui.insert(key.clone(), text.clone());
