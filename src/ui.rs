@@ -821,6 +821,17 @@ impl Ui {
                 if let Some(summary) = &game.results {
                     self.results(summary, game.view, hover)
                 } else {
+                    if game.dds_message {
+                        self.panel(236, 603, 808, 62);
+                        self.center(
+                            255,
+                            644,
+                            770,
+                            25.,
+                            AQUA,
+                            "DDS and StreetPass require Nintendo 3DS services.",
+                        );
+                    }
                     if game.settings.is_some() {
                         self.settings(game, None);
                     }

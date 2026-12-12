@@ -76,6 +76,7 @@ pub struct View {
 #[derive(Default)]
 pub struct Game {
     pub title_notice: Option<u8>,
+    pub dds_message: bool,
     pub name: Option<crate::name::Form>,
     pub(crate) save_ptr: u32,
     pub(crate) seen_title: u64,
@@ -453,8 +454,16 @@ impl Game {
         changed |= stats != self.stats;
         self.stats = stats;
         let choices = crate::menu::choices(mem);
+        // DDS is still under the Camp controller while the game explains
+        // the offline service. Let its message window own the action bar.
+        let dds = next.page == Page::Camp
+            && self.camp.as_ref().is_some_and(|c| {
+                c.group == 9
+                    && c.state == 70
+                    && c.entries.get(c.row as usize).is_some_and(|e| e.id == 51)
+            });
         let difficulty_message = next.page == Page::Difficulty && !next.ready;
-        if (matches!(next.page, Page::Hidden | Page::Battle) || difficulty_message)
+        if (matches!(next.page, Page::Hidden | Page::Battle) || difficulty_message || dds)
             && choices.is_none()
         {
             if let Some(mask) = crate::dialogue::read(mem)
@@ -475,7 +484,10 @@ impl Game {
             next.count = dialog.lines.len() as u8;
             next.choice = Some(dialog.row);
         }
+        changed |= self.dds_message != dds;
+        self.dds_message = dds;
         let results = (next.page == Page::Dialogue
+            && !dds
             && !difficulty_message
             && next.mode < crate::dialogue::TUTORIAL)
             .then(|| crate::results::Summary::read(mem))
