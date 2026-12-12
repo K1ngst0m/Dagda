@@ -18,7 +18,7 @@ pub const BATTLE_TUTORIAL: u8 = 0x81;
 pub const WIDTH: i32 = 157;
 pub fn top(mask: u8) -> i32 {
     // Quest updates use the entire top line for the request title.
-    if mask & 0x30 != 0 {
+    if mask == 8 || mask & 0x30 != 0 {
         656
     } else {
         6
@@ -61,6 +61,8 @@ fn decode(b: &[u8; 60]) -> Option<u8> {
         return match b[..4] {
             [21, 0, 0x2e, 0] => Some(8 | 16),
             [21, 0, 0x2f, 0] => Some(8 | 32),
+            // A single-sheet request (e.g. Unseal the Ark) has no tab.
+            [18, 0, 0x51, 0] => Some(8),
             _ => None,
         };
     }
@@ -105,6 +107,10 @@ mod tests {
         );
         b[2] = 47;
         assert_eq!(actions(decode(&b).unwrap()).next(), Some((Pad::R, "Note")));
+        b[..4].copy_from_slice(&[18, 0, 0x51, 0]);
+        let next = decode(&b).unwrap();
+        assert_eq!(actions(next).collect::<Vec<_>>(), [(Pad::A, "Next")]);
+        assert_eq!(top(next), 656);
         b[16] = 2;
         assert_eq!(decode(&b), None);
     }
