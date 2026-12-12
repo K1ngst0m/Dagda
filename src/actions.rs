@@ -20,7 +20,7 @@ fn decode(slots: &[u8; 60]) -> u16 {
     }
     mask
 }
-const COMMANDS: [(usize, u32, Pad, &str); 14] = [
+const COMMANDS: [(usize, u32, Pad, &str); 15] = [
     (1, 0x50006, Pad::R, "Auto"),
     (2, 0x40004, Pad::Y, "Analyze"),
     (3, 0x30003, Pad::X, "Effects"),
@@ -35,6 +35,7 @@ const COMMANDS: [(usize, u32, Pad, &str); 14] = [
     (1, 0x3b0006, Pad::R, "Hide text"),
     (3, 0x420003, Pad::X, "FFWD"),
     (5, 0x250001, Pad::A, "Next"),
+    (4, 0x2c0002, Pad::B, "Cancel"),
 ];
 pub const KEY_WIDTH: i32 = 150;
 pub fn enabled(v: View, key: Pad) -> bool {
@@ -43,10 +44,16 @@ pub fn enabled(v: View, key: Pad) -> bool {
         .enumerate()
         .any(|(i, (_, _, k, _))| v.shortcuts & (1 << i) != 0 && *k == key)
 }
+pub fn speaking(v: View) -> bool {
+    // Mode 29 is also used while executing ordinary skills. Enter the
+    // compact dialogue layout only when the message buttons are present.
+    v.page == Page::Battle
+        && (v.shortcuts & 0x3c00 != 0 || v.choice.is_some() && matches!(v.mode, 15 | 29))
+}
 pub fn actions(v: View) -> impl Iterator<Item = (i32, i32, Pad, &'static str)> {
     let units = v.page == Page::Units;
-    let talking = v.page == Page::Battle && v.mode == 29;
-    const TALK: &[usize] = &[10, 11, 12, 13, 9];
+    let talking = speaking(v);
+    const TALK: &[usize] = &[10, 11, 12, 13, 14, 9];
     const NORMAL: &[usize] = &[0, 1, 2, 3, 6, 4, 7, 8, 5, 9];
     let indices = if talking { TALK } else { NORMAL };
     let base = if talking {
@@ -90,6 +97,26 @@ pub fn actions(v: View) -> impl Iterator<Item = (i32, i32, Pad, &'static str)> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn spell_execution_is_not_negotiation() {
+        use crate::game::{Page, View};
+        let mut v = View {
+            page: Page::Battle,
+            mode: 29,
+            ..Default::default()
+        };
+        assert!(!super::speaking(v));
+        v.mode = 15;
+        v.choice = Some(0);
+        v.shortcuts = (1 << 11) | (1 << 14) | (1 << 9);
+        assert!(super::speaking(v));
+        assert_eq!(
+            super::actions(v)
+                .map(|(_, _, _, name)| name)
+                .collect::<Vec<_>>(),
+            ["Hide text", "Cancel", "OK"]
+        );
+    }
     #[test]
     fn action_slots_follow_ambush_auto_and_analyze() {
         let mut b = [0u8; 60];

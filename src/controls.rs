@@ -41,7 +41,7 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
         let gap = (432 / (view.count as i32).max(1)).min(64);
         // Leave the speaker's face above, and the subtitle box below.
         let h = gap * i32::from(view.count);
-        let top = if view.page == Page::Hidden || (view.page == Page::Battle && view.mode == 29) {
+        let top = if view.page == Page::Hidden || crate::actions::speaking(view) {
             502 - h
         } else {
             316 - h / 2
@@ -118,7 +118,7 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
     }
     if matches!(view.page, Page::Battle | Page::Units)
         && view.mode < crate::fusion::FIRST
-        && (view.choice.is_none() || view.page == Page::Battle && view.mode == 29)
+        && (view.choice.is_none() || crate::actions::speaking(view))
     {
         for (l, t, key, _) in crate::actions::actions(view) {
             if (l as f32..(l + crate::actions::KEY_WIDTH) as f32).contains(&x)
@@ -131,7 +131,7 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
                 });
             }
         }
-        if view.mode == 29 && view.choice.is_none() {
+        if crate::actions::speaking(view) && view.choice.is_none() {
             return None;
         }
         if view.count == 0 {

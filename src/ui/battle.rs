@@ -55,7 +55,8 @@ impl Ui {
         let Some(b) = game.battle.as_ref() else {
             return;
         };
-        if game.choices.is_some() && b.mode != 29 {
+        let speaking = crate::actions::speaking(game.view);
+        if game.choices.is_some() && !speaking {
             return;
         }
         let active = !b.rows.is_empty();
@@ -69,7 +70,7 @@ impl Ui {
         if b.mode == 2 {
             return;
         }
-        if b.mode == 29 {
+        if speaking {
             // Some negotiators lean into the left of the scene. Keep faces
             // and resource costs within the same top strip as the controls.
             for (i, (u, partner)) in b
@@ -111,7 +112,7 @@ impl Ui {
                 }
             }
             if let Some(u) = &b.partner {
-                self.shade(23, y, 271, 59, BG, 209);
+                self.shade(23, y, 271, 85, BG, 209);
                 self.label(35, y + 23, 18., AQUA, true, "Partner", 104);
                 self.label(142, y + 23, 21., LIGHT, true, &u.name, 144);
                 let hp = self.motion.value(u.id, 0, u.hp).min(u.max_hp as f32);
@@ -136,6 +137,31 @@ impl Ui {
                     },
                     56,
                 );
+                self.label(36, y + 75, 17., AQUA, true, "Assist", 64);
+                let pulse = self.motion.pulse();
+                for i in 0..8 {
+                    let lit = i < b.assist;
+                    let x = 106 + i32::from(i) * 17;
+                    for j in 0..13 {
+                        self.shade(
+                            x + (12 - j) / 3,
+                            y + 62 + j,
+                            14,
+                            1,
+                            if lit { 0x3edbff } else { 0x4e5262 },
+                            if b.assist == 8 {
+                                (170. + 85. * pulse) as u8
+                            } else if lit {
+                                255
+                            } else {
+                                136
+                            },
+                        );
+                    }
+                }
+                if b.assist == 8 {
+                    self.center(243, y + 75, 49, 18., LIGHT, "MAX");
+                }
                 if b.impacts[4] != 0 {
                     self.impact(u, y, b.impacts[4]);
                 }

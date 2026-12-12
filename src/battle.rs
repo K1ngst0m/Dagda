@@ -158,6 +158,7 @@ pub struct Battle {
     pub actor: u8,
     pub party: [Option<Unit>; 4],
     pub partner: Option<Unit>,
+    pub assist: u8,
     pub impacts: [i32; 5],
     pub rows: Vec<String>,
     pub icons: Vec<Option<u8>>,
@@ -209,12 +210,19 @@ impl Battle {
     pub fn visible(&self) -> bool {
         !self.rows.is_empty()
             || (self.party.iter().any(Option::is_some)
-                && matches!(self.mode, 1..=25 | 28..=32 | 34 | 41 | 45))
+                && matches!(self.mode, 1..=25 | 28..=32 | 34 | 40 | 41 | 45))
     }
     fn read_effects(&mut self, m: &Memory, save: u32) -> Option<()> {
         let hud = m.plain_read32(0x57a9c8)?;
         let fx = words::<0x158>(m, hud.checked_add(0x699c)?)?;
         self.partner = partner(m, save, half(&fx, 0x154));
+        // The partner controller counts lit segments separately from HP.
+        // The upper halfword is a transition code, including 11 on reset.
+        self.assist = m
+            .plain_read32(hud.checked_add(0x7460)?)
+            .map(|n| n as u16)
+            .filter(|&n| n <= 8)
+            .unwrap_or_default() as u8;
         for (i, unit) in self
             .party
             .iter()
