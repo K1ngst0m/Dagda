@@ -1,0 +1,688 @@
+use crate::{
+    preferences::{Direction, Menu, ACTIONS},
+    Result,
+};
+use sdl3::{
+    audio::{AudioFormat, AudioSpec, AudioStreamOwner},
+    event::{Event, WindowEvent},
+    gamepad::{Axis, Button, Gamepad},
+    keyboard::{Keycode, Scancode as Key},
+    mouse::MouseButton,
+    pixels::{Color, PixelFormat},
+    render::FRect,
+    render::{Texture, TextureCreator, WindowCanvas},
+    video::{FullscreenType, WindowContext},
+    EventPump, GamepadSubsystem, VideoSubsystem,
+};
+use std::time::{Duration, Instant};
+use zakuro_core::{
+    kernel::thread::CPU_CLOCK_HZ,
+    services::{
+        hid::{InputState, PadState as Pad},
+        keyboard::Request,
+    },
+    AUDIO_SAMPLE_RATE, CYCLES_PER_FRAME,
+};
+
+const STEP: Duration = Duration::from_nanos(CYCLES_PER_FRAME * 1_000_000_000 / CPU_CLOCK_HZ);
+
+fn open_sound(sdl: &sdl3::Sdl) -> Result<AudioStreamOwner> {
+    let spec = AudioSpec {
+        freq: Some(AUDIO_SAMPLE_RATE.round() as i32),
+        channels: Some(2),
+        format: Some(AudioFormat::s16_sys()),
+    };
+    let audio = sdl.audio()?;
+    let stream = audio
+        .open_playback_device(&spec)?
+        .open_device_stream(Some(&spec))?;
+    stream.resume()?;
+    Ok(stream)
+}
+
+fn viewport((out_w, out_h): (u32, u32), (w, h): (u32, u32)) -> FRect {
+    let k = (out_w as f32 / w as f32).min(out_h as f32 / h as f32);
+    let (w, h) = (w as f32 * k, h as f32 * k);
+    FRect::new((out_w as f32 - w) / 2., (out_h as f32 - h) / 2., w, h)
+}
+fn stick(x: f32, y: f32) -> (f32, f32) {
+    let len = x.hypot(y);
+    if len <= 0.18 {
+        return (0., 0.);
+    }
+    let gain = ((len.min(1.) - 0.18) / 0.82) / len;
+    (x * gain, y * gain)
+}
+
+pub struct Desktop {
+    pub canvas: WindowCanvas,
+    pub menu: Menu,
+    pub peek: bool,
+    pub typed: String,
+    naming: bool,
+    neutral: bool,
+    events: EventPump,
+    video: VideoSubsystem,
+    controllers: Option<GamepadSubsystem>,
+    pad: Option<Gamepad>,
+    sound: Option<AudioStreamOwner>,
+    deadline: Instant,
+    paused: bool,
+    focus: bool,
+    pub pointer: Option<(f32, f32)>,
+    pub clicked: bool,
+    pub text: Option<String>,
+    pub confirm_text: Option<usize>,
+    pub muted: bool,
+    pub fast: bool,
+    pub toggle_map: bool,
+    pub audio_frames: u64,
+    pub presented: u64,
+    pub input: InputState,
+    bounded: bool,
+    mouse_pulse: (Pad, u8),
+    overlay_revision: u64,
+    _sdl: sdl3::Sdl,
+}
+impl Desktop {
+    pub fn open(
+        prefs: &crate::preferences::Preferences,
+        data: &std::path::Path,
+        bounded: bool,
+    ) -> Result<Self> {
+        let fullscreen = prefs.fullscreen;
+        let sdl = sdl3::init()?;
+        let video = sdl.video()?;
+        let mut window = video
+            .window("SMT IV Apocalypse", 1280, 720)
+            .resizable()
+            .high_pixel_density()
+            .position_centered()
+            .build()?;
+        window.set_minimum_size(640, 360)?;
+        if fullscreen {
+            window.set_fullscreen(true)?
+        }
+        let canvas = window.into_canvas();
+        let sound = open_sound(&sdl)
+            .map_err(|e| log::warn!("Audio unavailable: {e}"))
+            .ok();
+        if let Some(stream) = &sound {
+            stream.set_gain(prefs.gain())?;
+        }
+        let controllers = sdl.gamepad().ok();
+        let events = sdl.event_pump()?;
+        let mut desktop = Self {
+            canvas,
+            menu: Menu::new(prefs.clone(), data.to_owned()),
+            peek: false,
+            typed: String::new(),
+            naming: false,
+            neutral: false,
+            events,
+            video,
+            controllers,
+            pad: None,
+            sound,
+            deadline: Instant::now(),
+            paused: false,
+            focus: true,
+            pointer: None,
+            clicked: false,
+            text: None,
+            confirm_text: None,
+            muted: prefs.mute,
+            fast: false,
+            toggle_map: false,
+            audio_frames: 0,
+            presented: 0,
+            input: InputState::default(),
+            bounded,
+            mouse_pulse: (Pad::empty(), 0),
+            overlay_revision: 0,
+            _sdl: sdl,
+        };
+        desktop.reconnect();
+        println!(
+            "desktop audio={} controller={} tick_hz={:.4}",
+            desktop.sound.is_some(),
+            desktop.pad.is_some(),
+            1. / STEP.as_secs_f64()
+        );
+        Ok(desktop)
+    }
+    fn reconnect(&mut self) {
+        if self.pad.as_ref().is_some_and(Gamepad::connected) {
+            return;
+        }
+        self.pad = self.controllers.as_ref().and_then(|c| {
+            c.gamepads()
+                .ok()?
+                .into_iter()
+                .find_map(|id| c.open(id).ok())
+        });
+    }
+    pub fn map_input(&mut self, open: bool) -> bool {
+        if !self.clicked {
+            return self.toggle_map;
+        }
+        let Some((x, y)) = self.pointer else {
+            return self.toggle_map;
+        };
+        if !open {
+            return self.toggle_map || (988.0..1252.0).contains(&x) && (78.0..352.0).contains(&y);
+        }
+        if (192.0..1086.0).contains(&x) && (588.0..648.0).contains(&y) {
+            let i = ((x - 192.0) / 149.0) as usize;
+            let key = [Pad::UP, Pad::DOWN, Pad::Y, Pad::X, Pad::A, Pad::B][i.min(5)];
+            self.mouse_pulse = (key, 3);
+            self.input.buttons |= key;
+        }
+        self.toggle_map
+    }
+    fn read_pad(&self) -> InputState {
+        let keyboard = self.events.keyboard_state();
+        let down = |key| {
+            keyboard.is_scancode_pressed(key)
+                && (!self.naming
+                    || matches!(
+                        key,
+                        Key::Up | Key::Down | Key::Left | Key::Right | Key::Escape | Key::Backspace
+                    ))
+        };
+        let mut buttons = Pad::empty();
+        for (i, (_, action, _, _)) in ACTIONS.iter().enumerate() {
+            if down(self.menu.keys[i]) {
+                buttons |= *action
+            }
+        }
+        for (key, button) in [
+            (Key::Space, Pad::A),
+            (Key::J, Pad::A),
+            (Key::Backspace, Pad::B),
+            (Key::K, Pad::B),
+            (Key::U, Pad::Y),
+            (Key::Z, Pad::ZL),
+            (Key::C, Pad::ZR),
+        ] {
+            if !self.menu.keys.contains(&key) && down(key) {
+                buttons |= button;
+            }
+        }
+        let mut left = stick(
+            (down(Key::D) as i8 - down(Key::A) as i8) as f32,
+            (down(Key::W) as i8 - down(Key::S) as i8) as f32,
+        );
+        let mut right = (0., 0.);
+        if let Some(p) = &self.pad {
+            for (i, (_, action, _, _)) in ACTIONS.iter().enumerate() {
+                if p.button(self.menu.buttons[i]) {
+                    buttons |= *action;
+                }
+            }
+            let axis = |a| p.axis(a) as f32 / 32768.;
+            if axis(Axis::TriggerLeft) > 0.5 {
+                buttons |= Pad::ZL
+            }
+            if axis(Axis::TriggerRight) > 0.5 {
+                buttons |= Pad::ZR
+            }
+            if left == (0., 0.) {
+                left = stick(axis(Axis::LeftX), -axis(Axis::LeftY))
+            }
+            right = stick(axis(Axis::RightX), -axis(Axis::RightY));
+        }
+        InputState {
+            buttons,
+            circle_x: left.0,
+            circle_y: left.1,
+            c_stick_x: right.0,
+            c_stick_y: right.1,
+            ..Default::default()
+        }
+    }
+    fn menu_event(&mut self, event: &Event) -> Result<bool> {
+        use Direction::*;
+        let (key, button) = match *event {
+            Event::KeyDown {
+                scancode,
+                repeat: false,
+                ..
+            } => (scancode, None),
+            Event::GamepadButtonDown { button, .. } => (None, Some(button)),
+            _ => (None, None),
+        };
+        if self.menu.listening {
+            self.menu.remap(key, button);
+            return Ok(false);
+        }
+        if key == Some(Key::F1) || button == Some(Button::LeftStick) {
+            self.menu.toggle();
+            self.mouse_pulse = (Pad::empty(), 0);
+            self.neutral = true;
+            self.paused = false;
+            return Ok(false);
+        }
+        let mut direction = match (key, button) {
+            (Some(Key::Up), _) | (_, Some(Button::DPadUp)) => Some(Up),
+            (Some(Key::Down), _) | (_, Some(Button::DPadDown)) => Some(Down),
+            (Some(Key::Left), _) | (_, Some(Button::DPadLeft)) => Some(Left),
+            (Some(Key::Right), _) | (_, Some(Button::DPadRight)) => Some(Right),
+            (Some(Key::Return), _) | (_, Some(Button::South)) => Some(Accept),
+            (Some(Key::Escape), _) | (_, Some(Button::East)) => Some(Back),
+            _ => None,
+        };
+        match *event {
+            Event::MouseWheel { y, .. } => direction = Some(if y > 0. { Up } else { Down }),
+            Event::MouseButtonDown {
+                mouse_btn: MouseButton::Right,
+                ..
+            } => direction = Some(Back),
+            Event::MouseMotion { x, y, .. }
+            | Event::MouseButtonDown {
+                mouse_btn: MouseButton::Left,
+                x,
+                y,
+                ..
+            } => {
+                let area = viewport(self.canvas.window().size(), (1280, 720));
+                let x = (x - area.x) * 1280. / area.w;
+                let y = (y - area.y) * 720. / area.h;
+                let n = self.menu.rows().len() as i32;
+                let h = if n > 10 { 38 } else { 49 };
+                let idx = (y as i32 - (377 - n * h / 2)).div_euclid(h);
+                if (305.0..973.0).contains(&x) && (0..n).contains(&idx) {
+                    if self.menu.row != idx as usize {
+                        self.menu.row = idx as usize;
+                        self.menu.touch();
+                    }
+                    if matches!(event, Event::MouseButtonDown { .. }) {
+                        direction = Some(
+                            if self.menu.page == crate::preferences::Page::Main
+                                && (2..=4).contains(&idx)
+                            {
+                                if x < 810. {
+                                    Left
+                                } else {
+                                    Right
+                                }
+                            } else {
+                                Accept
+                            },
+                        )
+                    }
+                }
+            }
+            _ => {}
+        }
+        if let Some(d) = direction {
+            let old = self.menu.prefs.fullscreen;
+            if self.menu.action(d) {
+                return Ok(true);
+            }
+            if old != self.menu.prefs.fullscreen {
+                self.canvas.window_mut().set_fullscreen(!old)?;
+            }
+            self.muted = self.menu.prefs.mute;
+            if let Some(stream) = &self.sound {
+                stream.set_gain(self.menu.prefs.gain())?;
+            }
+        }
+        Ok(false)
+    }
+    pub fn naming(&mut self, enabled: bool) {
+        if self.naming != enabled {
+            self.naming = enabled;
+            let text_input = self.video.text_input();
+            if enabled {
+                text_input.start(self.canvas.window())
+            } else {
+                text_input.stop(self.canvas.window())
+            }
+        }
+        self.typed.clear();
+    }
+    pub fn poll(&mut self, request: Option<&Request>) -> Result<bool> {
+        if let Some(r) = request {
+            if self.text.is_none() {
+                self.text = Some(r.text.clone());
+                self.video.text_input().start(self.canvas.window())
+            }
+        } else if self.text.take().is_some() {
+            self.video.text_input().stop(self.canvas.window())
+        }
+        self.confirm_text = None;
+        self.clicked = false;
+        self.toggle_map = false;
+        let mut extra = Pad::empty();
+        loop {
+            while let Some(event) = self.events.poll_event() {
+                let toggle = matches!(
+                    event,
+                    Event::KeyDown {
+                        scancode: Some(Key::F1),
+                        repeat: false,
+                        ..
+                    } | Event::GamepadButtonDown {
+                        button: Button::LeftStick,
+                        ..
+                    }
+                );
+                if request.is_none()
+                    && (self.menu.open || toggle)
+                    && matches!(
+                        event,
+                        Event::KeyDown { .. }
+                            | Event::GamepadButtonDown { .. }
+                            | Event::MouseWheel { .. }
+                            | Event::MouseMotion { .. }
+                            | Event::MouseButtonDown { .. }
+                    )
+                {
+                    if self.menu_event(&event)? {
+                        return Ok(false);
+                    }
+                    continue;
+                }
+                match event {
+                    Event::GamepadButtonDown {
+                        button: Button::RightStick,
+                        ..
+                    } => self.toggle_map = true,
+                    Event::Quit { .. }
+                    | Event::Window {
+                        win_event: WindowEvent::CloseRequested,
+                        ..
+                    } => return Ok(false),
+                    Event::Window {
+                        win_event: WindowEvent::FocusLost,
+                        ..
+                    } => self.focus = false,
+                    Event::Window {
+                        win_event: WindowEvent::FocusGained,
+                        ..
+                    } => self.focus = true,
+                    Event::GamepadAdded { .. } | Event::GamepadRemoved { .. } => self.reconnect(),
+                    Event::KeyDown {
+                        keycode: Some(key),
+                        repeat: false,
+                        ..
+                    } => match key {
+                        Keycode::M if self.text.is_none() && !self.naming => self.toggle_map = true,
+                        Keycode::Return if self.naming => self.typed.push('\n'),
+                        Keycode::F11 => {
+                            let window = self.canvas.window_mut();
+                            let target = window.fullscreen_state() == FullscreenType::Off;
+                            window.set_fullscreen(target)?;
+                            self.menu.prefs.fullscreen = target;
+                            self.menu.dirty = true;
+                            self.menu.flush();
+                        }
+                        Keycode::F9 => {
+                            self.muted = !self.muted;
+                            self.menu.prefs.mute = self.muted;
+                            self.menu.dirty = true;
+                            self.menu.flush();
+                            if let Some(stream) = &self.sound {
+                                stream.set_gain(self.menu.prefs.gain())?
+                            }
+                        }
+                        Keycode::F6 => self.paused = !self.paused,
+                        _ => {
+                            if let (Some(s), Some(req)) = (&mut self.text, request) {
+                                match key {
+                                    Keycode::Backspace => {
+                                        s.pop();
+                                    }
+                                    Keycode::Return if req.accepts(s) => {
+                                        self.confirm_text = req.buttons.len().checked_sub(1)
+                                    }
+                                    Keycode::Escape if req.buttons.len() > 1 => {
+                                        self.confirm_text = Some(0)
+                                    }
+                                    _ => {}
+                                }
+                            }
+                        }
+                    },
+                    Event::TextInput { text, .. } if self.naming && !self.menu.open => self
+                        .typed
+                        .extend(text.chars().filter(|v| !v.is_control()).take(8)),
+                    Event::TextInput { text, .. } => {
+                        if let (Some(s), Some(req)) = (&mut self.text, request) {
+                            for c in text.chars().filter(|c| !c.is_control()) {
+                                if s.encode_utf16().count() + c.len_utf16() <= req.max_length {
+                                    s.push(c)
+                                }
+                            }
+                        }
+                    }
+                    Event::MouseMotion { x, y, .. }
+                    | Event::MouseButtonDown {
+                        mouse_btn: MouseButton::Left,
+                        x,
+                        y,
+                        ..
+                    } => {
+                        let area = viewport(self.canvas.window().size(), (1280, 720));
+                        self.pointer =
+                            Some(((x - area.x) * 1280. / area.w, (y - area.y) * 720. / area.h));
+                        self.clicked |= matches!(event, Event::MouseButtonDown { .. });
+                    }
+                    Event::MouseButtonDown {
+                        mouse_btn: MouseButton::Right,
+                        ..
+                    } => extra |= Pad::B,
+                    Event::MouseWheel { y, .. } if y.abs() > 0.01 => {
+                        extra |= if y > 0. { Pad::UP } else { Pad::DOWN }
+                    }
+                    _ => {}
+                }
+            }
+            if !self.paused && (self.focus || self.bounded) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(30));
+            self.deadline = Instant::now();
+        }
+        self.input = if request.is_some() {
+            InputState::default()
+        } else {
+            self.read_pad()
+        };
+        if !extra.is_empty() {
+            self.mouse_pulse = (extra, 4)
+        }
+        if self.mouse_pulse.1 > 0 && request.is_none() {
+            self.input.buttons |= self.mouse_pulse.0;
+            self.mouse_pulse.1 -= 1;
+        }
+        if self.neutral {
+            self.neutral = self.menu.open || !self.input.buttons.is_empty();
+            self.input = InputState::default();
+            self.clicked = false;
+        }
+        self.peek = self.events.keyboard_state().is_scancode_pressed(Key::F2);
+        self.fast = !self.menu.open
+            && !self.naming
+            && self
+                .events
+                .keyboard_state()
+                .is_scancode_pressed(Key::LShift)
+            && request.is_none();
+        Ok(true)
+    }
+    pub fn push_audio(&mut self, samples: &[[i16; 2]]) -> Result<()> {
+        if let Some(stream) = &self.sound {
+            if !self.fast && stream.queued_bytes()? < (AUDIO_SAMPLE_RATE * 4. * 0.14) as i32 {
+                stream.put_data_i16(samples.as_flattened())?;
+                self.audio_frames += samples.len() as u64;
+            }
+        }
+        Ok(())
+    }
+    pub fn present<'a>(
+        &mut self,
+        creator: &'a TextureCreator<WindowContext>,
+        surface: &mut Option<Texture<'a>>,
+        overlay: &mut Option<Texture<'a>>,
+        ui: &crate::ui::Ui,
+        rgba: &[u8],
+        w: u32,
+        h: u32,
+        aspect: f32,
+    ) -> Result<()> {
+        if !rgba.is_empty() {
+            if surface.as_ref().is_none_or(|t| {
+                let q = t.query();
+                q.width != w || q.height != h
+            }) {
+                *surface = Some(creator.create_texture_streaming(PixelFormat::RGBA32, w, h)?);
+            }
+            surface
+                .as_mut()
+                .unwrap()
+                .update(None, rgba, w as usize * 4)?;
+        }
+        self.canvas.set_draw_color(Color::RGB(5, 9, 11));
+        self.canvas.clear();
+        let out = self.canvas.output_size()?;
+        let vp = viewport(out, (crate::ui::W, crate::ui::H));
+        if let Some(t) = surface.as_ref() {
+            let h = t.query().height;
+            let main = viewport(out, ((h as f32 * aspect).round() as u32, h));
+            self.canvas.copy(t, None, main)?;
+        }
+        if ui.active {
+            if overlay.is_none() {
+                let layer = creator.create_texture_streaming(
+                    PixelFormat::RGBA32,
+                    crate::ui::W,
+                    crate::ui::H,
+                )?;
+                // tiny-skia stores premultiplied RGBA. SDL's ordinary Blend would darken translucent edges twice.
+                let blended = unsafe {
+                    sdl3::sys::render::SDL_SetTextureBlendMode(
+                        layer.raw(),
+                        sdl3::sys::blendmode::SDL_BLENDMODE_BLEND_PREMULTIPLIED,
+                    )
+                };
+                if !blended {
+                    return Err(sdl3::get_error().into());
+                }
+                *overlay = Some(layer);
+            }
+            let layer = overlay.as_mut().unwrap();
+            if self.overlay_revision != ui.generation {
+                layer.update(None, ui.canvas.data(), crate::ui::W as usize * 4)?;
+                self.overlay_revision = ui.generation;
+            }
+            let (alpha, dy) = ui.presentation();
+            let a = (alpha * 255.).round() as u8;
+            layer.set_alpha_mod(a);
+            layer.set_color_mod(a, a, a);
+            let vp = FRect::new(vp.x, vp.y + dy * vp.h / crate::ui::H as f32, vp.w, vp.h);
+            self.canvas.copy(layer, None, vp)?;
+        }
+        self.canvas.present();
+        self.presented += 1;
+        Ok(())
+    }
+    pub fn pace(&mut self) {
+        self.deadline += STEP;
+        let now = Instant::now();
+        if self.fast || now.saturating_duration_since(self.deadline) > STEP * 3 {
+            self.deadline = now
+        } else if now < self.deadline {
+            std::thread::sleep(self.deadline - now)
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn analog_deadzone_and_diagonal() {
+        assert_eq!(stick(0.12, -0.09), (0., 0.));
+        let (x, y) = stick(1., -1.);
+        assert!((x.hypot(y) - 1.).abs() < 1e-6);
+        assert_eq!(x, -y)
+    }
+}
+
+impl Drop for Desktop {
+    fn drop(&mut self) {
+        self.menu.flush();
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn desktop_options_round_trip() -> crate::Result<()> {
+    let Some(path) = std::env::var_os("SMT4A_TEST_GAME") else {
+        return Ok(());
+    };
+    let data = tempfile::tempdir()?;
+    let mut host = Desktop::open(&Default::default(), data.path(), true)?;
+    let title = zakuro_fs::Title::load(std::path::Path::new(&path))?;
+    let mut ui = crate::ui::Ui::new(data.path(), &title, &Default::default(), false)?;
+    let queue = host._sdl.event()?;
+    let creator = host.canvas.texture_creator();
+    let mut surface = None;
+    let mut overlay = None;
+    let key = |k| {
+        queue.push_event(Event::KeyDown {
+            timestamp: 0,
+            window_id: 0,
+            keycode: Keycode::from_scancode(k, sdl3::keyboard::Mod::empty(), true),
+            scancode: Some(k),
+            keymod: sdl3::keyboard::Mod::empty(),
+            repeat: false,
+            which: 0,
+            raw: 0,
+        })
+    };
+    for (i, keys) in [
+        vec![Key::F1, Key::Down, Key::Down, Key::Left],
+        vec![
+            Key::Down,
+            Key::Down,
+            Key::Down,
+            Key::Down,
+            Key::Return,
+            Key::Return,
+            Key::H,
+        ],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for k in keys {
+            key(k)?;
+        }
+        assert!(host.poll(None)?);
+        assert!(host.menu.open);
+        ui.options(&host.menu);
+        host.present(
+            &creator,
+            &mut surface,
+            &mut overlay,
+            &ui,
+            &[],
+            0,
+            0,
+            16. / 9.,
+        )?;
+        if let Some(out) = std::env::var_os("SMT4A_TEST_CAPTURES") {
+            ui.canvas
+                .save_png(std::path::Path::new(&out).join(format!("options-{i}.png")))?;
+        }
+    }
+    key(Key::F1)?;
+    assert!(host.poll(None)?);
+    assert!(!host.menu.open);
+    let loaded = crate::preferences::Preferences::load(data.path())?;
+    assert_eq!(loaded.volume, 95);
+    assert_eq!(loaded.keyboard["Confirm"], "H");
+    Ok(())
+}

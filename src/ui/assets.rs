@@ -1,0 +1,327 @@
+//! Native widgets are laid out from state. Only standalone resource files are
+//! decoded here. Read from the same overlaid title as the guest.
+use crate::{data::half, game::word, map::decompress};
+use std::collections::HashMap;
+use tiny_skia::{Pixmap, PremultipliedColorU8};
+use zakuro_fs::Title;
+use zakuro_gpu::texture::{sample_texel, TextureFormat};
+
+fn read(title: &Title, path: &str) -> Option<Vec<u8>> {
+    if let Some((_, replacement)) = title
+        .layered
+        .as_ref()
+        .and_then(|l| l.modded_files(|p| p.eq_ignore_ascii_case(path)).pop())
+    {
+        return Some(replacement.to_vec());
+    }
+    let file = title.romfs.as_ref()?.lookup(path).ok()?;
+    if file.data_size > 16 << 20 {
+        return None;
+    }
+    Some(
+        title
+            .read_romfs(&file, 0, file.data_size as usize)?
+            .to_vec(),
+    )
+}
+fn stex(d: &[u8]) -> Option<Pixmap> {
+    if d.first() == Some(&17) {
+        let raw = decompress(d)?;
+        return decode(&raw);
+    }
+    decode(d)
+}
+fn decode(d: &[u8]) -> Option<Pixmap> {
+    if d.len() < 128 || &d[..4] != b"STEX" {
+        return None;
+    }
+    let (w, h) = (word(d, 12), word(d, 16));
+    if !(8..=4096).contains(&w) || !(8..=4096).contains(&h) || w % 8 != 0 || h % 8 != 0 {
+        return None;
+    }
+    let fmt = match (word(d, 20), word(d, 24)) {
+        (0x8034, _) => TextureFormat::Rgba5551,
+        (0x8033, _) => TextureFormat::Rgba4,
+        (0x8363, _) => TextureFormat::Rgb565,
+        (0x1401, 0x6752) => TextureFormat::Rgba8,
+        (0x1401, 0x6758) => TextureFormat::La8,
+        (0x1401, 0x675b) => TextureFormat::Etc1A4,
+        (0x1401, 0x675a) => TextureFormat::Etc1,
+        (0x1401, 0x6757) => TextureFormat::A8,
+        _ => return None,
+    };
+    let pixels = d.get(word(d, 32) as usize..)?;
+    if pixels.len() < (w * h * fmt.bits_per_pixel() / 8) as usize {
+        return None;
+    }
+    let mut out = Pixmap::new(w, h)?;
+    for y in 0..h {
+        for x in 0..w {
+            let [r, g, b, a] = sample_texel(pixels, fmt, w, x, y);
+            let mul = |v: u8| ((v as u16 * a as u16 + 127) / 255) as u8;
+            out.pixels_mut()[(y * w + x) as usize] =
+                PremultipliedColorU8::from_rgba(mul(r), mul(g), mul(b), a)?;
+        }
+    }
+    Some(out)
+}
+pub(super) struct Art {
+    pub font: Option<BitmapFont>,
+    pub sheets: HashMap<&'static str, Pixmap>,
+    pub portraits: HashMap<u16, Option<Pixmap>>,
+}
+impl Art {
+    pub fn new(t: &Title) -> Self {
+        let mut sheets = HashMap::new();
+        for (key, name) in [
+            ("title", "title/title_down"),
+            ("commands", "commandmenu/menu_icon001"),
+            ("party", "partypanel/party_panel001"),
+            ("save", "saveload/saveload"),
+            ("panel", "messagewindow/m_window002"),
+            ("selection", "messagewindow/m_window001"),
+            ("war", "battlelow/battle_low001"),
+            ("help", "buttonhelp/button_help"),
+            ("edge", "common/dejigara"),
+            ("map", "icon/automap_icon3"),
+            ("mapper", "mapnavi/mapnavi005"),
+            ("elem", "icon/element_icon"),
+        ] {
+            if let Some(img) = read(t, &format!("tex/stex/{name}.stex")).and_then(|d| stex(&d)) {
+                sheets.insert(key, img);
+            }
+        }
+        let font = read(t, "font/TsukuMin_16_16.bcfnt").and_then(|v| BitmapFont::load(&v));
+        Self {
+            font,
+            sheets,
+            portraits: HashMap::new(),
+        }
+    }
+    pub fn portrait(&mut self, t: &Title, id: u16) {
+        if self.portraits.contains_key(&id) {
+            return;
+        }
+        if self.portraits.len() >= 64 {
+            self.portraits.clear();
+        }
+        let key = if id == 0 {
+            "pc001".to_owned()
+        } else {
+            format!("en{:03}", id - 1)
+        };
+        let pic = read(t, &format!("tex/stex/stbustup/st_bu_{key}.cmp"))
+            .and_then(|d| stex(&d))
+            .and_then(|img| {
+                let (mut x, mut y, mut right, mut bottom) = (img.width(), img.height(), 0, 0);
+                for (i, p) in img.pixels().iter().enumerate() {
+                    if p.alpha() < 48 {
+                        continue;
+                    }
+                    let (a, b) = (i as u32 % img.width(), i as u32 / img.width());
+                    x = x.min(a);
+                    y = y.min(b);
+                    right = right.max(a + 1);
+                    bottom = bottom.max(b + 1);
+                }
+                img.clone_rect(tiny_skia::IntRect::from_ltrb(
+                    x as i32,
+                    y as i32,
+                    right as i32,
+                    bottom as i32,
+                )?)
+            });
+        self.portraits.insert(id, pic);
+    }
+}
+
+struct Glyph {
+    left: i8,
+    advance: u8,
+    w: u8,
+    ink: Vec<u8>,
+}
+pub(super) struct BitmapFont {
+    glyphs: HashMap<char, Glyph>,
+    height: usize,
+    baseline: usize,
+}
+impl BitmapFont {
+    // The USA 16px font uses Shift-JIS CMAP keys and tiled A4 pages.
+    fn load(d: &[u8]) -> Option<Self> {
+        if d.len() < 84 || d.get(0..4)? != b"CFNT" || d.get(20..24)? != b"FINF" || d[35] != 2 {
+            return None;
+        }
+        let t = d.get(word(d, 36) as usize..)?.get(..24)?;
+        let (cell, h, baseline) = (t[0] as usize, t[1] as usize, t[2] as usize);
+        let (size, pages, fmt) = (word(t, 4) as usize, half(t, 8) as usize, half(t, 10));
+        let (nx, ny, w, ht) = (
+            half(t, 12) as usize,
+            half(t, 14) as usize,
+            half(t, 16) as usize,
+            half(t, 18) as usize,
+        );
+        if fmt != 11
+            || nx == 0
+            || ny == 0
+            || cell == 0
+            || h == 0
+            || cell > 32
+            || h > 32
+            || baseline > h
+            || w > 2048
+            || ht > 2048
+            || nx * (cell + 1) > w
+            || ny * (h + 1) > ht
+            || size != w * ht / 2
+        {
+            return None;
+        }
+        let range = d.get(word(d, 40) as usize..)?;
+        let start = half(range.get(..4)?, 0);
+        let end = half(range, 2);
+        let widths = range.get(8..)?;
+        let data = d.get(word(t, 20) as usize..)?.get(..size * pages)?;
+        let mut next = word(d, 44);
+        let mut glyphs = HashMap::new();
+        for _ in 0..128 {
+            if next == 0 {
+                break;
+            }
+            let map = d.get(next as usize..)?;
+            map.get(..14)?;
+            let (start_cp, end_cp, kind) = (half(map, 0), half(map, 2), half(map, 4));
+            next = word(map, 8);
+            let mut insert = |cp: u16, id: u16| -> Option<()> {
+                if !(start..=end).contains(&id) || id == 0xffff {
+                    return Some(());
+                }
+                let ch = if cp < 128 {
+                    char::from_u32(cp as u32)?
+                } else {
+                    let buf = cp.to_be_bytes();
+                    let (s, bad) = encoding_rs::SHIFT_JIS.decode_without_bom_handling(&buf);
+                    if bad || s.chars().count() != 1 {
+                        return Some(());
+                    }
+                    s.chars().next()?
+                };
+                let g = id as usize;
+                let info = widths.get((g - start as usize) * 3..)?.get(..3)?;
+                let (left, gw, advance) = (info[0] as i8, info[1], info[2]);
+                if gw as usize > cell || advance == 0 || advance > 64 {
+                    return Some(());
+                }
+                let src = data.get(g / (nx * ny) * size..)?.get(..size)?;
+                let (x, y) = (1 + (cell + 1) * (g % nx), 1 + (h + 1) * (g / nx % ny));
+                let mut ink = Vec::with_capacity(gw as usize * h);
+                for v in y..y + h {
+                    for u in x..x + gw as usize {
+                        ink.push(
+                            sample_texel(src, TextureFormat::A4, w as u32, u as u32, v as u32)[3],
+                        );
+                    }
+                }
+                glyphs.insert(
+                    ch,
+                    Glyph {
+                        left,
+                        w: gw,
+                        advance,
+                        ink,
+                    },
+                );
+                Some(())
+            };
+            if kind == 2 {
+                for i in 0..half(map, 12) as usize {
+                    let row = map.get(14 + i * 4..)?.get(..4)?;
+                    insert(half(row, 0), half(row, 2))?;
+                }
+            } else if kind <= 1 {
+                for cp in start_cp..=end_cp {
+                    let delta = cp - start_cp;
+                    let id = if kind == 0 {
+                        half(map, 12).checked_add(delta)?
+                    } else {
+                        half(map.get(12 + 2 * delta as usize..)?.get(..2)?, 0)
+                    };
+                    insert(cp, id)?;
+                }
+            }
+        }
+        glyphs.contains_key(&'A').then_some(Self {
+            glyphs,
+            height: h,
+            baseline,
+        })
+    }
+    pub fn span(&self, s: &str) -> Option<usize> {
+        s.chars()
+            .map(|ch| self.glyphs.get(&ch).map(|g| g.advance as usize))
+            .sum()
+    }
+    pub fn draw(
+        &self,
+        canvas: &mut Pixmap,
+        x: i32,
+        y: i32,
+        px: f32,
+        col: u32,
+        s: &str,
+        max: i32,
+    ) -> bool {
+        use tiny_skia::{FilterQuality, PixmapPaint, Transform};
+        let Some(span) = self.span(s).filter(|n| *n > 0 && *n <= 4096) else {
+            return false;
+        };
+        let scale = (px / 20.).min(max as f32 / span as f32);
+        let mut line = Pixmap::new(span as u32 + 4, self.height as u32 + 2).unwrap();
+        let mut pen = 2;
+        for c in s.chars() {
+            let g = &self.glyphs[&c];
+            for (i, &a) in g.ink.iter().enumerate() {
+                if a == 0 {
+                    continue;
+                }
+                let dx = pen + g.left as i32 + (i % g.w as usize) as i32;
+                let dy = 1 + i / g.w as usize;
+                if dx < 0 || dx >= line.width() as i32 {
+                    continue;
+                }
+                let offset = dy * line.width() as usize + dx as usize;
+                line.pixels_mut()[offset] = PremultipliedColorU8::from_rgba(0, 0, 0, a).unwrap();
+            }
+            pen += g.advance as i32;
+        }
+        let paint = PixmapPaint {
+            quality: FilterQuality::Bilinear,
+            ..Default::default()
+        };
+        let tf = Transform::from_row(
+            scale,
+            0.,
+            0.,
+            scale,
+            x as f32 - 2. * scale,
+            y as f32 - (self.baseline + 1) as f32 * scale,
+        );
+        if col > 0x333333 {
+            canvas.draw_pixmap(
+                0,
+                0,
+                line.as_ref(),
+                &paint,
+                tf.post_translate(1.5, 1.5),
+                None,
+            );
+        }
+        for p in line.pixels_mut().iter_mut() {
+            let a = p.alpha();
+            let ch = |s: u32| (((col >> s) & 255) * a as u32 / 255) as u8;
+            *p = PremultipliedColorU8::from_rgba(ch(16), ch(8), ch(0), a).unwrap();
+        }
+        canvas.draw_pixmap(0, 0, line.as_ref(), &paint, tf, None);
+        true
+    }
+}

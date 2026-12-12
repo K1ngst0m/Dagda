@@ -1,0 +1,50 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "SMT IV Apocalypse",
+  "repo": "K1ngst0m/smt4a-recomp",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your decrypted USA v2 copy of Shin Megami Tensei IV Apocalypse (.3ds or .cci)",
+      "help": "The game checks its code revision before opening save data.",
+      "formats": [{"type":"file","extensions":["3ds","cci"]}],
+      "check": {"ids":["000400000019A200"]}
+    }
+  ],
+  "start": {"program":["smt4a.exe","smt4a","SMT4A-x86_64.AppImage"],"args":["--game","{input:game}"]},
+  "saves": ["{data}/user"],
+  "folders": {
+    "saves": [{"path":"{data}/user"}],
+    "backups": [{"path":"{data}/backups"}],
+    "settings": [{"path":"{data}"}]
+  },
+  "config": [
+    {
+      "id":"main","format":"toml","file":[{"path":"{data}/settings.toml"}],
+      "new":{"resolution":"2","interpolation":"true","fullscreen":"false","aspect":"\"16:9\"","volume":"100","mute":"false"}
+    }
+  ],
+  "settings": [
+    {"id":"screen","label":"Window mode","choices":[
+      {"label":"Windowed","set":{"fullscreen":"false"}},
+      {"label":"Fullscreen","set":{"fullscreen":"true"}}
+    ],"defaults":{"fullscreen":"false"}},
+    {"id":"resolution","label":"Internal resolution","choices":[
+      {"label":"1x","set":{"resolution":"1"}},
+      {"label":"2x","set":{"resolution":"2"}},
+      {"label":"3x","set":{"resolution":"3"}},
+      {"label":"4x","set":{"resolution":"4"}}
+    ],"defaults":{"resolution":"2"}},
+    {"id":"aspect","label":"Aspect ratio","choices":[
+      {"label":"5:3","set":{"aspect":"\"5:3\""}},
+      {"label":"16:9","set":{"aspect":"\"16:9\""}},
+      {"label":"21:9","set":{"aspect":"\"21:9\""}}
+    ],"defaults":{"aspect":"\"16:9\""}},
+    {"id":"interpolation","label":"Frame interpolation","choices":[
+      {"label":"On","set":{"interpolation":"true"}},
+      {"label":"Off","set":{"interpolation":"false"}}
+    ],"defaults":{"interpolation":"true"}},
+    {"id":"volume","label":"Master volume","slider":{"key":"volume","min":0,"max":100,"step":5},"defaults":{"volume":"100"}}
+  ]
+}

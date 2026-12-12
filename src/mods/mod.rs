@@ -1,0 +1,273 @@
+//! One immutable, per-launch content tree. User saves and installed packages
+//! stay outside this tree and are never renamed or overlaid by profiles.
+mod archive;
+pub mod logic;
+mod message;
+mod model;
+use crate::{
+    engine::{CODE_SHA, TITLE},
+    Options, Result,
+};
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::{Path, PathBuf},
+};
+use tempfile::TempDir;
+use zakuro_fs::Title;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Profile {
+    packages: Vec<String>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Manifest {
+    api: u16,
+    id: String,
+    version: String,
+    code_sha256: String,
+    #[serde(default)]
+    requires: Vec<String>,
+    #[serde(default)]
+    conflicts: Vec<String>,
+    #[serde(default)]
+    overrides: Vec<String>,
+    #[serde(default)]
+    ui: BTreeMap<String, String>,
+    #[serde(default)]
+    files: BTreeMap<String, String>,
+    #[serde(default)]
+    models: BTreeMap<String, String>,
+    #[serde(default)]
+    archive: BTreeMap<String, String>,
+    #[serde(default)]
+    messages: Vec<Message>,
+    battle_reward: Option<String>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Message {
+    file: String,
+    id: u32,
+    from: String,
+    to: String,
+}
+
+pub struct Active {
+    temp: Option<TempDir>,
+    pub ui: BTreeMap<String, String>,
+    pub logic: Option<logic::Reward>,
+}
+fn safe_path(p: &str) -> Result<()> {
+    if p.is_empty()
+        || p.len() > 240
+        || p.contains(['\\', ':', '\0'])
+        || p.split('/')
+            .any(|s| s.is_empty() || s == "." || s == ".." || s.ends_with([' ', '.']))
+    {
+        return Err(format!("Invalid relative path {p:?}").into());
+    }
+    Ok(())
+}
+fn original<'a>(t: &'a Title, p: &str) -> Result<&'a [u8]> {
+    safe_path(p)?;
+    let file = t.romfs.as_ref().ok_or("No RomFS")?.lookup(p)?;
+    t.read_romfs(&file, 0, file.data_size as usize)
+        .ok_or_else(|| format!("Missing RomFS file: {p}").into())
+}
+fn local(root: &Path, path: &str) -> Result<Vec<u8>> {
+    safe_path(path)?;
+    let file = root.join(path).canonicalize()?;
+    if !file.starts_with(root) || !file.is_file() {
+        return Err(format!("Invalid package file {path:?}").into());
+    }
+    Ok(fs::read(file)?)
+}
+fn claim(owners: &mut BTreeMap<String, String>, key: String, m: &Manifest) -> Result<()> {
+    if let Some(prev) = owners.insert(key.clone(), m.id.clone()) {
+        if !m.overrides.contains(&prev) || key == "battle_reward" || prev == m.id {
+            return Err(format!("Conflicting edits to {key} by {prev} and {}", m.id).into());
+        }
+    }
+    Ok(())
+}
+
+impl Active {
+    pub fn root(&self) -> Option<PathBuf> {
+        self.temp.as_ref().map(|v| v.path().to_path_buf())
+    }
+    pub fn load(options: &Options) -> Result<Self> {
+        let mut result = Self {
+            temp: None,
+            ui: BTreeMap::new(),
+            logic: None,
+        };
+        let default = options.data.join("profile.toml");
+        let path = options.profile.as_ref().unwrap_or(&default);
+        if !options.safe_mode && options.profile.is_none() && !path.exists() {
+            return Ok(result);
+        }
+        let temp = tempfile::Builder::new().prefix("smt4a-").tempdir()?;
+        let files = zakuro_core::mods::dir(temp.path(), TITLE).join("romfs");
+        result.temp = Some(temp);
+        if options.safe_mode {
+            println!("Ignoring all content overrides");
+            return Ok(result);
+        }
+        let profile = fs::read_to_string(path)?;
+        let plan: Profile = toml::from_str(&profile)?;
+        let root = path
+            .canonicalize()?
+            .parent()
+            .ok_or("Invalid profile path")?
+            .to_owned();
+        let title = Title::load(&options.game)?;
+        let mut digest = Sha256::new();
+        let mut active = BTreeSet::new();
+        let mut owners = BTreeMap::new();
+        let mut content = BTreeMap::<String, Vec<u8>>::new();
+        let mut members = BTreeMap::new();
+        let mut translated = BTreeSet::new();
+        digest.update(CODE_SHA);
+        digest.update(recomp_abi::ABI.to_le_bytes());
+        digest.update(profile.as_bytes());
+        for id in &plan.packages {
+            if id.is_empty()
+                || !id
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.'))
+                || id.starts_with('.')
+                || id.ends_with('.')
+            {
+                return Err("Invalid package identifier".into());
+            }
+            let dir = root.join(id).canonicalize()?;
+            if !dir.starts_with(&root) || active.contains(id) {
+                return Err(format!("Invalid or repeated package {id}").into());
+            }
+            let manifest = local(&dir, "mod.toml")?;
+            let m: Manifest = toml::from_str(std::str::from_utf8(&manifest)?)?;
+            if m.api != 1 || m.id != *id || m.version.trim().is_empty() || m.code_sha256 != CODE_SHA
+            {
+                return Err(format!("Incompatible manifest for {id}").into());
+            }
+            for dep in &m.requires {
+                if !active.contains(dep) {
+                    return Err(format!("{id} requires {dep} earlier in load order").into());
+                }
+            }
+            for dep in &m.conflicts {
+                if plan.packages.contains(dep) {
+                    return Err(format!("{id} conflicts with {dep}").into());
+                }
+            }
+            digest.update(Sha256::digest(&manifest));
+            for (key, text) in &m.ui {
+                claim(&mut owners, format!("ui/{key}"), &m)?;
+                result.ui.insert(key.clone(), text.clone());
+            }
+            for (target, path) in &m.files {
+                safe_path(target)?;
+                let name = target.to_ascii_lowercase();
+                if translated.contains(&name) {
+                    return Err(format!("Whole file and translation collide on {target}").into());
+                }
+                claim(&mut owners, format!("romfs/{name}"), &m)?;
+                let bytes = local(&dir, path)?;
+                if name.ends_with(".bam") {
+                    model::validate_file(original(&title, target)?, &bytes)?;
+                }
+                content.insert(target.clone(), bytes);
+            }
+            for (target, path) in &m.models {
+                claim(
+                    &mut owners,
+                    format!("romfs/{}", target.to_ascii_lowercase()),
+                    &m,
+                )?;
+                let bytes = original(&title, path)?;
+                model::validate(original(&title, target)?, bytes)?;
+                content.insert(target.clone(), bytes.to_vec());
+            }
+            for (target, path) in &m.archive {
+                safe_path(target)?;
+                let name = target.to_ascii_uppercase();
+                claim(&mut owners, format!("archive/{name}"), &m)?;
+                members.insert(name, local(&dir, path)?);
+            }
+            for edit in &m.messages {
+                let name = edit.file.to_ascii_lowercase();
+                if owners.contains_key(&format!("romfs/{name}")) {
+                    return Err(format!("Whole file and translation collide on {name}").into());
+                }
+                translated.insert(name.clone());
+                claim(&mut owners, format!("msg/{name}/{}", edit.id), &m)?;
+                let src = match content.get(&edit.file) {
+                    Some(v) => v,
+                    None => original(&title, &edit.file)?,
+                };
+                let patched = message::patch(src, edit.id, &edit.from, &edit.to)?;
+                content.insert(edit.file.clone(), patched);
+            }
+            if let Some(path) = &m.battle_reward {
+                claim(&mut owners, "battle_reward".to_string(), &m)?;
+                let script = local(&dir, path)?;
+                digest.update(Sha256::digest(&script));
+                result.logic = Some(logic::Reward::new(std::str::from_utf8(&script)?)?);
+            }
+            println!("package={} version={}", m.id, m.version);
+            active.insert(id.clone());
+        }
+        if !members.is_empty() {
+            if content.keys().any(|x| {
+                x.eq_ignore_ascii_case("SDDS4G.HPB") || x.eq_ignore_ascii_case("SDDS4G.HPI")
+            }) {
+                return Err("Archive and full-file SDDS4G edits conflict".into());
+            }
+            let (index, append) = archive::build(&title, members)?;
+            let tails = files.with_file_name("romfs_append");
+            fs::create_dir_all(&tails)?;
+            fs::write(tails.join("SDDS4G.HPB"), &append)?;
+            digest.update(Sha256::digest(&append));
+            content.insert("SDDS4G.HPI".to_string(), index);
+        }
+        let mut names = BTreeSet::new();
+        for (path, data) in content {
+            if !names.insert(path.to_ascii_lowercase()) {
+                return Err(format!("Path case collision: {path}").into());
+            }
+            let target = files.join(&path);
+            fs::create_dir_all(target.parent().ok_or("Invalid output path")?)?;
+            fs::write(target, &data)?;
+            digest.update(path.as_bytes());
+            digest.update(Sha256::digest(&data));
+        }
+        let hash = format!("{:x}", digest.finalize());
+        println!("mod_profile={hash}");
+        if !options.verify {
+            fs::create_dir_all(&options.data)?;
+            let receipt =
+                serde_json::json!({"sha256":hash,"packages":plan.packages,"owners":owners});
+            fs::write(
+                options.data.join("loaded-mods.json"),
+                serde_json::to_vec_pretty(&receipt)?,
+            )?;
+        }
+        Ok(result)
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn portable_relative_paths() {
+        for path in ["/etc/w", "../etc", "a/../b", "a//b", "C:/x", "a\\b", "b/."] {
+            assert!(safe_path(path).is_err());
+        }
+        assert!(safe_path("player/model.bam").is_ok());
+    }
+}

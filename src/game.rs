@@ -1,0 +1,406 @@
+//! USA v2 guest state, sampled only between video ticks. No access to display planes.
+use serde_json::json;
+use zakuro_core::{memory::Memory, System};
+
+pub const PROBES: &[(u32, u32)] = &[
+    (0x42021c, 0),
+    (0x41f020, 0),
+    (0x420b70, 0),
+    (0x41fe58, 0),
+    (0x36b21c, 14),
+    (0x48a5e4, 0),
+    (0x48d98c, 0),
+    (0x4900e0, 0),
+    (0x217f14, 0),
+    (0x202450, 0),
+    (0x28cb88, 0),
+    (0x379d18, 0),
+    (0x20ad6c, 0),
+    (0x2ccde8, 0),
+    (0x227af0, 0),
+];
+
+/// Read only ordinary RAM. In particular, never invoke mapped device handlers for invalid pointers.
+pub fn words<const N: usize>(ram: &Memory, ptr: u32) -> Option<[u8; N]> {
+    if ptr < 0x100000 || ptr & 3 != 0 || N % 4 != 0 {
+        return None;
+    }
+    let mut bytes = [0; N];
+    for (i, out) in bytes.chunks_exact_mut(4).enumerate() {
+        out.copy_from_slice(
+            &ram.plain_read32(ptr.checked_add((i * 4) as u32)?)?
+                .to_le_bytes(),
+        );
+    }
+    Some(bytes)
+}
+pub fn word(data: &[u8], at: usize) -> u32 {
+    u32::from_le_bytes(data[at..at + 4].try_into().unwrap())
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub enum Page {
+    #[default]
+    Hidden,
+    Title,
+    Load,
+    Save,
+    Field,
+    Camp,
+    Battle,
+    Difficulty,
+    List,
+    Units,
+    Audio,
+    Name,
+}
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct View {
+    pub page: Page,
+    pub row: u8,
+    pub count: u8,
+    pub choice: Option<u8>,
+    pub ready: bool,
+    pub mode: u8,
+    pub epoch: u64,
+    pub revision: u64,
+}
+#[derive(Default)]
+pub struct Game {
+    pub name: Option<crate::name::Form>,
+    pub(crate) save_ptr: u32,
+    pub(crate) seen_title: u64,
+    pub(crate) seen_field: u64,
+    pub(crate) seen_camp: u64,
+    pub view: View,
+    pub slots: [Option<crate::data::Slot>; 5],
+    pub(crate) source: [Option<[u8; 128]>; 5],
+    pub map_ptr: u32,
+    pub command_ptr: u32,
+    seen_battle: u64,
+    pub battle: Option<crate::battle::Battle>,
+    pub map: Option<crate::map::Map>,
+    pub area: String,
+    pub atlas: Option<crate::map::Atlas>,
+    pub roster: Vec<Option<crate::battle::Unit>>,
+    pub list: Option<crate::inventory::List>,
+    pub help: Vec<String>,
+    pub settings: Option<crate::menu::Settings>,
+    pub camp: Option<crate::menu::Camp>,
+    pub player: Option<crate::menu::Player>,
+    pub choices: Option<crate::menu::Choice>,
+}
+impl Game {
+    #[cfg(debug_assertions)]
+    pub fn inspect(&self, mem: &Memory, dir: &std::path::Path, frame: u64) -> crate::Result<()> {
+        let ptr = |x| mem.plain_read32(x).unwrap_or(0);
+        for (tag, addr, size) in [
+            ("help", ptr(0x57f0c8), 0x690),
+            ("htext", ptr(ptr(0x57f0c8).wrapping_add(0x678)), 0x80),
+            ("hcodes", ptr(ptr(ptr(0x57f0c8).wrapping_add(0x678))), 0x880),
+            ("party", ptr(0x57f268), 0x2500),
+            ("partners", ptr(0x57f260), 0x3a8),
+            ("apps", ptr(0x57f238), 0x538),
+            ("appdata", ptr(ptr(0x57f238).wrapping_add(0x2ac)), 0x1700),
+            ("config", ptr(0x57f230), 0x4cc),
+            ("sound", ptr(0x589164), 0x160),
+            ("uiroots", 0x57f000, 0x800),
+            ("battle", ptr(0x573920), 0x14000),
+            ("target", ptr(0x57a9a8), 0x2000),
+            ("bui", ptr(0x57a9c8), 0x8100),
+            ("command", self.command_ptr, 0x4000),
+            ("battle-global", 0x57a9a8, 0x40),
+            ("gstate", 0x5f15fc, 0x500),
+            ("boxstate", ptr(ptr(ptr(0x57f590).wrapping_add(4))), 0x1800),
+            ("dialog", ptr(0x57f58c), 0x1a28),
+            ("banner", ptr(0x57f590), 0x1a28),
+            ("aux", ptr(0x57f594), 0x1a28),
+            ("name", ptr(0x588110), 0x590),
+            ("camp", ptr(0x57f108), 0x33c0),
+            ("tables", 0x5e2214, 0x680),
+            ("unite", ptr(0x57f290), 0x9300),
+            ("sort", ptr(0x57f280), 0x878),
+            ("bible", ptr(0x57f0bc), 0x10000),
+            ("status", ptr(0x588fe8), 0x3000),
+            ("quest", ptr(0x57f28c), 0x2100),
+            ("navi", self.map_ptr, 0x20648),
+            ("navowner", ptr(0x587f28), 0x100),
+            ("save", self.save_ptr, 0x724),
+            ("play", ptr(0x57f69c), 0x5900),
+        ] {
+            if addr < 0x100000 || addr > 0x40000000 {
+                continue;
+            }
+            let mut buf = Vec::with_capacity(size);
+            for i in (0..size).step_by(4) {
+                if let Some(raw) = mem.plain_read32(addr + i as u32) {
+                    buf.extend_from_slice(&raw.to_le_bytes())
+                } else {
+                    break;
+                }
+            }
+            if !buf.is_empty() {
+                std::fs::write(dir.join(format!("{tag}-{frame}.bin")), buf)?
+            }
+        }
+        Ok(())
+    }
+    pub fn update(
+        &mut self,
+        sys: &mut System,
+        frame: u64,
+        mut trace: Option<&mut dyn std::io::Write>,
+    ) -> crate::Result<()> {
+        let hits = sys.recompiled.as_mut().unwrap().take_observations();
+        let saw = |index: usize| hits[index] != u32::MAX;
+        if saw(10) {
+            self.seen_battle = frame;
+            self.command_ptr = hits[10];
+        }
+        if saw(12) {
+            self.command_ptr = hits[12];
+        }
+        if saw(4) {
+            self.seen_title = frame
+        }
+        if saw(5) {
+            self.seen_field = frame;
+            self.map_ptr = hits[5]
+        }
+        if saw(9) {
+            self.seen_camp = frame
+        }
+        if saw(3) || (saw(0) && hits[0] != self.save_ptr) {
+            self.save_ptr = if saw(0) { hits[0] } else { hits[3] };
+            self.view.epoch += 1;
+            self.slots = Default::default();
+            self.source = Default::default();
+        }
+        if saw(0) {
+            self.save_ptr = hits[0]
+        }
+        if saw(2) && hits[2] == self.save_ptr {
+            self.save_ptr = 0
+        }
+        let mem = &sys.memory;
+        let save = words::<0x44c>(mem, self.save_ptr);
+        let title_ptr = mem.plain_read32(0x589170).unwrap_or_default();
+        let title = words::<0x94>(mem, title_ptr);
+        let old = self.view;
+        let mut next = View {
+            epoch: old.epoch,
+            revision: old.revision,
+            count: 5,
+            ..View::default()
+        };
+        let mut changed = false;
+        let recent = |stamp: u64| stamp > 0 && frame - stamp <= 3;
+        if let Some(ref data) = save.filter(|b| b[4] == 0 && b[7] <= 22 && word(b, 0x2f8) < 5) {
+            next.page = if data[5] == 0 { Page::Load } else { Page::Save };
+            next.row = word(data, 0x2f8) as u8;
+            next.mode = data[7];
+            next.ready =
+                data[7] == 4 && data[0x12] == 0 && data[0x30c] == 0 && word(data, 0x448) == 5;
+            for i in 0..5 {
+                let start = 0x6c + i * 128;
+                let raw =
+                    (data[0x2ec + i] != 0).then(|| data[start..start + 128].try_into().unwrap());
+                if self.source[i] != raw {
+                    self.slots[i] = raw
+                        .as_ref()
+                        .map(|bytes: &[u8; 128]| crate::data::Slot::read(mem, bytes));
+                    self.source[i] = raw;
+                    changed = true;
+                }
+            }
+        } else if let Some(ref data) =
+            title.filter(|b| recent(self.seen_title) && word(b, 8) < 5 && b[0x10] == 0)
+        {
+            next.page = Page::Title;
+            next.row = word(data, 8) as u8;
+            next.ready = data[0x60] != 0;
+        } else if recent(self.seen_battle)
+            && self.seen_battle >= self.seen_camp
+            && self.seen_battle >= self.seen_field
+        {
+            next.page = Page::Battle;
+            if saw(10) || saw(12) {
+                let battle = crate::battle::Battle::read(mem, self.command_ptr);
+                changed |= self.battle != battle;
+                if self.battle.as_ref().map(|b| (b.actor, b.offset))
+                    != battle.as_ref().map(|b| (b.actor, b.offset))
+                {
+                    next.epoch += 1;
+                }
+                self.battle = battle;
+            }
+            if let Some(b) = &self.battle {
+                next.row = b.row;
+                next.count = b.rows.len() as u8;
+                next.mode = b.mode;
+                next.ready = !b.rows.is_empty();
+            }
+        } else if recent(self.seen_camp) && self.seen_camp >= self.seen_field {
+            next.page = Page::Camp;
+        } else if recent(self.seen_field) {
+            next.page = Page::Field;
+        }
+        if matches!(next.page, Page::Field | Page::Camp) {
+            let player = crate::menu::player(mem);
+            changed |= self.player != player;
+            self.player = player;
+        }
+        if next.page == Page::Field && saw(5) {
+            let map = crate::map::Map::read(mem, self.map_ptr);
+            if let Some(info) = &map {
+                if self.map.as_ref().is_none_or(|last| {
+                    last.id != info.id
+                        || last.section != info.section
+                        || last.floor != info.floor
+                        || last.rooms != info.rooms
+                }) {
+                    self.area = info.name(mem);
+                    if self.atlas.as_ref().is_none_or(|a| a.id != info.id) {
+                        self.atlas = sys
+                            .title
+                            .as_ref()
+                            .and_then(|t| crate::map::Atlas::load(t, info.id));
+                    }
+                }
+            }
+            changed |= map != self.map;
+            self.map = map;
+        }
+        if next.page == Page::Camp {
+            let camp = crate::menu::camp(mem);
+            if saw(9) {
+                let roster = crate::menu::roster(mem);
+                changed |= roster != self.roster;
+                self.roster = roster;
+            }
+            if let Some(info) = &camp {
+                next.mode = info.group;
+                next.row = info.row;
+                next.count = info.entries.len() as u8;
+                next.ready = info.open;
+            }
+            let list = crate::inventory::sort_menu(mem)
+                .or_else(|| camp.as_ref().and_then(|c| crate::inventory::list(mem, c)));
+            if let Some(l) = &list {
+                next.page = Page::List;
+                next.mode = l.mode;
+                next.count = l.entries.len() as u8;
+                next.ready = l.ready;
+                next.row = l.row;
+                if self.list.as_ref().map(|v| (v.start, &v.heading)) != Some((l.start, &l.heading))
+                {
+                    next.epoch += 1;
+                }
+            } else if let Some((row, count)) = crate::menu::panel_cursor(mem) {
+                next.page = Page::Units;
+                next.row = row;
+                next.count = count;
+                next.ready = true;
+            }
+            changed |= self.list != list;
+            self.list = list;
+            changed |= self.camp != camp;
+            self.camp = camp;
+        }
+        if matches!(next.page, Page::Hidden | Page::Battle) {
+            if let Some((row, count)) = crate::menu::panel_cursor(mem) {
+                let roster = crate::menu::roster(mem);
+                changed |= roster != self.roster;
+                self.roster = roster;
+                next.page = Page::Units;
+                next.row = row;
+                next.count = count;
+                next.ready = true;
+                next.mode = 26;
+            }
+        }
+        if matches!(next.page, Page::Units | Page::Battle) {
+            let help = crate::menu::help(mem);
+            changed |= self.help != help;
+            self.help = help;
+        }
+        let settings = crate::menu::settings(mem);
+        if let Some(c) = &settings {
+            next.page = if c.levels.is_some() {
+                Page::Audio
+            } else {
+                Page::Difficulty
+            };
+            next.count = c.labels.len() as u8;
+            next.row = c.row;
+            next.ready = c.ready;
+        }
+        changed |= self.settings != settings;
+        self.settings = settings;
+        if next.page == Page::Field && self.map.as_ref().is_some_and(|v| v.open) {
+            next.mode = 1;
+        }
+        let name = crate::name::Form::read(mem);
+        if let Some(n) = &name {
+            next.page = Page::Name;
+            next.row = n.row;
+            next.mode = n.phase;
+            next.ready = n.phase == 2;
+            next.count = 94;
+        }
+        changed |= self.name != name;
+        self.name = name;
+        let choices = crate::menu::choices(mem);
+        if let Some(dialog) = &choices {
+            next.ready = dialog.interactive;
+            next.count = dialog.lines.len() as u8;
+            next.choice = Some(dialog.row);
+        }
+        let modal_changed =
+            self.choices.as_ref().map(|c| &c.lines) != choices.as_ref().map(|c| &c.lines);
+        changed |= self.choices != choices;
+        self.choices = choices;
+        if old.page != next.page
+            || modal_changed
+            || (matches!(next.page, Page::Camp | Page::Battle) && old.mode != next.mode)
+        {
+            next.epoch += 1
+        }
+        if changed || old != next {
+            next.revision += 1
+        }
+        self.view = next;
+        if let Some(out) = trace.as_mut() {
+            let samples = PROBES
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| saw(*i))
+                .map(|(i, (pc, _))| (format!("{pc:x}"), format!("{:x}", hits[i])))
+                .collect::<std::collections::BTreeMap<_, _>>();
+            writeln!(
+                out,
+                "{}",
+                json!({"f":frame,"name":(changed&&next.page==Page::Name).then_some(&self.name),"samples":samples,"view":self.view,"map":(next.page==Page::Field&&changed).then_some(&self.map),"location":self.area,"prompt":self.choices,"list":(changed&&next.page==Page::List).then_some(&self.list),"help":(changed&&matches!(next.page,Page::Units|Page::Battle)).then_some(&self.help),"settings":(old!=next).then_some(&self.settings),"roster":(changed&&next.page==Page::Camp).then_some(&self.roster),"battle":(next.page==Page::Battle && changed).then_some(&self.battle),"player":(old!=next).then_some(&self.player),"camp":(old!=next&&next.page==Page::Camp).then_some(&self.camp),"slots":(old!=next&&save.is_some()).then_some(&self.slots),"between":sys.shows_between(),"flags":save.map(|x|x[..24].to_vec()),
+                   "title_bytes":title.map(|x|x[0x60..0x78].to_vec()),
+                   "title":title.map(|x|json!([format!("{title_ptr:08x}"),word(&x,8),x[0x10],x[0x60],x[0x61],x[0x62],f32::from_bits(word(&x,0x6c))])),
+                   "save":save.map(|x|json!([format!("{:08x}",self.save_ptr),x[4],x[7],x[8],x[0x12],x[0x14],x[0x15],x[0x5c],x[0x68],&x[0x2ec..0x2f1],word(&x,0x2f4),word(&x,0x2f8),x[0x30c],word(&x,0x448)])),
+                   "headers":save.filter(|_|saw(1)).map(|x|x[0x6c..0x2ec].chunks_exact(128).map(|s|s.iter().map(|v|format!("{v:02x}")).collect::<String>()).collect::<Vec<_>>())
+                })
+            )?;
+        }
+        Ok(())
+    }
+}
+
+impl Game {
+    pub fn can_confirm(&self) -> bool {
+        self.view.ready
+            && (self.view.choice.is_some()
+                || self.view.page != Page::Load
+                || self
+                    .slots
+                    .get(self.view.row as usize)
+                    .and_then(Option::as_ref)
+                    .is_some_and(|s| s.valid))
+    }
+}

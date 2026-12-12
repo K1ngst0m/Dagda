@@ -1,0 +1,337 @@
+//! Live inventory and abilities. A cursor refers to a visible row of a
+//! guest-sorted list. Item identifiers are independent of storage indices.
+use crate::{
+    battle::{skill_name, unit},
+    data::{half, table, text},
+    game::{word, words},
+};
+use serde::Serialize;
+use zakuro_core::memory::Memory;
+#[derive(Debug, Default, Serialize, PartialEq, Eq)]
+pub struct Entry {
+    pub id: u16,
+    pub name: String,
+    pub detail: String,
+    pub icon: Option<u8>,
+}
+#[derive(Debug, Default, Serialize, PartialEq, Eq)]
+pub struct List {
+    pub heading: String,
+    pub mode: u8,
+    pub secondary: Vec<String>,
+    pub row: u8,
+    pub start: u16,
+    pub total: u16,
+    pub entries: Vec<Entry>,
+    pub help: Vec<String>,
+    pub ready: bool,
+}
+
+fn bank(m: &Memory, id: u16) -> Option<(u32, u32)> {
+    let id = id as u32;
+    for i in 0..12 {
+        let range = words::<12>(m, 0x531158 + 12 * i)?;
+        let first = word(&range, 0);
+        if (first..=word(&range, 4)).contains(&id) && range[9] == 1 {
+            return Some((range[8] as u32, id - first));
+        }
+    }
+    None
+}
+pub fn item(m: &Memory, id: u16) -> Option<Entry> {
+    let (kind, offset) = bank(m, id)?;
+    let storage = [
+        0, 0xf0, 0x168, 0x258, 0x348, 0x438, 0x528, 0x618, 0x708, 0x76c, 0x8fc, 0, 0xf3c,
+    ];
+    let base = m
+        .plain_read32(0x57f69c)?
+        .checked_add(0x2dbc + *storage.get(kind as usize)? + offset * 2)?;
+    let qty = half(&words::<4>(m, base & !3)?, (base & 2) as usize);
+    let (section, at) = match kind {
+        0 => (0, 32),
+        1 => (1, 48),
+        2..=8 => (2, 32),
+        9 => (3, 32),
+        10 => (4, 32),
+        12 => (6, 48),
+        _ => return None,
+    };
+    let t = table(m, 8, section)?;
+    if t.stride < at + 2 {
+        return None;
+    }
+    let mut end = t.count;
+    let mut start = 0;
+    while start < end {
+        let mid = start + (end - start) / 2;
+        let p = t.base + t.stride * mid;
+        let code = m.plain_read32(p + at)? as u16;
+        match code.cmp(&id) {
+            std::cmp::Ordering::Equal => {
+                let name = text(&words::<32>(m, p)?);
+                let r = words::<76>(m, p)?;
+                let icon = match kind {
+                    2..=8 => Some([20, 21, 22, 23, 24, 25, 26][kind as usize - 2]),
+                    1 | 12 => match r[63] {
+                        1 => Some(15),
+                        12 => Some(half(&r, 50).saturating_sub(17).min(3) as u8),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                let detail = if (2..=8).contains(&kind) {
+                    if matches!(kind, 2 | 3 | 8) {
+                        format!("Pwr {}    ×{}", half(&r, 36), qty)
+                    } else {
+                        format!(
+                            "HP {}  MP {}  ×{}",
+                            half(&r, 54) as i16,
+                            half(&r, 56) as i16,
+                            qty
+                        )
+                    }
+                } else {
+                    format!("× {qty}")
+                };
+                return Some(Entry {
+                    id,
+                    name,
+                    detail,
+                    icon,
+                });
+            }
+            std::cmp::Ordering::Greater => end = mid,
+            std::cmp::Ordering::Less => start = mid + 1,
+        }
+    }
+    None
+}
+
+pub fn equipment(m: &Memory) -> Option<Vec<Entry>> {
+    let slots = words::<16>(m, m.plain_read32(0x57f69c)?.checked_add(0x90)?)?;
+    Some(
+        (0..7)
+            .map(|i| {
+                item(m, half(&slots, i * 2)).unwrap_or_else(|| Entry {
+                    name: "—".into(),
+                    ..Default::default()
+                })
+            })
+            .collect(),
+    )
+}
+
+pub fn skill_icon(m: &Memory, id: u16) -> Option<u8> {
+    let r = words::<40>(m, keyed(m, 4, id)?)?;
+    match half(&r, 38) {
+        2 => Some(7),
+        3 => Some(9),
+        4..=7 => Some(r[38] - 4),
+        8 => Some(5),
+        9 => Some(6),
+        13 => Some(13),
+        14 => Some(15),
+        15 => Some(16),
+        16 => Some(17),
+        _ => None,
+    }
+}
+pub fn list(m: &Memory, camp: &crate::menu::Camp) -> Option<List> {
+    let p = m.plain_read32(0x57f108)?;
+    let cmd = camp.entries.get(camp.row as usize)?;
+    match (cmd.id, camp.state) {
+        (4, 72) => return crate::camp::partners(m),
+        (28, 37) => return crate::camp::apps(m),
+        _ => {}
+    }
+    if matches!(cmd.id, 46 | 47) && camp.state > 6 {
+        return crate::fusion::book(m, cmd.id == 47);
+    }
+    if matches!(cmd.id, 29 | 30) && camp.state > 6 {
+        return crate::journal::read(m);
+    }
+    if matches!(camp.group, 8 | 10 | 11) && camp.state > 6 {
+        if let Some(list) = crate::fusion::list(m) {
+            return Some(list);
+        }
+    }
+    let (grid, ids, cap) = match (camp.state, cmd.id) {
+        (10, 11) => (0, 0x21b0, 124),
+        (10, 13) => (1, 0x22a8, 1000),
+        (10, 14) => (2, 0x2a78, 120),
+        (17, _) => (3, 0x1b70, 200),
+        (29, 19..=25 | 72..=78) => {
+            let i = usize::from(if cmd.id >= 72 {
+                cmd.id - 72
+            } else {
+                cmd.id - 19
+            });
+            (
+                5 + i as u32,
+                [0x2b68, 0x2c58, 0x2d48, 0x2dac, 0x2e9c, 0x2f8c, 0x307c][i],
+                if i == 2 { 50 } else { 120 },
+            )
+        }
+        _ => return None,
+    };
+    let cursor = words::<0x64>(m, p.checked_add(0xc0 + 100 * grid)?)?;
+    let start = word(&cursor, 0x24);
+    let total = word(&cursor, 0x1c);
+    let row = word(&cursor, 0x20);
+    if total > cap || start > total || row >= 11 {
+        return None;
+    }
+    let len = (total - start).min(11);
+    let mut entries = Vec::new();
+    for i in start..start + len {
+        let e = if grid == 3 {
+            let pair = words::<8>(m, p.checked_add(ids + 8 * i)?)?;
+            let id = half(&pair, 0);
+            let from = unit(m, m.plain_read32(0x57f69c)?, half(&pair, 4) as i16)?;
+            Entry {
+                id,
+                name: skill_name(m, id),
+                icon: skill_icon(m, id),
+                detail: skill_cost(m, half(&pair, 4) as i16, id)
+                    .map(|n| format!("{}    {n} MP", from.name))
+                    .unwrap_or(from.name),
+            }
+        } else {
+            let a = p.checked_add(ids + 2 * i)?;
+            let id = half(&words::<4>(m, a & !3)?, (a & 2) as usize);
+            item(m, id).unwrap_or_else(|| Entry {
+                id,
+                name: format!("#{id}"),
+                detail: String::new(),
+                icon: None,
+            })
+        };
+        entries.push(e);
+    }
+    let mut heading = cmd.label().to_string();
+    if grid >= 5 {
+        if let Some(gear) = equipment(m) {
+            let current = &gear[(grid - 5) as usize];
+            heading = format!("{}   /   {}", cmd.label(), current.name);
+            for item in &mut entries {
+                if item.id == current.id {
+                    item.name = format!("E  {}", item.name);
+                }
+            }
+        }
+    }
+    Some(List {
+        mode: camp.group,
+        secondary: vec![],
+        heading,
+        row: row as u8,
+        start: start as u16,
+        total: total as u16,
+        entries,
+        help: crate::menu::help(m),
+        ready: row < len && m.plain_read32(p + 0x20) == Some(if grid >= 5 { 3 } else { 1 }),
+    })
+}
+
+fn keyed(m: &Memory, slot: u32, id: u16) -> Option<u32> {
+    let t = table(m, slot, 0)?;
+    if t.stride < 36 {
+        return None;
+    }
+    let (mut lo, mut hi) = (0, t.count);
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        let row = t.base + mid * t.stride;
+        match (m.plain_read32(row + 32)? as u16).cmp(&id) {
+            std::cmp::Ordering::Less => lo = mid + 1,
+            std::cmp::Ordering::Greater => hi = mid,
+            std::cmp::Ordering::Equal => return Some(row),
+        }
+    }
+    None
+}
+pub fn skill_cost(m: &Memory, user: i16, id: u16) -> Option<i32> {
+    let root = m.plain_read32(0x57f69c)?;
+    let r = words::<0x88>(m, keyed(m, 4, id)?)?;
+    let offset = match user {
+        -1 => 0x90,
+        0..=23 => 0xf4 + user as u32 * 0x12c,
+        _ => return None,
+    };
+    let u = words::<0x4c>(m, root.checked_add(offset)?)?;
+    let rank = (0..8)
+        .find(|i| half(&u, 0x34 + i * 2) == id)
+        .map_or(0, |i| u[0x44 + i] as i8);
+    let mut cost = i32::from(r[0x22]);
+    let start = if rank >= 0 { 0x62 } else { 0x74 };
+    for i in 0..usize::from(rank.unsigned_abs().min(9)) {
+        let kind = r[start + i * 2];
+        if kind == 0 {
+            break;
+        }
+        if kind == 4 || (kind == 7 && user >= 0) {
+            cost -= i32::from(rank.signum()) * i32::from(r[start + i * 2 + 1] as i8);
+        }
+    }
+    if user >= 0 {
+        let bits = m.plain_read32(root.checked_add(0x2d68)?)?;
+        for i in 12..16 {
+            if bits & (1 << i) != 0 {
+                cost = cost.saturating_sub(m.plain_read32(keyed(m, 11, i)? + 0x38)? as i32);
+            }
+        }
+    }
+    Some(cost.max(1))
+}
+pub fn base_cost(m: &Memory, id: u16) -> Option<u8> {
+    let r = words::<36>(m, keyed(m, 4, id)?)?;
+    Some(r[0x22])
+}
+
+pub fn sort_menu(m: &Memory) -> Option<List> {
+    let ptr = m.plain_read32(0x57f280)?;
+    let work = words::<0xb0>(m, ptr.checked_add(0x744)?)?;
+    let state = word(&work, 0);
+    if !(1..=3).contains(&state) {
+        return None;
+    }
+    let n = word(&work, 0x10) as usize;
+    let row = word(&work, 0x64) as usize;
+    let start = word(&work, 0x68) as usize;
+    if n > 20 || row + start >= n {
+        return None;
+    }
+    let t = table(m, 0x38, 0)?;
+    if !matches!(t.stride, 0x68 | 0x72) {
+        return None;
+    }
+    let mut entries = vec![];
+    for &key in &work[0x14 + start..0x14 + n.min(start + if work[10] == 2 { 10 } else { 9 })] {
+        let mut name = None;
+        for i in 0..t.count.min(256) {
+            let p = t.base + i * t.stride;
+            let raw = words::<28>(m, p & !3)?;
+            let offset = (p & 3) as usize;
+            if half(&raw, offset) == u16::from(key) {
+                name = Some(text(&raw[offset + 2..offset + 24]));
+                break;
+            }
+        }
+        entries.push(Entry {
+            id: key as u16,
+            name: name.unwrap_or_else(|| format!("#{key}")),
+            ..Default::default()
+        });
+    }
+    Some(List {
+        mode: 106,
+        heading: "Sort".into(),
+        row: row as u8,
+        start: start as u16,
+        total: n as u16,
+        entries,
+        ready: state == 2,
+        help: crate::menu::help(m),
+        ..Default::default()
+    })
+}

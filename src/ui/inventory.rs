@@ -1,0 +1,296 @@
+use super::*;
+impl Ui {
+    pub(super) fn element(&mut self, idx: u8, x: i32, y: i32, size: i32) {
+        let (a, b) = if idx >= 20 {
+            let v = i32::from(idx - 20);
+            (68 + (v % 5) * 12, (v / 5) * 12)
+        } else {
+            (i32::from(idx % 5) * 12, i32::from(idx / 5) * 12)
+        };
+        self.art("elem", [a, b, 12, 12], [x, y, size, size], 0xffffff, 1.);
+    }
+    pub(super) fn camp_contents(&mut self, c: &crate::menu::Camp) -> bool {
+        if !c.equipment.is_empty() {
+            self.panel(318, 98, 644, 369);
+            for (i, e) in c.equipment.iter().enumerate() {
+                let y = 113 + i as i32 * 48;
+                let selected = i as u8 == c.row;
+                if selected {
+                    self.cursor(329, y, 622, 46);
+                } else {
+                    self.rect(329, y, 622, 1, RULE);
+                }
+                self.element(20 + i as u8, 364, y + 7, 31);
+                self.label(
+                    410,
+                    y + 33,
+                    25.,
+                    PALE,
+                    true,
+                    c.entries.get(i).map_or("", |v| v.label()),
+                    177,
+                );
+                self.label(
+                    609,
+                    y + 33,
+                    26.,
+                    if selected { AQUA } else { LIGHT },
+                    true,
+                    &e.name,
+                    326,
+                );
+            }
+            true
+        } else if matches!(c.group, 8 | 10 | 11) {
+            if c.pairs.is_empty() {
+                return true;
+            }
+            let w = 535;
+            self.panel(34, 103, w, 58 + 94 * c.pairs.len() as i32);
+            self.label(59, 143, 29., AQUA, true, "Recommended", 485);
+            for (i, pair) in c.pairs.iter().enumerate() {
+                let y = 160 + 94 * i as i32;
+                if !c.open && i as u8 == c.row {
+                    self.cursor(42, y, w - 16, 86);
+                }
+                self.rect(48, y, w - 27, 1, RULE);
+                for (j, id) in pair.portraits.iter().enumerate() {
+                    self.face(*id, 56 + j as i32 * 71, y + 13, 56);
+                }
+                self.label(112, y + 50, 22., LIGHT, true, "+", 19);
+                self.label(182, y + 50, 22., LIGHT, true, "=", 19);
+                self.label(268, y + 36, 27., AQUA, true, &pair.result, 267);
+                self.label(268, y + 68, 21., LIGHT, true, &pair.parents, 277);
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(super) fn inventory(&mut self, game: &Game, hover: Option<u8>) {
+        let Some(list) = &game.list else {
+            return;
+        };
+        let (x, y, w, h) = crate::controls::geometry(game.view);
+        if list.mode == 110 {
+            self.panel(44, 62, 524, 88);
+            self.label(62, 96, 23., PALE, true, &list.secondary[0], 473);
+            self.label(
+                64,
+                132,
+                27.,
+                AQUA,
+                true,
+                &format!("Fusion    {}", list.heading),
+                473,
+            );
+            return;
+        }
+        if list.mode == 108 {
+            self.panel(x - 11, y - 69, w * 4 + 20, h + 83);
+            self.label(x + 11, y - 25, 29., AQUA, true, &list.heading, 790);
+            self.center(
+                958,
+                y - 25,
+                198,
+                24.,
+                LIGHT,
+                &format!("{} / {}", list.start + u16::from(list.row) + 1, list.total),
+            );
+            for (i, entry) in list.entries.iter().enumerate() {
+                let left = x + i as i32 * w;
+                if list.row as usize == i {
+                    self.cursor(left, y, w - 4, h);
+                }
+                if hover == Some(i as u8) {
+                    self.rect(left, y + h - 4, w - 4, 3, LIGHT);
+                }
+                if entry.id != 0 {
+                    self.face(entry.id, left + 29, y + 5, 211);
+                } else {
+                    self.center(left, y + 130, w, 60., MUTED, "?");
+                }
+                self.center(left, y + 243, w, 29., LIGHT, &entry.name);
+                self.center(left, y + 278, w, 24., AQUA, &entry.detail);
+            }
+            self.help(&list.help);
+            self.footer(true, true);
+            return;
+        }
+        if list.mode == crate::journal::MODE {
+            self.panel(x - 12, y - 11, 2 * w + 24, h * 2 + 21);
+            for (i, e) in list.entries.iter().enumerate() {
+                let left = x + (i / 2) as i32 * w;
+                let top = y + h * (i % 2) as i32;
+                let sel = i == list.row as usize;
+                if sel {
+                    self.cursor(left, top, w - 2, h - 1);
+                } else {
+                    self.rect(left, top, w, 1, RULE);
+                }
+                if hover == Some(i as u8) {
+                    self.rect(left + w - 4, top, 3, h - 1, LIGHT);
+                }
+                self.label(
+                    left + 31,
+                    top + 27,
+                    23.,
+                    if sel { AQUA } else { LIGHT },
+                    true,
+                    &e.name,
+                    w - 163,
+                );
+                self.label(
+                    left + w - 124,
+                    top + 27,
+                    19.,
+                    if e.detail.contains("NEW") {
+                        0xe4f451
+                    } else {
+                        PALE
+                    },
+                    true,
+                    &e.detail,
+                    118,
+                );
+            }
+            self.panel(1048, 608, 212, 101);
+            self.center(1050, 637, 207, 21., AQUA, &list.heading);
+            self.center(
+                1050,
+                665,
+                207,
+                19.,
+                LIGHT,
+                &format!(
+                    "{} / {}    Q  Note  E",
+                    list.start + u16::from(list.row) + 1,
+                    list.total
+                ),
+            );
+            self.center(1050, 693, 207, 20., PALE, "Esc    Back");
+            return;
+        }
+        if !list.secondary.is_empty() {
+            let top = (y + list.entries.len() as i32 * h + 32).min(424);
+            let x = if list.entries.len() <= 6 { x } else { 49 };
+            self.panel(x - 14, top, w + 28, 181);
+            self.label(x + 13, top + 36, 26., AQUA, true, "Inheriting", 338);
+            for (i, skill) in list.secondary.iter().enumerate() {
+                self.label(
+                    x + 19 + 265 * (i / 4) as i32,
+                    top + 71 + 30 * (i % 4) as i32,
+                    23.,
+                    LIGHT,
+                    true,
+                    skill,
+                    250,
+                );
+            }
+        }
+        if matches!(list.mode, 102 | 104) {
+            self.panel(38, 531, 409, 66);
+            self.center(
+                46,
+                574,
+                386,
+                25.,
+                AQUA,
+                if list.mode == 102 {
+                    "I     Change skills"
+                } else {
+                    "Tab    Run search"
+                },
+            );
+        }
+        self.panel(
+            x - 14,
+            y - 65,
+            w + 28,
+            list.entries.len().clamp(1, 12) as i32 * h + 79,
+        );
+        self.label(x + 12, y - 24, 34., AQUA, true, &list.heading, w - 180);
+        self.center(
+            x + w - 165,
+            y - 24,
+            149,
+            25.,
+            PALE,
+            &format!(
+                "{} / {}",
+                if list.total > 0 {
+                    list.start + u16::from(list.row) + 1
+                } else {
+                    0
+                },
+                list.total
+            ),
+        );
+        for (i, e) in list.entries.iter().enumerate() {
+            let top = y + h * i as i32;
+            let selected = i == list.row as usize;
+            if selected {
+                self.cursor(x, top, w, h - 2);
+            } else {
+                self.shade(x, top, w, h - 2, 0x010406, 120);
+                self.rect(x, top, w, 1, RULE);
+            }
+            if hover == Some(i as u8) {
+                self.rect(x + w - 5, top, 3, h - 2, LIGHT);
+            }
+            if let Some(icon) = e.icon {
+                self.element(icon, x + 28, top + 6, 26);
+            }
+            self.label(
+                x + 57,
+                top + h / 2 + 8,
+                26.,
+                if selected { AQUA } else { LIGHT },
+                true,
+                &e.name,
+                if e.detail.is_empty() { w - 70 } else { w - 280 },
+            );
+            self.label(
+                x + w - 212,
+                top + h / 2 + 8,
+                24.,
+                if list.mode == crate::camp::APP {
+                    if e.detail == "Bought" {
+                        AQUA
+                    } else if e.detail.starts_with("NEW") {
+                        0xf2fd78
+                    } else {
+                        PALE
+                    }
+                } else {
+                    PALE
+                },
+                true,
+                &e.detail,
+                201,
+            );
+        }
+        if list.entries.is_empty() {
+            self.center(x, y + 72, w, 28., MUTED, "No Data");
+        }
+        self.help(&list.help);
+        self.footer(true, game.view.ready)
+    }
+    pub(super) fn help(&mut self, lines: &[String]) {
+        if !lines.is_empty() {
+            self.panel(27, 619, 782, 81);
+            for (i, line) in lines.iter().take(2).enumerate() {
+                self.label(
+                    49,
+                    650 + 31 * i as i32,
+                    24.,
+                    if i == 0 { LIGHT } else { AQUA },
+                    false,
+                    line,
+                    736,
+                );
+            }
+        }
+    }
+}

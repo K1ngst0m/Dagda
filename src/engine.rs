@@ -1,0 +1,142 @@
+use crate::Result;
+use sha2::{Digest, Sha256};
+use std::{path::Path, time::Instant};
+use zakuro_core::{loader, mods, recompiled::Library, Config, System};
+
+pub const TITLE: u64 = 0x0004_0000_0019_A200;
+pub const CODE_SHA: &str = "0b5338c4eace771ae809a06977a785ea4e00fd41c63e58d3f05fa6a255561bbe";
+const _: () = assert!(recomp_abi::ABI == 8);
+const ENTRIES: &str = include_str!("../profiles/usa-v2.entries");
+
+fn entries() -> Vec<u32> {
+    ENTRIES
+        .lines()
+        .map(|s| u32::from_str_radix(s, 16).expect("profile format"))
+        .collect()
+}
+
+/// Validate the base game separately from the applied content. The only game data
+/// the executable contains is a list of additional function start addresses.
+pub fn verify(path: &Path) -> Result<()> {
+    let title = zakuro_fs::Title::load(path)?;
+    if title.program_id() != TITLE {
+        return Err(format!(
+            "Expected SMT IV Apocalypse USA ({TITLE:016X}), got {:016X}",
+            title.program_id()
+        )
+        .into());
+    }
+    let hash = format!("{:x}", Sha256::digest(title.code()?));
+    if hash != CODE_SHA {
+        return Err(format!(
+            "Unknown .code SHA-256 {hash}. This build supports the unmodified USA v2 base game."
+        )
+        .into());
+    }
+    Ok(())
+}
+
+pub fn boot(
+    options: &crate::Options,
+    clock: Option<u64>,
+    active: &mut crate::mods::Active,
+) -> Result<System> {
+    let (path, data) = (&options.game, &options.data);
+    let device = options
+        .interpolate
+        .then(|| {
+            zakuro_gpu::SharedDevice::new()
+                .map(std::sync::Arc::new)
+                .map_err(|e| log::warn!("Vulkan: {e}"))
+                .ok()
+        })
+        .flatten();
+    let mod_root = active.root();
+    let mut system = loader::load(
+        path,
+        Config {
+            data_dir: Some(data.to_owned()),
+            mod_data_dir: mod_root.clone(),
+            clock,
+            resolution: options.resolution,
+            device,
+            interpolate: options.interpolate,
+            hardware_renderer: true,
+            find_recompiled: false,
+            ..Default::default()
+        },
+    )?;
+    let title = system.title.as_ref().ok_or("Loader returned no title")?;
+    let (code, patched) = mods::code(title, Some(mod_root.as_ref().unwrap_or(data)))?;
+    let start = Instant::now();
+    let hints = if patched { Vec::new() } else { entries() };
+    let mut hooks = if options.aspect > crate::projection::BASE {
+        crate::projection::HOOKS
+    } else {
+        &[]
+    }
+    .to_vec();
+    if !options.console {
+        hooks.push((crate::mapper::PC, crate::mapper::hook));
+    }
+    if active.logic.is_some() {
+        hooks.push((crate::mods::logic::REWARD_PC, crate::mods::logic::hook));
+    }
+    crate::mods::logic::install(active.logic.take());
+    let hook_pcs = hooks.iter().map(|h| h.0).collect::<Vec<_>>();
+    println!(
+        "render scale={} aspect={:.4} interpolation={}",
+        system.gpu.scale(),
+        options.aspect,
+        system.gpu.interpolates()
+    );
+    let image = zakuro_aot::compile_title(
+        TITLE,
+        &title.exheader,
+        &code,
+        &hook_pcs,
+        &hints,
+        zakuro_aot::CompileOptions {
+            observe: crate::game::PROBES,
+            ..Default::default()
+        },
+        |_, _| {},
+    );
+    let count = image.entries.len();
+    if count == 0 || !image.entries.windows(2).all(|w| w[0].0 < w[1].0) {
+        return Err("AOT compiler returned invalid entries".into());
+    }
+    let mut library = Library::direct(
+        image
+            .into_loaded_exec()?
+            .with_overrides(&hooks)
+            .with_plugin_state(crate::projection::state(options.aspect)),
+    );
+    let stale = library.check(&mut system.memory);
+    if stale != 0 {
+        return Err(
+            format!("Executable changed since compilation ({stale} stale functions)").into(),
+        );
+    }
+    println!("program={TITLE:016X} backend=direct abi={} hints={} entries={count} patched={patched} codegen_ms={}",recomp_abi::ABI,hints.len(),start.elapsed().as_millis());
+    system.recompiled = Some(library);
+    Ok(system)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn profile_is_for_us_v2() {
+        assert_eq!(
+            format!("{:x}", Sha256::digest(ENTRIES.as_bytes())),
+            "0ade2ccb29ae08a45dd70996115b3c4796a232c854014d0234a1962b8ee3a252"
+        );
+        let mut starts = entries();
+        assert_eq!(starts.len(), 181);
+        assert!(starts.iter().all(|&pc| (0x100000..0x526000).contains(&pc)));
+        starts.sort_unstable();
+        starts.dedup();
+        assert_eq!(starts.len(), 181);
+    }
+}

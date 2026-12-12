@@ -1,0 +1,314 @@
+//! Decode automap coverage from the title's source atlas. Layout, discovery
+//! state, party position and points of interest come from navigation records.
+use crate::{
+    data::{half, place},
+    game::{word, words},
+};
+use std::collections::BTreeSet;
+use zakuro_core::memory::Memory;
+use zakuro_fs::Title;
+use zakuro_gpu::texture::{sample_texel, TextureFormat};
+
+pub fn decompress(bytes: &[u8]) -> Option<Vec<u8>> {
+    if bytes.len() < 4 || bytes[0] != 17 {
+        return None;
+    }
+    let mut n = (word(bytes, 0) >> 8) as usize;
+    let mut stream = bytes[4..].iter().copied().map(usize::from);
+    if n == 0 {
+        n = word(bytes.get(4..8)?, 0) as usize;
+        stream.nth(3)?;
+    }
+    if n > 32 * 1024 * 1024 {
+        return None;
+    }
+    let mut data = Vec::with_capacity(n);
+    while data.len() < n {
+        let flags = stream.next()?;
+        for k in 0..8 {
+            if data.len() >= n {
+                break;
+            }
+            let b = stream.next()?;
+            if flags & (128 >> k) == 0 {
+                data.push(b as u8);
+                continue;
+            }
+            let (len, tail) = match b >> 4 {
+                0 => {
+                    let b = (b << 8) + stream.next()?;
+                    ((b >> 4) + 17, b & 15)
+                }
+                1 => {
+                    let b = ((b & 15) << 16) + (stream.next()? << 8) + stream.next()?;
+                    ((b >> 4) + 273, b & 15)
+                }
+                len => (len + 1, b & 15),
+            };
+            let distance = (tail << 8) + stream.next()? + 1;
+            if distance > data.len() || len > n - data.len() {
+                return None;
+            }
+            for _ in 0..len {
+                data.push(data[data.len() - distance])
+            }
+        }
+    }
+    Some(data)
+}
+pub struct Atlas {
+    pub id: u32,
+    width: u32,
+    height: u32,
+    coverage: Vec<u8>,
+}
+impl Atlas {
+    pub fn load(title: &Title, id: u32) -> Option<Self> {
+        if !(1..100).contains(&id) {
+            return None;
+        }
+        let path = format!("tex/stex/automap/am{id:03}.cmp");
+        let override_bytes = title
+            .layered
+            .as_ref()
+            .and_then(|l| l.modded_files(|p| p.eq_ignore_ascii_case(&path)).pop());
+        let bytes = if let Some((_, ref replacement)) = override_bytes {
+            replacement.as_slice()
+        } else {
+            let file = title.romfs.as_ref()?.lookup(&path).ok()?;
+            title.read_romfs(&file, 0, file.data_size as usize)?
+        };
+        let data = decompress(bytes)?;
+        if data.len() < 128 || &data[0..4] != b"STEX" || word(&data, 20) != 0x8034 {
+            return None;
+        }
+        let (w, h) = (word(&data, 12), word(&data, 16));
+        if w == 0 || w > 4096 || h == 0 || h > 4096 {
+            return None;
+        }
+        let tex = data.get(word(&data, 32) as usize..)?;
+        if tex.len() < w as usize * h as usize * 2 {
+            return None;
+        }
+        let mut coverage = Vec::with_capacity((w * h) as usize);
+        for y in 0..h {
+            for x in 0..w {
+                coverage.push(sample_texel(tex, TextureFormat::Rgba5551, w, x, y)[3]);
+            }
+        }
+        Some(Self {
+            id,
+            width: w,
+            height: h,
+            coverage,
+        })
+    }
+    pub fn path(&self, x: i32, y: i32) -> bool {
+        (0..self.width as i32).contains(&x)
+            && (0..self.height as i32).contains(&y)
+            && self.coverage[y as usize * self.width as usize + x as usize] > 0
+    }
+}
+
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+pub struct Room {
+    pub cat: u8,
+    pub x: i32,
+    pub y: i32,
+    pub u: i32,
+    pub v: i32,
+    pub w: i32,
+    pub h: i32,
+    pub fog: bool,
+}
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+pub struct Marker {
+    pub cat: u8,
+    pub kind: u16,
+    pub sprite: Option<(i32, i32, i32, i32)>,
+    pub x: i32,
+    pub y: i32,
+}
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+pub struct Map {
+    pub open: bool,
+    pub pan: (i32, i32),
+    pub close: bool,
+    pub goal: bool,
+    pub floor: i8,
+    pub home: i8,
+    pub id: u32,
+    pub section: u32,
+    pub cat: u8,
+    pub heading: i32,
+    pub x: i32,
+    pub y: i32,
+    pub rooms: Vec<Room>,
+    pub markers: Vec<Marker>,
+    pub explored: BTreeSet<(u8, i32, i32)>,
+}
+fn float(raw: &[u8], i: usize) -> Option<i32> {
+    let v = f32::from_bits(word(raw, i));
+    (v.is_finite() && v.abs() < 32768.).then_some(v.round() as i32)
+}
+/// A texture descriptor maps a source asset ID to an atlas subregion, independent of the framebuffer.
+fn region(mem: &Memory, bank: u32, sprite: u16) -> Option<(i32, i32, i32, i32)> {
+    let ptr = |base: u32, offset: u32| mem.plain_read32(base.checked_add(offset)?);
+    let root = mem.plain_read32(0x59dbb8)?;
+    let archive = ptr(root, bank.checked_mul(24)?)?;
+    let group = ptr(archive, 0)?;
+    let array = ptr(group, u32::from(sprite / 1000) * 32 + 4)?;
+    let entries = ptr(array, 0)?;
+    let rect = words::<8>(mem, entries.checked_add(u32::from(sprite % 1000) * 20)?)?;
+    Some((
+        half(&rect, 0) as i32,
+        half(&rect, 2) as i32,
+        half(&rect, 4) as i32,
+        half(&rect, 6) as i32,
+    ))
+}
+impl Map {
+    pub fn read(m: &Memory, base: u32) -> Option<Self> {
+        if !(0x100000..0x40000000).contains(&base) {
+            return None;
+        }
+        let owner = words::<0x68>(m, m.plain_read32(0x587f28)?)?;
+        let flags = m.plain_read32(0x5f15fc + 0x460)?;
+        let alt = flags & 255 != 0;
+        let goal = flags & 0xff0000 != 0;
+        let offset = if alt { 0x3c } else { 12 };
+        let id = word(&owner, offset);
+        let section = word(&owner, offset + 4);
+        let cat = word(&owner, offset + 8) as u8;
+        let close =
+            m.plain_read32(m.plain_read32(0x57f69c)?.checked_add(0x4c00)?)? >> 16 & 255 == 6;
+        let floor = m.plain_read32(base + 0x64)? as i8;
+        let home = m.plain_read32(base + 0x20510)? as i8;
+        if !(1..100).contains(&id) || section > 255 || (!alt && !goal && word(&owner, 40) != id) {
+            return None;
+        }
+        let heading = float(&owner, 24)?.rem_euclid(360);
+        let (x, y) = (
+            m.plain_read32(base + 0x1484)? as i32,
+            m.plain_read32(base + 0x1488)? as i32,
+        );
+        if x.unsigned_abs() > 65536 || y.unsigned_abs() > 65536 {
+            return None;
+        }
+        let mut rooms = Vec::new();
+        let mut markers = Vec::new();
+        let mut explored = BTreeSet::new();
+        let room_count = m.plain_read32(base + 0x84f4)?;
+        let marker_count = m.plain_read32(base + 0x7b8c)?;
+        let cells = m.plain_read32(base + 0x204f8)?;
+        if room_count > 24 || marker_count > 256 || cells > 2048 {
+            return None;
+        }
+        for i in 0..room_count {
+            let r = words::<76>(m, base + 0x7b94 + i * 100)?;
+            if half(&r, 52) == 0 {
+                continue;
+            }
+            let Some((u, v, w, h)) = region(m, word(&r, 0), half(&r, 8)) else {
+                continue;
+            };
+            if !(1..=4096).contains(&w) || !(1..=4096).contains(&h) {
+                continue;
+            }
+            rooms.push(Room {
+                cat: r[4],
+                x: float(&r, 12)?,
+                y: float(&r, 16)?,
+                u,
+                v,
+                w,
+                h,
+                fog: !matches!(r[4], 0xbb..=0xbe | 0xa6),
+            });
+        }
+        for i in 0..marker_count {
+            let r = words::<76>(m, base + 0x178c + i * 100)?;
+            if half(&r, 52) == 0 || word(&r, 0) != 11 {
+                continue;
+            }
+            let (x, y) = (
+                float(&r, 12)? + float(&r, 20)? / 2,
+                float(&r, 16)? + float(&r, 24)? / 2,
+            );
+            let kind = half(&r, 8);
+            if markers.iter().any(|p: &Marker| p.x == x && p.y == y) {
+                continue;
+            }
+            markers.push(Marker {
+                cat: r[4],
+                kind,
+                sprite: region(m, 11, kind),
+                x,
+                y,
+            });
+        }
+        for i in 0..cells {
+            let addr = base + 0x84f8 + 48 * i;
+            let state = m.plain_read32(addr)?;
+            if state & 0xffff != 1 {
+                continue;
+            }
+            let data = words::<8>(m, addr + 12)?;
+            explored.insert(((state >> 16) as u8, float(&data, 0)?, float(&data, 4)?));
+        }
+        Some(Self {
+            id,
+            section,
+            open: m.plain_read32(0x5f15fc + 0x20)? & 0xff00 != 0
+                && m.plain_read32(base + 0x5c)? & 255 == 5,
+            pan: (
+                float(&owner, 0x60).unwrap_or_default(),
+                float(&owner, 0x64).unwrap_or_default(),
+            ),
+            close,
+            goal,
+            floor,
+            home,
+            cat,
+            heading,
+            x,
+            y,
+            rooms,
+            markers,
+            explored,
+        })
+    }
+    pub fn name(&self, m: &Memory) -> String {
+        let mut section = self.section;
+        if !self.rooms.iter().any(|r| r.cat == self.cat) {
+            if let (Some(room), Some(t)) = (
+                self.rooms.first(),
+                crate::data::table(m, 0x2b, 0).filter(|t| t.stride == 20),
+            ) {
+                for i in 0..t.count.min(8192) {
+                    let Some(v) = words::<8>(m, t.base + t.stride * i) else {
+                        break;
+                    };
+                    if half(&v, 0) as u32 == self.id && v[4] == room.cat {
+                        section = half(&v, 2) as u32;
+                        break;
+                    }
+                }
+            }
+        }
+        place(m, self.id as u16, section as u16)
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn lz_overlap_and_truncation() {
+        assert_eq!(
+            decompress(&[17, 6, 0, 0, 0x20, b'a', b'b', 0x30, 1]).unwrap(),
+            b"ababab"
+        );
+        assert_eq!(decompress(&[17, 6, 0, 0, 128, 0x50, 0]), None);
+        assert_eq!(decompress(&[17, 0, 0, 0]), None);
+    }
+}

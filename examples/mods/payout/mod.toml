@@ -1,0 +1,5 @@
+api = 1
+id = "payout"
+version = "1.0.0"
+code_sha256 = "0b5338c4eace771ae809a06977a785ea4e00fd41c63e58d3f05fa6a255561bbe"
+battle_reward = "bonus.rhai"

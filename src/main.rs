@@ -1,0 +1,473 @@
+mod battle;
+mod camp;
+mod controls;
+mod data;
+mod desktop;
+mod engine;
+mod fusion;
+mod game;
+mod inventory;
+mod journal;
+mod map;
+mod mapper;
+mod menu;
+mod mods;
+mod name;
+mod preferences;
+mod projection;
+mod saves;
+mod ui;
+
+use std::{
+    collections::BTreeSet,
+    env, fs,
+    path::{Path, PathBuf},
+};
+use zakuro_common::Screen;
+use zakuro_core::{replay::Replay, FrameOutcome};
+
+pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+const HELP: &str = "smt4a --game <USA v2 .3ds or .cci> [--data <directory>] [--resolution 1..4]
+    [--aspect 5:3|16:9|21:9] [--no-interpolation] [--fullscreen] [--headless --frames N] [--console] [--trace] [--replay inputs.txt] [--dump 100,200] [--clock milliseconds]
+    [--profile profile.toml | --safe-mode]
+    --backup | --list-backups | --restore <id>    Manage saves under --data
+    --verify   Check title and code revision without opening saves";
+struct Options {
+    game: PathBuf,
+    data: PathBuf,
+    resolution: u32,
+    interpolate: bool,
+    aspect: f32,
+    console: bool,
+
+    headless: bool,
+    replay: Option<PathBuf>,
+    clock: Option<u64>,
+    frames: Option<u64>,
+    dump: BTreeSet<u64>,
+    profile: Option<PathBuf>,
+    safe_mode: bool,
+    verify: bool,
+    trace: bool,
+    prefs: preferences::Preferences,
+}
+fn default_data() -> PathBuf {
+    if let Some(v) = env::var_os("RECOMPLAUNCHER_DATA") {
+        return v.into();
+    }
+    let root = if cfg!(windows) {
+        env::var_os("APPDATA").map(PathBuf::from)
+    } else if cfg!(target_os = "macos") {
+        env::var_os("HOME").map(|x| PathBuf::from(x).join("Library/Application Support"))
+    } else {
+        env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .or_else(|| env::var_os("HOME").map(|x| PathBuf::from(x).join(".local/share")))
+    };
+    root.unwrap_or_else(|| PathBuf::from(".")).join("smt4a")
+}
+impl Options {
+    fn parse() -> Result<Self> {
+        let mut manage = None;
+        let mut game = None;
+        let mut data = None;
+        let mut resolution = None;
+        let mut interpolate = true;
+        let mut aspect = None;
+        let mut console = false;
+        let mut fullscreen = false;
+        let mut headless = false;
+        let mut profile = None;
+        let mut safe_mode = false;
+        let mut verify = false;
+        let mut trace = false;
+        let mut clock = None;
+        let mut frames = None;
+        let mut replay = None;
+        let mut dump = BTreeSet::new();
+        let mut args = env::args_os().skip(1);
+        while let Some(arg) = args.next() {
+            let name = arg.to_string_lossy();
+            let mut value = || {
+                args.next()
+                    .ok_or_else(|| format!("Missing value for {name}"))
+            };
+            match name.as_ref() {
+                "--help" | "-h" => {
+                    println!("{HELP}");
+                    std::process::exit(0)
+                }
+                "--backup" | "--list-backups" => manage = Some(name.into_owned()),
+                "--restore" => manage = Some(value()?.to_string_lossy().to_string()),
+                "--game" => game = Some(PathBuf::from(value()?)),
+                "--data" => data = Some(PathBuf::from(value()?)),
+                "--fullscreen" => fullscreen = true,
+                "--console" => console = true,
+                "--headless" => headless = true,
+                "--no-interpolation" => interpolate = false,
+                "--aspect" => {
+                    aspect = Some(match value()?.to_string_lossy().as_ref() {
+                        "5:3" => projection::BASE,
+                        "16:9" => projection::WIDE,
+                        "21:9" => projection::ULTRA,
+                        _ => return Err("Use --aspect 5:3, 16:9 or 21:9".into()),
+                    })
+                }
+                "--trace" => trace = true,
+                "--profile" => profile = Some(PathBuf::from(value()?)),
+                "--safe-mode" => safe_mode = true,
+                "--verify" => verify = true,
+                "--frames" => frames = Some(value()?.to_string_lossy().parse()?),
+                "--resolution" => resolution = Some(value()?.to_string_lossy().parse()?),
+                "--replay" => replay = Some(PathBuf::from(value()?)),
+                "--clock" => clock = Some(value()?.to_string_lossy().parse()?),
+                "--dump" => {
+                    for token in value()?.to_string_lossy().split(',') {
+                        dump.insert(token.parse()?);
+                    }
+                }
+                _ if !name.starts_with('-') && game.is_none() => game = Some(arg.into()),
+                _ => return Err(format!("Unknown option {name}\n{HELP}").into()),
+            }
+        }
+        if let Some(command) = manage {
+            let data = data.unwrap_or_else(default_data);
+            {
+                let _session = saves::Session::acquire(&data)?;
+                match command.as_str() {
+                    "--backup" => {
+                        println!("{}", saves::backup(&data)?.ok_or("No saves available")?)
+                    }
+                    "--list-backups" => {
+                        for id in saves::list(&data)? {
+                            println!("{id}")
+                        }
+                    }
+                    id => saves::restore(&data, id)?,
+                }
+            }
+            std::process::exit(0)
+        }
+        let isolated = data.is_some();
+        let data = data.unwrap_or_else(default_data);
+        let mut prefs = if console || safe_mode || verify {
+            preferences::Preferences::default()
+        } else {
+            preferences::Preferences::load(&data)?
+        };
+        if game.is_none() && !headless && !verify && replay.is_none() {
+            game = preferences::select_game()?;
+            if game.is_none() {
+                std::process::exit(0)
+            }
+        }
+        let mut aspect = aspect.unwrap_or(prefs.ratio()?);
+        interpolate &= prefs.interpolation;
+        fullscreen |= prefs.fullscreen;
+        prefs.fullscreen = fullscreen;
+        if console {
+            aspect = projection::BASE;
+            interpolate = false;
+        }
+        let resolution = resolution.unwrap_or(if console { 1 } else { prefs.resolution });
+        if !(1..=4).contains(&resolution) {
+            return Err("Resolution must be 1 through 4".into());
+        }
+        if headless && frames.unwrap_or(0) == 0 {
+            return Err("Use --frames N for a headless run".into());
+        }
+        if replay.is_some() && (!isolated || clock.is_some()) {
+            return Err("Replay requires isolated --data and uses its recorded clock".into());
+        }
+        Ok(Self {
+            game: game.ok_or(HELP)?,
+            data,
+            prefs,
+            resolution,
+            interpolate,
+            aspect,
+            console,
+
+            headless,
+            replay,
+            clock,
+            frames,
+            dump,
+            profile,
+            safe_mode,
+            verify,
+            trace,
+        })
+    }
+}
+
+fn save_ppm(path: &Path, rgba: &[u8], w: u32, h: u32) -> Result<()> {
+    use std::io::Write;
+    let mut output = std::io::BufWriter::new(fs::File::create(path)?);
+    write!(output, "P6\n{w} {h}\n255\n")?;
+    for px in rgba.chunks_exact(4) {
+        output.write_all(&px[..3])?
+    }
+    output.flush()?;
+    Ok(())
+}
+fn run() -> Result<()> {
+    let options = Options::parse()?;
+    engine::verify(&options.game)?;
+    let _session = (!options.verify)
+        .then(|| saves::Session::acquire(&options.data))
+        .transpose()?;
+    let mut active = mods::Active::load(&options)?;
+    if options.verify {
+        println!("Verified USA v2");
+        return Ok(());
+    }
+    if options.console && !options.headless {
+        return Err("Console diagnostics require --headless".into());
+    }
+    if options.replay.is_none() && !options.headless {
+        if let Some(id) = saves::backup(&options.data)? {
+            println!("startup_backup={id}");
+        }
+    }
+    let mut replay = options.replay.as_deref().map(Replay::open).transpose()?;
+    let clock = replay.as_ref().map(Replay::clock).or(options.clock);
+    let mut system = engine::boot(&options, clock, &mut active)?;
+    let mut desktop = (!options.headless)
+        .then(|| desktop::Desktop::open(&options.prefs, &options.data, options.frames.is_some()))
+        .transpose()?;
+    let creator = desktop.as_ref().map(|d| d.canvas.texture_creator());
+    let mut texture = None;
+    let mut overlay = None;
+    let frames = options.frames.unwrap_or(u64::MAX);
+    let mut completed = 0;
+    let mut between = 0u64;
+    let start = std::time::Instant::now();
+    let capture = options.data.join("captures");
+    if !options.dump.is_empty() {
+        fs::create_dir_all(&capture)?
+    }
+    let mut observer = game::Game::default();
+    let mut nav = controls::Navigation::default();
+    let mut ui = if !options.console && (!options.headless || !options.dump.is_empty()) {
+        Some(ui::Ui::new(
+            &options.data,
+            system.title.as_ref().ok_or("Missing cartridge")?,
+            &active.ui,
+            options.safe_mode,
+        )?)
+    } else {
+        None
+    };
+    let mut trace = options
+        .trace
+        .then(|| fs::File::create(options.data.join("state.jsonl")).map(std::io::BufWriter::new))
+        .transpose()?;
+    let mut map_actions = mapper::Actions::default();
+    'play: for frame in 1..=frames {
+        let mut input = Default::default();
+        let mut toggle = false;
+        if let Some(host) = &mut desktop {
+            loop {
+                host.naming(
+                    observer.view.page == game::Page::Name
+                        && observer.view.choice.is_none()
+                        && replay.is_none(),
+                );
+                if !host.poll(system.keyboard_request())? {
+                    break 'play;
+                }
+                if !host.menu.open {
+                    break;
+                }
+                let ui = ui.as_mut().unwrap();
+                ui.options(&host.menu);
+                host.present(
+                    creator.as_ref().unwrap(),
+                    &mut texture,
+                    &mut overlay,
+                    ui,
+                    &[],
+                    0,
+                    0,
+                    options.aspect,
+                )?;
+                host.pace();
+            }
+            if let (Some(response), Some(button)) = (&host.text, host.confirm_text.take()) {
+                system.answer_keyboard(response, button)
+            }
+            if !host.typed.is_empty() {
+                nav.type_name(&observer, &host.typed);
+            }
+            if observer.view.page == game::Page::Field
+                && observer.view.choice.is_none()
+                && replay.is_none()
+            {
+                toggle = host.map_input(observer.map.as_ref().is_some_and(|m| m.open));
+            }
+            input = host.input;
+        }
+        if let Some(recording) = &mut replay {
+            input = recording.input(frame - 1)
+        }
+        if !options.console {
+            if let Some(host) = desktop
+                .as_ref()
+                .filter(|h| h.clicked && h.text.is_none() && replay.is_none())
+            {
+                if let Some(intent) = host
+                    .pointer
+                    .and_then(|p| controls::hit_test(observer.view, p))
+                {
+                    nav.command(&observer, observer.view, intent, frame);
+                }
+            }
+            nav.apply(&observer, &mut input, frame);
+            let field = observer.view.page == game::Page::Field && observer.view.choice.is_none();
+            map_actions.update(field, toggle, &mut input.buttons);
+        }
+        let confirm = input
+            .buttons
+            .contains(zakuro_core::services::hid::PadState::A);
+        system.set_input(input);
+        let faults = system.memory.fault_summary().len();
+        let outcome = system.run_frame();
+        map_actions.finish();
+        if outcome != FrameOutcome::Completed {
+            return Err(format!("{outcome:?} at frame {frame}").into());
+        }
+        if system.memory.fault_summary().len() != faults {
+            eprintln!("frame {frame}: unmapped page")
+        }
+        completed = frame;
+        between += system.shows_between() as u64;
+        if replay.is_some() || options.headless {
+            if let Some(keyboard) = system.keyboard_request() {
+                system.answer_keyboard("Zakuro", keyboard.buttons.len().saturating_sub(1));
+            }
+        }
+        observer.update(
+            &mut system,
+            frame,
+            trace.as_mut().map(|w| w as &mut dyn std::io::Write),
+        )?;
+        if let Some(ui) = ui.as_mut() {
+            ui.motion.tick(&observer, frame, confirm);
+        }
+        let samples = system.take_audio();
+        let dump = options.dump.contains(&frame);
+        #[cfg(debug_assertions)]
+        if dump && options.trace {
+            observer.inspect(&system.memory, &capture, frame)?
+        }
+        if let Some(host) = &mut desktop {
+            host.push_audio(&samples)?
+        }
+        if !options.console && (dump || desktop.as_ref().is_some_and(|d| !d.fast || frame % 4 == 0))
+        {
+            let (pixels, w, h) = system
+                .gpu
+                .shows_directly()
+                .then(|| system.upright_screen(Screen::Top, system.shows_between()))
+                .flatten()
+                .or_else(|| system.upright_screen(Screen::Top, false))
+                .unwrap_or_else(|| system.read_screen_scaled(Screen::Top));
+            let ui = ui.as_mut().unwrap();
+            let pointer = desktop.as_ref().and_then(|d| d.pointer);
+            let keyboard = system
+                .keyboard_request()
+                .zip(desktop.as_ref().and_then(|d| d.text.as_deref()));
+            ui.prepare(&observer, system.title.as_ref().unwrap());
+            ui.compose(&observer, pointer, keyboard);
+            if desktop.as_ref().is_some_and(|h| h.peek) && keyboard.is_none() {
+                ui.active = false;
+                ui.invalidate();
+            }
+            if let Some(host) = &mut desktop {
+                host.present(
+                    creator.as_ref().unwrap(),
+                    &mut texture,
+                    &mut overlay,
+                    ui,
+                    &pixels,
+                    w,
+                    h,
+                    options.aspect,
+                )?
+            }
+            if dump {
+                let output = ui.capture(&pixels, w, h, options.aspect);
+                save_ppm(
+                    &capture.join(format!("screen-{frame}.ppm")),
+                    output.data(),
+                    output.width(),
+                    output.height(),
+                )?
+            }
+        }
+        if options.console && dump {
+            for (name, screen) in [("top", Screen::Top), ("bottom", Screen::Bottom)] {
+                let (pixels, w, h) = system.read_screen_scaled(screen);
+                save_ppm(&capture.join(format!("{name}-{frame}.ppm")), &pixels, w, h)?;
+            }
+        }
+        if let Some(host) = &mut desktop {
+            host.pace()
+        }
+        if frame % 10000 == 0 {
+            println!("frame={frame} of {frames}")
+        }
+    }
+    if let Some(host) = &desktop {
+        println!(
+            "presented={} audio_samples={} elapsed_ms={}",
+            host.presented,
+            host.audio_frames,
+            start.elapsed().as_millis()
+        )
+    }
+    let stats = system.recompiled.as_mut().unwrap().plugin_state().unwrap();
+    println!(
+        "interpolated={between} cameras={} projections={}",
+        stats.0[1], stats.0[2]
+    );
+    println!("reward_events={}", stats.0[3]);
+    let ran = system.recompiled_instructions;
+    if ran == 0 {
+        return Err("No AOT instructions executed".into());
+    }
+    println!(
+        "completed={completed} direct_instructions={ran} unmapped={}",
+        system.memory.fault_summary().len()
+    );
+    Ok(())
+}
+fn main() {
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
+    if let Err(e) = run() {
+        eprintln!("smt4a: {e}");
+        if !std::env::args_os().any(|x| {
+            matches!(
+                x.to_str(),
+                Some(
+                    "--headless"
+                        | "--verify"
+                        | "--backup"
+                        | "--restore"
+                        | "--list-backups"
+                        | "--frames"
+                )
+            )
+        }) {
+            use sdl3::messagebox::{show_simple_message_box, MessageBoxFlag};
+            let _ = show_simple_message_box(
+                MessageBoxFlag::ERROR,
+                "SMT IV Apocalypse",
+                &e.to_string(),
+                None,
+            );
+        }
+        std::process::exit(1)
+    }
+}

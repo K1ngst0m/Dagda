@@ -1,0 +1,209 @@
+//! Presentation clock. Advancing it has no access to the machine or input queue.
+//! Ticks are display vblanks (~59.83 Hz), including interpolated frames.
+use crate::{
+    battle::Unit,
+    game::{Game, Page, View},
+};
+use std::collections::HashMap;
+#[derive(Default)]
+pub struct Motion {
+    last: View,
+    now: u64,
+    born: u64,
+    moved: u64,
+    pressed: Option<u64>,
+    held: bool,
+    before: u8,
+    live: bool,
+    switching: bool,
+    leaving: Option<u64>,
+    bars: HashMap<u16, Bar>,
+}
+#[derive(Clone, Copy)]
+struct Bar {
+    start: u64,
+    source: [f32; 2],
+    target: [f32; 2],
+}
+fn eased(age: u64, duration: u64) -> f32 {
+    let p = (age as f32 / duration as f32).min(1.);
+    p * p * (3. - 2. * p)
+}
+impl Bar {
+    fn at(&self, tick: u64, idx: usize) -> f32 {
+        self.source[idx]
+            + (self.target[idx] - self.source[idx]) * eased(tick.saturating_sub(self.start), 15)
+    }
+}
+impl Motion {
+    fn update_unit(&mut self, u: &Unit) {
+        let now = self.now;
+        let target = [u.hp as f32, u.mp as f32];
+        let b = self.bars.entry(u.id).or_insert(Bar {
+            start: now,
+            source: target,
+            target,
+        });
+        if target != b.target {
+            *b = Bar {
+                start: now,
+                source: [b.at(now, 0), b.at(now, 1)],
+                target,
+            };
+        }
+    }
+    pub fn tick(&mut self, game: &Game, now: u64, down: bool) {
+        self.now = now;
+        let v = game.view;
+        let visible = v.choice.is_some()
+            || match v.page {
+                Page::Hidden => false,
+                Page::Field => game.map.is_some(),
+                Page::Battle => game.battle.as_ref().is_some_and(|b| !b.rows.is_empty()),
+                Page::Load | Page::Save => !matches!(v.mode, 10 | 11 | 21),
+                Page::Camp => game
+                    .camp
+                    .as_ref()
+                    .is_some_and(|c| (1..=6).contains(&c.state)),
+                _ => true,
+            };
+        if visible != self.live {
+            self.leaving = (!visible).then_some(now);
+        }
+        let row = v.choice.unwrap_or(v.row);
+        let old = self.last.choice.unwrap_or(self.last.row);
+        let entering = (!self.live && visible)
+            || v.page != self.last.page
+            || v.choice.is_some() != self.last.choice.is_some()
+            || (v.mode != self.last.mode
+                && matches!(v.page, Page::Camp | Page::Battle | Page::Field));
+        if entering {
+            self.switching = v.page == Page::Camp && self.last.page == Page::Camp && self.live;
+            self.born = now;
+            self.moved = now;
+            self.before = row;
+        } else if old != row {
+            self.before = old;
+            self.moved = now;
+        }
+        if down && !self.held && self.live {
+            self.pressed = Some(now);
+        }
+        self.held = down;
+        if !matches!(v.page, Page::Battle | Page::Camp | Page::Units | Page::List) {
+            self.bars.clear();
+        } else if v.revision != self.last.revision {
+            if v.page == Page::Battle {
+                if let Some(b) = &game.battle {
+                    for u in b.party.iter().flatten() {
+                        self.update_unit(u);
+                    }
+                }
+            } else {
+                for u in game.roster.iter().flatten() {
+                    self.update_unit(u);
+                }
+            }
+        }
+        self.last = v;
+        self.live = visible;
+    }
+    pub fn value(&self, id: u16, i: usize, actual: u16) -> f32 {
+        self.bars
+            .get(&id)
+            .map_or(actual as f32, |b| b.at(self.now, i))
+    }
+    pub fn reveal(&self) -> f32 {
+        let duration = match self.last.page {
+            Page::List | Page::Audio | Page::Difficulty => 10,
+            Page::Camp => 8,
+            _ => 6,
+        };
+        eased(self.now - self.born + 1, duration)
+    }
+    pub fn slide(&self) -> f32 {
+        eased(self.now - self.moved + 1, 6)
+    }
+    pub fn lift(&self, row: u8, selected: bool) -> f32 {
+        if selected && self.before == row {
+            1.
+        } else if selected {
+            self.slide()
+        } else if self.before == row {
+            1. - self.slide()
+        } else {
+            0.
+        }
+    }
+    pub fn pulse(&self) -> f32 {
+        let v = ((self.now - self.moved) % 48) as f32 * std::f32::consts::TAU / 48.;
+        0.5 + 0.5 * v.cos()
+    }
+    pub fn flash(&self) -> f32 {
+        self.pressed.map_or(0., |t| 1. - eased(self.now - t, 7))
+    }
+    pub fn redraw(&self) -> u64 {
+        if self.live
+            && (self.last.choice.is_some() || !matches!(self.last.page, Page::Field | Page::Hidden))
+        {
+            self.now
+        } else {
+            0
+        }
+    }
+    pub fn exiting(&self) -> bool {
+        self.leaving.is_some_and(|t| self.now - t < 6)
+    }
+    pub fn transform(&self) -> (f32, f32) {
+        if let Some(t) = self.leaving {
+            let p = eased(self.now - t + 1, 6);
+            return (1. - p, p * 15.);
+        }
+        if self.switching
+            || (self.last.page == Page::Field && self.last.mode == 0 && self.last.choice.is_none())
+        {
+            return (1., 0.);
+        }
+        let p = self.reveal();
+        (
+            0.15 + 0.85 * p,
+            (1. - p)
+                * if self.last.page == Page::Camp {
+                    28.
+                } else {
+                    16.
+                },
+        )
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn damage_is_smooth_and_converges() {
+        let b = Bar {
+            source: [121., 29.],
+            target: [125., 24.],
+            start: 9,
+        };
+        assert_eq!(b.at(9, 0), 121.);
+        assert!((24.0..29.0).contains(&b.at(17, 1)));
+        assert_eq!((b.at(24, 0), b.at(24, 1)), (125., 24.));
+    }
+    #[test]
+    fn static_field_has_no_repaint_clock() {
+        let mut a = Motion::default();
+        let mut g = Game::default();
+        g.view.page = Page::Title;
+        a.tick(&g, 60, false);
+        let start = a.transform().0;
+        a.tick(&g, 65, true);
+        assert!(start < a.transform().0 && a.flash() > 0.);
+        g.view.page = Page::Hidden;
+        a.tick(&g, 70, false);
+        assert!(a.exiting());
+        a.tick(&g, 77, false);
+        assert!(!a.exiting());
+        assert_eq!(a.redraw(), 0);
+    }
+}

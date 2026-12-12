@@ -1,0 +1,376 @@
+use crate::{
+    data::{half, table, text},
+    game::{word, words},
+};
+use serde::Serialize;
+use zakuro_core::memory::Memory;
+
+#[derive(Debug, Serialize, Clone, PartialEq, Eq, Default)]
+pub struct Player {
+    pub name: String,
+    pub level: u16,
+    pub hp: u16,
+    pub max_hp: u16,
+    pub mp: u16,
+    pub max_mp: u16,
+    pub money: u32,
+}
+pub fn player(m: &Memory) -> Option<Player> {
+    let data = words::<0xf4>(m, m.plain_read32(0x57f69c)?)?;
+    let s = &data[0x90..];
+    let p = Player {
+        name: text(&s[0x4c..0x5e]),
+        level: half(s, 0x62),
+        hp: half(s, 0x2a),
+        max_hp: half(s, 0x1c),
+        mp: half(s, 0x2c),
+        max_mp: half(s, 0x1e),
+        money: word(&data, 0x8c),
+    };
+    (p.level > 0 && p.level <= 999 && p.max_hp > 0).then_some(p)
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq)]
+pub struct Command {
+    pub id: u8,
+    pub help: String,
+}
+impl Command {
+    pub fn label(&self) -> &str {
+        match self.id {
+            1 => "Skill",
+            2 => "Item",
+            3 => "Party",
+            4 => "Partner",
+            6 => "Quests",
+            67 => "Database",
+            7 => "Cathedral of Shadows",
+            8 => "System",
+            9 => "Use skills",
+            11 => "Items",
+            12 => "Equipment",
+            13 => "Relics",
+            14 => "Key items",
+            26 | 50 => "Status",
+            15 => "Summon",
+            17 => "Talk",
+            68 => "Skill order",
+            18 => "Dismiss",
+            19 | 72 => "Weapon",
+            20 | 73 => "Gun",
+            21 | 74 => "Ammo",
+            22 | 75 => "Headgear",
+            23 | 76 => "Armor",
+            24 | 77 => "Legs",
+            25 | 78 => "Accessory",
+            29 => "Main quests",
+            30 => "Challenge quests",
+            27 => "Demon data",
+            66 => "Notes",
+            69 => "Inbox",
+            43 => "Records",
+            70 => "Tutorials",
+            35 => "Fusion",
+            36 => "Compendium",
+            49 => "Mido",
+            39 => "Save",
+            40 => "Load",
+            28 => "Hunter Apps",
+            51 => "DDS",
+            71 => "Sound",
+            41 => "Difficulty",
+            44 => "Fusion search",
+            65 => "Basic fusion",
+            45 => "Special fusion",
+            46 => "View",
+            47 => "Register",
+            52 => "StreetPass",
+            53 => "Internet",
+            54 => "Edit card",
+            55 => "Received cards",
+            56 => "Rankings",
+            57 => "StreetPass settings",
+            58 => "Background",
+            59 => "Title",
+            60 => "Name",
+            61 => "Equipment",
+            62 => "Pose",
+            63 => "Demon",
+            64 => "Message",
+            _ => &self.help,
+        }
+    }
+}
+#[derive(Debug, Serialize, PartialEq, Eq, Default)]
+pub struct Camp {
+    pub state: u32,
+    pub group: u8,
+    pub row: u8,
+    pub entries: Vec<Command>,
+    pub selected_unit: u8,
+    pub open: bool,
+    pub equipment: Vec<crate::inventory::Entry>,
+    pub pairs: Vec<crate::fusion::Pair>,
+}
+
+pub(crate) fn bit(m: &Memory, base: u32, index: u16) -> bool {
+    let offset = index as u32 / 32 * 4;
+    index == 0
+        || base
+            .checked_add(offset)
+            .and_then(|p| m.plain_read32(p))
+            .is_some_and(|v| v & (1 << (index % 32)) != 0)
+}
+pub fn camp(m: &Memory) -> Option<Camp> {
+    let root = words::<0xc0>(m, m.plain_read32(0x57f108)?)?;
+    let group = root[0xa4];
+    let state = word(&root, 0x1c);
+    let row = word(&root, 0x88);
+    let count = word(&root, 0x78);
+    let save = m.plain_read32(0x57f69c)?;
+    if save == 0 || save > 0x40000000 || group > 14 {
+        return None;
+    }
+    let t = table(m, 0x15, 0)?;
+    if t.stride != 100 {
+        return None;
+    }
+    let entries = (0..t.count.min(256))
+        .filter_map(|i| {
+            let data = words::<100>(m, t.base + i * 100)?;
+            if data[1] != group
+                || data[0] == 0
+                || !bit(m, save + 0x5558, half(&data, 0x56))
+                || !bit(m, save + 0x2d68, half(&data, 0x58))
+            {
+                return None;
+            }
+            Some(Command {
+                id: data[0],
+                help: text(&data[4..86]),
+            })
+        })
+        .collect::<Vec<_>>();
+    let open = state == 6
+        && root[0x3d] == 0
+        && root[0xb9] == 3
+        && row < count
+        && count as usize == entries.len();
+    Some(Camp {
+        equipment: if matches!(group, 5 | 14) {
+            crate::inventory::equipment(m).unwrap_or_default()
+        } else {
+            vec![]
+        },
+        pairs: if matches!(group, 8 | 10) {
+            crate::fusion::recommendations(m)
+        } else {
+            vec![]
+        },
+        state,
+        group,
+        row: row as u8,
+        entries,
+        selected_unit: root[0xb9],
+        open,
+    })
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq, Default)]
+pub struct Choice {
+    pub lines: Vec<String>,
+    pub row: u8,
+    pub interactive: bool,
+}
+/// Decode the game's logical text rows. This reads character codes and control sequences only.
+/// No dependence on raster positions, glyph images, or presentation order.
+pub fn choices(m: &Memory) -> Option<Choice> {
+    let win = words::<0x40>(m, m.plain_read32(0x57f590)?)?;
+    let count = word(&win, 0x20) as usize;
+    let row = word(&win, 0x18) as usize;
+    if !matches!(win[8], 1 | 2) || win[9] != 11 || !(1..=12).contains(&count) || row >= count {
+        return None;
+    }
+    let lines = logical_lines(m, word(&win, 4), count)?;
+    if lines.iter().any(String::is_empty) {
+        return None;
+    }
+    Some(Choice {
+        row: row as u8,
+        interactive: win[8] == 1,
+        lines,
+    })
+}
+
+pub fn roster(m: &Memory) -> Vec<Option<crate::battle::Unit>> {
+    let Some(root) = m.plain_read32(0x57f69c).filter(|&v| v <= 0x40000000) else {
+        return vec![];
+    };
+    let Some(slots) = words::<28>(m, root + 0x1d14) else {
+        return vec![];
+    };
+    let stock = slots[..24]
+        .iter()
+        .copied()
+        .filter(|&v| v < 24)
+        .map(i16::from)
+        .collect::<Vec<_>>();
+    let panel = m
+        .plain_read32(0x57f268)
+        .and_then(|p| p.checked_add(0xa80))
+        .and_then(|p| words::<192>(m, p));
+    let order = panel
+        .map(|data| {
+            (0..stock.len())
+                .map(|i| half(&data, i * 8) as i16)
+                .collect::<Vec<_>>()
+        })
+        .filter(|v| {
+            let mut original = stock.clone();
+            original.sort_unstable();
+            let mut order = v.clone();
+            order.sort_unstable();
+            original == order
+        })
+        .unwrap_or(stock);
+    std::iter::once(-1)
+        .chain(
+            slots[24..27]
+                .iter()
+                .map(|&v| if v < 24 { v as i16 } else { -4 }),
+        )
+        .chain(order)
+        .map(|idx| crate::battle::unit(m, root, idx))
+        .collect()
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq)]
+pub struct Settings {
+    pub labels: Vec<String>,
+    pub help: String,
+    pub levels: Option<[u8; 3]>,
+    pub row: u8,
+    pub ready: bool,
+}
+pub fn settings(m: &Memory) -> Option<Settings> {
+    if let Some(p) = m.plain_read32(0x57f230).and_then(|p| words::<0xc4>(m, p)) {
+        let state = word(&p, 0x64);
+        let count = half(&p, 0x78) as usize;
+        let row = word(&p, 0x88) as usize;
+        if (1..=3).contains(&state) && (1..=5).contains(&count) && row < count {
+            let h = table(m, 0x36, 1)?;
+            let id = word(&p, 0x98 + 8 * row);
+            let help = if id < h.count && h.stride == 68 {
+                text(&words::<68>(m, h.base + h.stride * id)?)
+            } else {
+                String::new()
+            };
+            let labels = (0..count)
+                .map(|i| crate::data::difficulty(m, word(&p, 0x94 + 8 * i) as u8))
+                .collect::<Option<Vec<_>>>()?;
+            return Some(Settings {
+                labels,
+                help,
+                levels: None,
+                row: row as u8,
+                ready: state == 2,
+            });
+        }
+    }
+    let p = words::<0x160>(m, m.plain_read32(0x589164)?)?;
+    let row = word(&p, 0x110);
+    if p[4] != 0 || word(&p, 8) != 1 || word(&p, 0x100) != 3 || row >= 3 {
+        return None;
+    }
+    let levels = std::array::from_fn(|i| word(&p, 0x28 + i * 4).min(10) as u8);
+    Some(Settings {
+        labels: vec![
+            "BGM Volume".into(),
+            "SE Volume".into(),
+            "Voice Volume".into(),
+        ],
+        levels: Some(levels),
+        row: row as u8,
+        ready: true,
+        help: "Left / Right   Adjust       X   Reset".into(),
+    })
+}
+
+pub fn help(m: &Memory) -> Vec<String> {
+    let Some(work) = m
+        .plain_read32(0x57f0c8)
+        .and_then(|p| p.checked_add(0x5e8))
+        .and_then(|p| words::<156>(m, p))
+    else {
+        return vec![];
+    };
+    if work[2] != 1 {
+        return vec![];
+    }
+    if work[0x94] == 1 {
+        return logical_lines(m, word(&work, 0x90), 2)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect();
+    }
+    [text(&work[8..72]), text(&work[72..136])]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+pub fn panel_cursor(m: &Memory) -> Option<(u8, u8)> {
+    let p = m.plain_read32(0x57f268)?;
+    let a = words::<0x44>(m, p)?;
+    let alt = a[0x42] != 0;
+    let (at, base) = match word(&a, 0x1c) {
+        4 => (0xc24, 0),
+        6 => (if alt { 0xcec } else { 0xc88 }, 4),
+        8 => (if alt { 0xdb4 } else { 0xd50 }, 0),
+        _ => return None,
+    };
+    let g = words::<0x64>(m, p.checked_add(at)?)?;
+    let idx = word(&g, 0x54)
+        .checked_mul(word(&g, 0x38))?
+        .checked_add(word(&g, 0x58))?;
+    let len = word(&g, 0x50);
+    if len > 28 || idx >= len {
+        return None;
+    }
+    Some(((idx + base) as u8, (len + base) as u8))
+}
+
+fn logical_lines(m: &Memory, ptr: u32, count: usize) -> Option<Vec<String>> {
+    let b = words::<0x18>(m, ptr)?;
+    let chars = word(&b, 0);
+    let n = word(&b, 8);
+    if !(1..=2048).contains(&n) {
+        return None;
+    }
+    let mut lines = vec![Vec::<u8>::new(); count];
+    let mut row_index = 0;
+    for i in 0..n {
+        let record = words::<12>(m, chars.checked_add(i * 0x20)?)?;
+        let code = half(&record, 0);
+        if code == 0xf802 || code == 0xffff {
+            break;
+        }
+        if code == 0xf801 {
+            row_index += 1;
+            if row_index == count {
+                break;
+            }
+        }
+        if matches!(code, 0 | 0xf800..=0xffff) {
+            continue;
+        }
+        let line = &mut lines[row_index];
+        if code >= 0x8100 && code < 0xfd00 {
+            line.extend(code.to_be_bytes())
+        } else if (0x20..=0x7e).contains(&code) {
+            line.push(code as u8)
+        }
+    }
+    let lines = lines.into_iter().map(|b| text(&b)).collect::<Vec<_>>();
+    Some(lines)
+}

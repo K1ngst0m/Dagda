@@ -1,0 +1,112 @@
+use super::*;
+use crate::battle::Unit;
+const CYAN: u32 = 0x41ddff;
+impl Ui {
+    fn vitals(&mut self, x: i32, y: i32, unit: &Unit, active: bool) {
+        self.shade(x, y, 271, 83, 0x020408, 209);
+        self.art("title", [0, 0, 250, 58], [x, y, 271, 83], 0x8ba4bc, 0.4);
+        if active {
+            self.art(
+                "party",
+                [162, 30, 86, 49],
+                [x - 3, y - 4, 277, 91],
+                0xafffff,
+                0.53 + 0.47 * self.motion.pulse(),
+            );
+        }
+        self.face(unit.portrait, x + 2, y + 2, 79);
+        self.label(
+            x + 85,
+            y + 23,
+            23.,
+            if active { CYAN } else { LIGHT },
+            true,
+            &unit.name,
+            127,
+        );
+        self.label(
+            x + 214,
+            y + 23,
+            18.,
+            PALE,
+            true,
+            &format!("Lv.{}", unit.level),
+            55,
+        );
+        self.gauges(x + 85, y + 33, 176, unit);
+    }
+    pub(super) fn battle(&mut self, game: &Game, hover: Option<u8>) {
+        let Some(b) = game.battle.as_ref() else {
+            return;
+        };
+        if game.choices.is_some() {
+            return;
+        }
+        let active = !b.rows.is_empty();
+        if !active {
+            return;
+        }
+        let mut y = 26;
+        for (i, unit) in b.party.iter().enumerate() {
+            if let Some(u) = unit {
+                self.vitals(23, y, u, b.actor as usize == i);
+                y += 86;
+            }
+        }
+        let (x, t, w, h) = crate::controls::geometry(game.view);
+        let heading = match b.mode {
+            1 => "COMMAND",
+            19 | 22 | 34 | 45 => "TARGET",
+            10 => "ITEM",
+            12 => "TALK",
+            _ => "SKILL",
+        };
+        self.panel(x - 9, t - 41, w + 18, h * b.rows.len() as i32 + 47);
+        self.rect(x - 9, t - 41, w + 18, 2, CYAN);
+        self.label(x + 10, t - 12, 19., CYAN, true, heading, 115);
+        if let Some(name) = b
+            .skill
+            .as_deref()
+            .or_else(|| b.party[b.actor as usize].as_ref().map(|u| u.name.as_str()))
+        {
+            self.label(x + 124, t - 12, 21., LIGHT, true, name, w - 134)
+        }
+        for (i, line) in b.rows.iter().enumerate() {
+            let y = t + i as i32 * h;
+            let current = i == b.row as usize;
+            if current {
+                self.cursor(x, y, w, h - 3);
+            } else {
+                self.shade(x, y, w, h - 3, 0x050912, 132);
+            }
+            if hover == Some(i as u8) {
+                self.rect(x - 6, y, 3, h - 3, LIGHT);
+            }
+            let cost = current && b.cost > 0;
+            self.label(
+                x + 39,
+                y + h / 2 + 6,
+                24.,
+                if current { CYAN } else { LIGHT },
+                true,
+                line,
+                w - if cost { 129 } else { 48 },
+            );
+            if cost {
+                self.label(
+                    x + w - 77,
+                    y + h / 2 + 5,
+                    19.,
+                    CYAN,
+                    true,
+                    &format!("{} MP", b.cost),
+                    72,
+                );
+            }
+        }
+        if b.mode != 19 {
+            self.help(&game.help);
+            self.footer(true, true);
+        }
+    }
+}

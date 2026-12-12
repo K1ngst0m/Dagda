@@ -1,0 +1,12 @@
+api = 1
+id = "language"
+version = "1.0.0"
+code_sha256 = "0b5338c4eace771ae809a06977a785ea4e00fd41c63e58d3f05fa6a255561bbe"
+[ui]
+"Load Game" = "Continue"
+"Load" = "Continue"
+[[messages]]
+file = "saveLoadUI/saveloadUI.mbm"
+id = 6
+from = "Load complete."
+to = "Data restored."

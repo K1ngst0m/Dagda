@@ -1,0 +1,302 @@
+use crate::game::{Game, Page, View};
+use zakuro_core::services::hid::{InputState, PadState as Pad};
+
+#[derive(Clone, Copy, Debug)]
+pub enum Intent {
+    Row(u8),
+    Confirm,
+    Back,
+}
+#[derive(Default)]
+pub struct Navigation {
+    target: Option<(u64, u8)>,
+    pulse: Option<(u64, Pad, u64)>,
+    next: u64,
+    attempts: u8,
+    typed: std::collections::VecDeque<(u64, u8)>,
+}
+pub const fn list_geometry(page: Page) -> (i32, i32, i32, i32) {
+    match page {
+        Page::List => (679, 153, 553, 39),
+        Page::Title => (30, 593, 244, 62),
+
+        _ => (10, 642, 252, 70),
+    }
+}
+pub fn geometry(view: View) -> (i32, i32, i32, i32) {
+    if view.choice.is_some() {
+        let gap = (432 / (view.count as i32).max(1)).min(64);
+        (824, 316 - gap * view.count as i32 / 2, 394, gap)
+    } else if matches!(view.page, Page::Difficulty | Page::Audio) {
+        let h = if view.page == Page::Audio { 88 } else { 56 };
+        (410, 307 - h * view.count as i32 / 2, 460, h)
+    } else if view.page == Page::List && view.mode == crate::camp::PARTNER {
+        (45, (570 - view.count as i32 * 37).clamp(137, 563), 590, 37)
+    } else if view.page == Page::List && view.mode == crate::journal::MODE {
+        (36, 619, 498, 40)
+    } else if view.page == Page::List && view.mode == 108 {
+        (100, 167, 270, 297)
+    } else if view.page == Page::Camp {
+        let count = (view.count as i32).max(1);
+        let w = (1192 / count).min(174);
+        (640 - w * count / 2, 509, w, 111)
+    } else if view.page == Page::Battle {
+        let h = 46.min(500 / (view.count as i32).max(1));
+        if view.mode == 19 {
+            (330, 69, 335, h)
+        } else {
+            (925, 615 - h * view.count as i32, 317, h)
+        }
+    } else {
+        list_geometry(view.page)
+    }
+}
+pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
+    if !view.ready {
+        return None;
+    }
+    let (x, y) = point;
+    if view.page == Page::Name && view.choice.is_none() {
+        return crate::name::hit(x, y).map(Intent::Row);
+    }
+    let (l, t, w, h) = geometry(view);
+    if view.choice.is_none() && view.page == Page::List && view.mode == crate::journal::MODE {
+        if (l as f32..(l + 2 * w) as f32).contains(&x)
+            && (t as f32..(t + 2 * h) as f32).contains(&y)
+        {
+            let i = (((x - l as f32) / w as f32) as u8) * 2 + ((y - t as f32) / h as f32) as u8;
+            return (i < view.count).then_some(Intent::Row(i));
+        }
+        return ((1046.0..1250.0).contains(&x) && (614.0..708.0).contains(&y))
+            .then_some(Intent::Back);
+    }
+    if view.choice.is_none() && view.page == Page::List && view.mode == 108 {
+        if (l as f32..(l + w * i32::from(view.count)) as f32).contains(&x)
+            && (t as f32..(t + h) as f32).contains(&y)
+        {
+            return Some(Intent::Row(((x - l as f32) / w as f32) as u8));
+        }
+        return match (x, y) {
+            (875.0..1050.0, 635.0..705.0) => Some(Intent::Back),
+            (1050.0..1250.0, 635.0..705.0) => Some(Intent::Confirm),
+            _ => None,
+        };
+    }
+    if view.choice.is_none() && view.page == Page::Units {
+        if (604.0..1252.0).contains(&x) {
+            let col = ((x - 604.) / 162.) as u8;
+            let offset = view.row.saturating_sub(4) / 8 * 8;
+            let index = match y {
+                279.0..359.0 => Some(col),
+                399.0..479.0 => Some(4 + col + offset),
+                484.0..564.0 => Some(8 + col + offset),
+                _ => None,
+            };
+            if let Some(i) = index.filter(|i| *i < view.count) {
+                return Some(Intent::Row(i));
+            }
+        }
+        return match (x, y) {
+            (875.0..1050.0, 635.0..705.0) => Some(Intent::Back),
+            (1050.0..1250.0, 635.0..705.0) => Some(Intent::Confirm),
+            _ => None,
+        };
+    }
+
+    if view.choice.is_none()
+        && matches!(
+            view.page,
+            Page::Camp | Page::Title | Page::Load | Page::Save
+        )
+    {
+        if (l as f32..(l + w * view.count as i32) as f32).contains(&x)
+            && (t as f32..(t + h) as f32).contains(&y)
+        {
+            return Some(Intent::Row(((x - l as f32) / w as f32) as u8));
+        }
+        if matches!(view.page, Page::Load | Page::Save) {
+            return match (x, y) {
+                (930.0..=1065.0, 0.0..=45.0) => Some(Intent::Back),
+                (1088.0..=1243.0, 0.0..=45.0) => Some(Intent::Confirm),
+                _ => None,
+            };
+        }
+        if view.page == Page::Title {
+            return None;
+        }
+    } else if (l as f32..(l + w) as f32).contains(&x)
+        && (t as f32..(t + view.count as i32 * h) as f32).contains(&y)
+    {
+        return Some(Intent::Row(((y - t as f32) / h as f32) as u8));
+    }
+    if view.choice.is_none()
+        && view.page != Page::Difficulty
+        && !(view.page == Page::Battle && view.mode == 19)
+        && (632.0..707.0).contains(&y)
+        && (860.0..1250.0).contains(&x)
+    {
+        if x > 1050. {
+            return Some(Intent::Confirm);
+        }
+        if view.page != Page::Title {
+            return Some(Intent::Back);
+        }
+    }
+    None
+}
+impl Navigation {
+    /// A click selects. Confirming the same row requires a new command against the current view.
+    pub fn command(&mut self, game: &Game, observed: View, intent: Intent, tick: u64) -> bool {
+        if observed != game.view || !game.view.ready {
+            return false;
+        }
+        let key = match intent {
+            Intent::Row(index) if index >= observed.count => return false,
+            Intent::Row(index) if index != observed.choice.unwrap_or(observed.row) => {
+                self.target = Some((observed.epoch, index));
+                self.attempts = 0;
+                return true;
+            }
+            Intent::Back => Pad::B,
+            Intent::Confirm | Intent::Row(_) => {
+                if tick < self.next || !game.can_confirm() {
+                    return false;
+                }
+                Pad::A
+            }
+        };
+        self.target = None;
+        self.pulse = Some((observed.epoch, key, tick + 4));
+        self.next = tick + 10;
+        true
+    }
+
+    pub fn type_name(&mut self, game: &Game, s: &str) {
+        let Some(name) = game.name.as_ref() else {
+            return;
+        };
+        for c in s.chars() {
+            if self.typed.len() >= 9 {
+                break;
+            }
+            if let Some(id) = name.key(c) {
+                self.typed.push_back((game.view.epoch, id));
+            }
+        }
+    }
+    pub fn apply(&mut self, game: &Game, input: &mut InputState, tick: u64) {
+        let v = game.view;
+        if matches!(v.page, Page::Title | Page::Load | Page::Save) && v.choice.is_none() {
+            for (key, alt) in [(Pad::RIGHT, Pad::DOWN), (Pad::LEFT, Pad::UP)] {
+                if input.buttons.contains(key) {
+                    input.buttons.remove(key);
+                    input.buttons.insert(alt);
+                }
+            }
+        }
+        if !input.buttons.is_empty() || input.circle_x != 0. || input.circle_y != 0. {
+            self.pulse = None;
+            self.target = None;
+        }
+        if !input.buttons.is_empty() || v.page != Page::Name || v.choice.is_some() {
+            self.typed.clear();
+        }
+        if let Some(&(epoch, key)) = self.typed.front() {
+            if epoch != v.epoch {
+                self.typed.clear();
+            } else if v.ready && tick >= self.next {
+                if v.row == key {
+                    self.typed.pop_front();
+                    self.target = None;
+                    self.pulse = Some((epoch, Pad::A, tick + 4));
+                    self.next = tick + 8;
+                } else if self.target != Some((epoch, key)) {
+                    self.target = Some((epoch, key));
+                    self.attempts = 0;
+                }
+            }
+        }
+        if let Some((epoch, index)) = self.target {
+            if epoch != v.epoch || index == v.choice.unwrap_or(v.row) || self.attempts > v.count {
+                self.target = None
+            } else if v.ready && tick >= self.next {
+                let forward = index > v.choice.unwrap_or(v.row);
+                let button = if v.page == Page::Name && v.choice.is_none() {
+                    crate::name::button(v.row, index)
+                } else if (v.page == Page::Units
+                    || v.page == Page::List && v.mode == crate::camp::PARTNER)
+                    && v.choice.is_none()
+                {
+                    match (v.row / 4 == index / 4, forward) {
+                        (true, true) => Pad::RIGHT,
+                        (true, false) => Pad::LEFT,
+                        (false, true) => Pad::DOWN,
+                        (false, false) => Pad::UP,
+                    }
+                } else {
+                    match (
+                        v.choice.is_none()
+                            && ((v.page == Page::List && v.mode == 108)
+                                || v.page == Page::Camp
+                                || (v.page == Page::Battle
+                                    && matches!(v.mode, 1 | 19 | 22 | 34 | 45))),
+                        forward,
+                    ) {
+                        (true, true) => Pad::RIGHT,
+                        (true, false) => Pad::LEFT,
+                        (false, true) => Pad::DOWN,
+                        (false, false) => Pad::UP,
+                    }
+                };
+                self.pulse = Some((epoch, button, tick + 4));
+                self.attempts += 1;
+                self.next = tick + if v.page == Page::Name { 8 } else { 14 };
+            }
+        }
+        if let Some((epoch, key, end)) = self.pulse {
+            if epoch == v.epoch && tick < end {
+                input.buttons |= key
+            } else {
+                self.pulse = None
+            }
+        }
+        if v.page == Page::Load && v.mode == 4 && !game.can_confirm() {
+            input.buttons.remove(Pad::A)
+        }
+        input.touch = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn empty_and_replaced_slots_are_inert() {
+        let mut game = Game::default();
+        game.view = View {
+            page: Page::Load,
+            mode: 4,
+            count: 5,
+            ready: true,
+            ..Default::default()
+        };
+        let mut nav = Navigation::default();
+        let mut input = InputState {
+            buttons: Pad::A,
+            touch: Some((0, 0)),
+            ..Default::default()
+        };
+        nav.apply(&game, &mut input, 1);
+        assert!(input.buttons.is_empty() && input.touch.is_none());
+        assert!(!nav.command(&game, game.view, Intent::Confirm, 2));
+        let seen = game.view;
+        assert!(nav.command(&game, seen, Intent::Row(1), 3));
+        nav.apply(&game, &mut input, 3);
+        assert_eq!(input.buttons, Pad::DOWN);
+        game.view.epoch += 1;
+        assert!(!nav.command(&game, seen, Intent::Back, 4));
+        let mut input = InputState::default();
+        nav.apply(&game, &mut input, 4);
+        assert!(input.buttons.is_empty());
+    }
+}
