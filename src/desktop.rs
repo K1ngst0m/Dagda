@@ -169,6 +169,9 @@ impl Desktop {
         });
     }
     pub fn map_input(&mut self, map: Option<&crate::map::Map>) -> bool {
+        if map.is_some_and(|m| m.scanning.is_some()) {
+            return false;
+        }
         if !self.clicked {
             return self.toggle_map;
         }
@@ -179,7 +182,14 @@ impl Desktop {
             return false;
         };
         if !map.open {
-            return self.toggle_map || (988.0..1252.0).contains(&x) && (78.0..352.0).contains(&y);
+            if (988.0..1252.0).contains(&x) && (78.0..352.0).contains(&y) {
+                if x < 1120.0 || y < 315.0 {
+                    return true;
+                }
+                self.mouse_pulse = (Pad::Y, 3);
+                self.input.buttons |= Pad::Y;
+            }
+            return self.toggle_map;
         }
         if map.world.is_some() && (735.0..891.0).contains(&x) && (65.0..105.0).contains(&y) {
             self.mouse_pulse = (Pad::R, 3);
@@ -207,7 +217,7 @@ impl Desktop {
                     ))
         };
         let mut buttons = Pad::empty();
-        for (i, (_, action, _, _)) in ACTIONS.iter().enumerate() {
+        for (i, (_, action, _, _)) in ACTIONS[..crate::preferences::MAPPER].iter().enumerate() {
             if down(self.menu.keys[i]) {
                 buttons |= *action
             }
@@ -231,7 +241,7 @@ impl Desktop {
         );
         let mut right = (0., 0.);
         if let Some(p) = &self.pad {
-            for (i, (_, action, _, _)) in ACTIONS.iter().enumerate() {
+            for (i, (_, action, _, _)) in ACTIONS[..crate::preferences::MAPPER].iter().enumerate() {
                 if p.button(self.menu.buttons[i]) {
                     buttons |= *action;
                 }
@@ -408,10 +418,21 @@ impl Desktop {
                     continue;
                 }
                 match event {
-                    Event::GamepadButtonDown {
-                        button: Button::RightStick,
+                    Event::GamepadButtonDown { button, .. }
+                        if button == self.menu.buttons[crate::preferences::MAPPER] =>
+                    {
+                        self.toggle_map = true
+                    }
+                    Event::KeyDown {
+                        scancode: Some(k),
+                        repeat: false,
                         ..
-                    } => self.toggle_map = true,
+                    } if k == self.menu.keys[crate::preferences::MAPPER]
+                        && self.text.is_none()
+                        && !self.naming =>
+                    {
+                        self.toggle_map = true
+                    }
                     Event::Quit { .. }
                     | Event::Window {
                         win_event: WindowEvent::CloseRequested,
@@ -431,7 +452,6 @@ impl Desktop {
                         repeat: false,
                         ..
                     } => match key {
-                        Keycode::M if self.text.is_none() && !self.naming => self.toggle_map = true,
                         Keycode::Return if self.naming => self.typed.push('\n'),
                         Keycode::F11 => {
                             let window = self.canvas.window_mut();
@@ -527,6 +547,7 @@ impl Desktop {
             self.neutral = self.menu.open || !self.input.buttons.is_empty();
             self.input = InputState::default();
             self.clicked = false;
+            self.toggle_map = false;
         }
         self.peek = self.events.keyboard_state().is_scancode_pressed(Key::F2);
         self.fast = !self.menu.open

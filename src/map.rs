@@ -134,6 +134,7 @@ pub struct Marker {
 pub struct Map {
     pub world: Option<crate::region::Region>,
     pub open: bool,
+    pub scanning: Option<(u8, bool)>,
     pub pan: (i32, i32),
     pub close: bool,
     pub goal: bool,
@@ -347,7 +348,20 @@ impl Map {
         } else {
             (x, y)
         };
+        // While charting a new area the title advances a mirrored pair
+        // of lights every four logic ticks. The scan band slides off to
+        // the left on completion. The navigation task leads scanout by
+        // two logic ticks, so only invalidate on visible phase changes.
+        let scanning = if m.plain_read32(base + 0x12d0)? & 0xff00ff == 1 {
+            let sub = m.plain_read32(base + 0x12d4)? as u8;
+            let step = m.plain_read32(base + 0x12d8)? as u8;
+            let exit = m.plain_read32(base + 0x12d0)? & 0xff00 != 0;
+            Some((step.wrapping_add(u8::from(sub >= 2)) & 3, exit))
+        } else {
+            None
+        };
         Some(Self {
+            scanning,
             world,
             id,
             section,

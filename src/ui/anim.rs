@@ -18,6 +18,7 @@ pub struct Motion {
     switching: bool,
     leaving: Option<u64>,
     defeated: Option<u64>,
+    scan_exit: Option<u64>,
     bars: HashMap<u16, Bar>,
 }
 #[derive(Clone, Copy)]
@@ -56,6 +57,17 @@ impl Motion {
     pub fn tick(&mut self, game: &Game, now: u64, down: bool) {
         self.now = now;
         let v = game.view;
+        if v.page == Page::Field
+            && game
+                .map
+                .as_ref()
+                .and_then(|m| m.scanning)
+                .is_some_and(|(_, exit)| exit)
+        {
+            self.scan_exit.get_or_insert(now);
+        } else {
+            self.scan_exit = None;
+        }
         let was_defeated = self.defeated.is_some();
         let defeated = v.page == Page::Battle
             && v.choice.is_none()
@@ -166,9 +178,18 @@ impl Motion {
     pub fn flash(&self) -> f32 {
         self.pressed.map_or(0., |t| 1. - eased(self.now - t, 7))
     }
+    pub fn scan_shift(&self, w: i32) -> i32 {
+        // Activation starts dimming first. The band then travels a screen
+        // width over eight display ticks after a short hold.
+        self.scan_exit.map_or(0, |start| {
+            w * (self.now - start).saturating_sub(12).min(8) as i32 / 8
+        })
+    }
     pub fn redraw(&self) -> u64 {
         if self.live
-            && (self.last.choice.is_some() || !matches!(self.last.page, Page::Field | Page::Hidden))
+            && (self.scan_exit.is_some()
+                || self.last.choice.is_some()
+                || !matches!(self.last.page, Page::Field | Page::Hidden))
         {
             self.now
         } else {

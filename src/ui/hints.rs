@@ -6,7 +6,7 @@ use zakuro_core::services::hid::PadState as Pad;
 #[derive(Default)]
 pub(super) struct Hints {
     stamp: Option<(u64, bool)>,
-    labels: [String; 12],
+    labels: [String; ACTIONS.len()],
 }
 impl Ui {
     pub fn input_source(&mut self, menu: &Menu, pad: bool) {
@@ -18,6 +18,7 @@ impl Ui {
         self.hints.labels = std::array::from_fn(|i| {
             if pad {
                 match menu.buttons[i] {
+                    Button::RightStick => "RS",
                     Button::South => "A",
                     Button::North => "Y",
                     Button::East => "B",

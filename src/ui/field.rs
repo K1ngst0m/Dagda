@@ -280,24 +280,27 @@ impl Ui {
                 1.,
             );
         } else if map.floor == map.home && view.contains(x, y, 15) {
-            let a = (map.heading as f32).to_radians();
-            let pt = |d: f32, len: f32| {
-                (
-                    x + ((a + d).sin() * len).round() as i32,
-                    y + ((a + d).cos() * len).round() as i32,
-                )
-            };
-            for (len, c) in [(15., BG), (11., 0xff718a)] {
-                self.poly(
-                    &[
-                        pt(0., len),
-                        pt(2.32, len * 0.94),
-                        pt(std::f32::consts::PI, len * 0.4),
-                        pt(-2.32, len * 0.94),
-                    ],
-                    c,
+            let facing = Some((-(map.heading as f32), x, y));
+            let c = 0x12e6ff;
+            if view.contains(x, y, 22) {
+                self.sprite(
+                    "compass",
+                    [1, 11, 28, 21],
+                    [x - 16, y, 32, 24],
+                    0xe21ad2,
+                    0.78,
+                    facing,
                 );
             }
+            self.sprite(
+                "compass",
+                [10, 2, 12, 7],
+                [x - 8, y + 6, 16, 10],
+                c,
+                1.,
+                facing,
+            );
+            self.art("compass", [0, 0, 10, 10], [x - 6, y - 6, 12, 12], c, 1.);
         }
         if big {
             self.label(
@@ -370,8 +373,34 @@ impl Ui {
                 );
                 self.hint(left + 38, t + h + 36, 109, key, caption, true);
             }
+        } else if let Some((phase, _)) = map.scanning {
+            let top = t + h;
+            let shift = self.motion.scan_shift(w);
+            self.rect(l, top, w, 36, 0x03080a);
+            self.rect(l, top, w, 2, AQUA);
+            self.rect(l, top + 34, w, 2, AQUA);
+            self.center(l + 22, top + 26, 157, 23., AQUA, "Activating...");
+            for (i, offset) in [0, 1, 2, 5, 8, 7, 6, 3].into_iter().enumerate() {
+                let c = match phase.wrapping_sub(i as u8) & 3 {
+                    0 => 0x20d7ff,
+                    1 => 0x179ebe,
+                    _ => 0x106577,
+                };
+                self.rect(l + 186 + offset % 3 * 8, top + 7 + offset / 3 * 8, 6, 6, c);
+            }
+            self.rect(l + 194, top + 15, 6, 6, 0x106577);
+            if shift > 0 {
+                for y in top..top + 36 {
+                    let a = ((y * W as i32 + l) * 4) as usize;
+                    let b = a + (w * 4) as usize;
+                    let n = (shift * 4) as usize;
+                    let row = self.canvas.data_mut();
+                    row.copy_within(a + n..b, a);
+                    row[b - n..b].fill(0);
+                }
+            }
         } else {
-            self.label(l + 8, t + h + 24, 19., AQUA, true, "M    Map", 110);
+            self.hint(l + 8, t + h + 24, 110, Pad::ZL, "Map", true);
             self.hint(l + w - 119, t + h + 24, 114, Pad::Y, "Camp", true);
         }
     }

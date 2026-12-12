@@ -22,9 +22,7 @@ use crate::{
 };
 use ab_glyph::{point, Font, FontArc, ScaleFont};
 use std::path::Path;
-use tiny_skia::{
-    FillRule, FilterQuality, Paint, PathBuilder, Pixmap, PixmapPaint, PixmapRef, Rect, Transform,
-};
+use tiny_skia::{FilterQuality, Paint, Pixmap, PixmapPaint, PixmapRef, Rect, Transform};
 use zakuro_core::services::keyboard::Request;
 
 pub const W: u32 = 1280;
@@ -145,26 +143,6 @@ impl Ui {
             paint.set_color(color(col));
             self.canvas
                 .fill_rect(r, &paint, Transform::identity(), None)
-        }
-    }
-    fn poly(&mut self, p: &[(i32, i32)], col: u32) {
-        let mut path = PathBuilder::new();
-        path.move_to(p[0].0 as f32, p[0].1 as f32);
-        for &(x, y) in &p[1..] {
-            path.line_to(x as f32, y as f32)
-        }
-        path.close();
-        let mut paint = Paint::default();
-        paint.set_color(color(col));
-        paint.anti_alias = true;
-        if let Some(path) = path.finish() {
-            self.canvas.fill_path(
-                &path,
-                &paint,
-                FillRule::Winding,
-                Transform::identity(),
-                None,
-            )
         }
     }
     fn label(&mut self, x: i32, baseline: i32, px: f32, col: u32, bold: bool, s: &str, max: i32) {

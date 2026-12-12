@@ -85,6 +85,7 @@ impl Art {
             ("edge", "common/dejigara"),
             ("map", "icon/automap_icon3"),
             ("mapper", "mapnavi/mapnavi005"),
+            ("compass", "mapnavi/mapnavi004"),
             ("elem", "icon/element_icon"),
         ] {
             if let Some(img) = read(t, &format!("tex/stex/{name}.stex")).and_then(|d| stex(&d)) {

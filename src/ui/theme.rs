@@ -42,6 +42,17 @@ impl Ui {
         }
     }
     pub(super) fn art(&mut self, key: &str, crop: [i32; 4], dest: [i32; 4], tint: u32, alpha: f32) {
+        self.sprite(key, crop, dest, tint, alpha, None)
+    }
+    pub(super) fn sprite(
+        &mut self,
+        key: &str,
+        crop: [i32; 4],
+        dest: [i32; 4],
+        tint: u32,
+        alpha: f32,
+        rotation: Option<(f32, i32, i32)>,
+    ) {
         let Some(sheet) = self.art.sheets.get(key) else {
             return;
         };
@@ -93,7 +104,29 @@ impl Ui {
                 }
             }
         }
-        Self::blit(&mut self.canvas, piece.as_ref(), dest, alpha);
+        let [x, y, w, h] = dest;
+        if let Some((a, cx, cy)) = rotation {
+            let tf = Transform::from_scale(
+                w as f32 / piece.width() as f32,
+                h as f32 / piece.height() as f32,
+            )
+            .post_translate(x as f32, y as f32)
+            .post_rotate_at(a, cx as f32, cy as f32);
+            self.canvas.draw_pixmap(
+                0,
+                0,
+                piece.as_ref(),
+                &PixmapPaint {
+                    opacity: alpha,
+                    quality: FilterQuality::Bilinear,
+                    ..Default::default()
+                },
+                tf,
+                None,
+            );
+        } else {
+            Self::blit(&mut self.canvas, piece.as_ref(), dest, alpha);
+        }
     }
     fn blit(canvas: &mut Pixmap, img: PixmapRef<'_>, dest: [i32; 4], opacity: f32) {
         let [x, y, w, h] = dest;

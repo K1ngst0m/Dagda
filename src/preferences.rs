@@ -78,7 +78,7 @@ impl Preferences {
         }
     }
 }
-pub const ACTIONS: [(&str, Pad, Key, Button); 12] = [
+pub const ACTIONS: [(&str, Pad, Key, Button); 13] = [
     ("Confirm", Pad::A, Key::Return, Button::South),
     ("Back", Pad::B, Key::Escape, Button::East),
     ("Extra", Pad::X, Key::I, Button::North),
@@ -91,7 +91,10 @@ pub const ACTIONS: [(&str, Pad, Key, Button); 12] = [
     ("Down", Pad::DOWN, Key::Down, Button::DPadDown),
     ("Left", Pad::LEFT, Key::Left, Button::DPadLeft),
     ("Right", Pad::RIGHT, Key::Right, Button::DPadRight),
+    ("Mapper", Pad::ZL, Key::M, Button::RightStick),
 ];
+// Mapper is a host-only edge event. Other bindings are polled as held buttons.
+pub const MAPPER: usize = ACTIONS.len() - 1;
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Page {
     Main,
@@ -139,8 +142,8 @@ pub struct Menu {
     pub row: usize,
     pub page: Page,
     pub listening: bool,
-    pub keys: [Key; 12],
-    pub buttons: [Button; 12],
+    pub keys: [Key; ACTIONS.len()],
+    pub buttons: [Button; ACTIONS.len()],
     pub dirty: bool,
     pub revision: u64,
     pub notice: String,
@@ -308,7 +311,7 @@ impl Menu {
         }
     }
     pub fn remap(&mut self, key: Option<Key>, button: Option<Button>) {
-        if !self.listening || self.row >= 12 {
+        if !self.listening || self.row >= ACTIONS.len() {
             return;
         }
         if key == Some(Key::Escape) || button == Some(Button::LeftStick) {
@@ -327,7 +330,6 @@ impl Menu {
                         | Key::F9
                         | Key::F11
                         | Key::LShift
-                        | Key::M
                         | Key::W
                         | Key::A
                         | Key::S
@@ -352,9 +354,6 @@ impl Menu {
             }
             Page::Buttons => {
                 let Some(b) = button else { return };
-                if b == Button::RightStick {
-                    return;
-                }
                 if let Some(i) = self.buttons.iter().position(|a| *a == b) {
                     self.buttons.swap(i, self.row)
                 } else {
@@ -509,7 +508,7 @@ impl Menu {
                     return true;
                 }
                 Page::Keys | Page::Buttons if d == Accept => {
-                    if self.row < 12 {
+                    if self.row < ACTIONS.len() {
                         self.listening = true;
                     } else {
                         if self.page == Page::Keys {
@@ -572,6 +571,24 @@ mod tests {
         assert!(m.action(Accept));
         assert_eq!(m.restart, Some(Restart::Restore(m.backups[8].clone())));
         assert_eq!(fs::read(folder.join("save"))?, [8]);
+        Ok(())
+    }
+    #[test]
+    fn mapper_can_swap_keys_and_stick_clicks() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let mut menu = Menu::new(Preferences::default(), tmp.path().to_owned());
+        menu.toggle();
+        assert_eq!(ACTIONS[MAPPER].1, Pad::ZL);
+        for page in [Page::Keys, Page::Buttons] {
+            menu.page = page;
+            menu.row = MAPPER;
+            menu.action(Direction::Accept);
+            menu.remap(Some(Key::I), Some(Button::North));
+        }
+        menu.toggle();
+        let m = Menu::new(Preferences::load(tmp.path())?, tmp.path().to_owned());
+        assert_eq!((m.keys[MAPPER], m.buttons[MAPPER]), (Key::I, Button::North));
+        assert_eq!((m.keys[2], m.buttons[2]), (Key::M, Button::RightStick));
         Ok(())
     }
     #[test]
