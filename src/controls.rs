@@ -67,6 +67,12 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
             crate::database::INBOX => (626, 190, 579, 107),
             _ => (638, 138, 571, 44),
         }
+    } else if view.page == Page::Level {
+        if view.partner_level {
+            (47, 289, 510, 33)
+        } else {
+            (786, 258, 459, (228 / i32::from(view.count.max(1))).min(34))
+        }
     } else if view.page == Page::Stats {
         (747, 377, 310, 36)
     } else if view.page == Page::Whisper {
@@ -163,6 +169,23 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
             };
             return crate::actions::enabled(view, btn).then_some(intent);
         }
+    }
+    if view.page == Page::Level && view.choice.is_none() {
+        use crate::dialogue::*;
+        let pos = x - left(view.mode) as f32;
+        let dy = y - top(view.mode) as f32;
+        if (0.0..49.0).contains(&dy) && pos >= 0. {
+            return actions(view.mode)
+                .nth((pos / WIDTH as f32) as usize)
+                .map(|(button, _)| Intent::Shortcut(button));
+        }
+        let (l, t, w, h) = geometry(view);
+        if (l as f32..(l + w) as f32).contains(&x)
+            && (t as f32..(t + h * view.count as i32) as f32).contains(&y)
+        {
+            return Some(Intent::Row(((y - t as f32) / h as f32) as u8));
+        }
+        return None;
     }
     if view.page == Page::Dialogue && view.choice.is_none() {
         use crate::dialogue::*;
@@ -370,6 +393,7 @@ impl Navigation {
                 self.attempts = 0;
                 return true;
             }
+            Intent::Row(_) if observed.page == Page::Level => return false,
             Intent::Shortcut(key) => key,
             Intent::Back => Pad::B,
             Intent::Confirm | Intent::Row(_) => {
@@ -557,6 +581,26 @@ mod tests {
             nav.title_services(&mut g, &mut load);
             assert!(load.buttons.contains(Pad::A));
         }
+    }
+    #[test]
+    fn level_rows_do_not_advance_the_message() {
+        let mut game = Game::default();
+        game.view = View {
+            page: Page::Level,
+            mode: 15,
+            count: 2,
+            partner_level: true,
+            ready: true,
+            ..Default::default()
+        };
+        let v = game.view;
+        assert!(matches!(hit_test(v, (100., 340.)), Some(Intent::Row(1))));
+        assert!(matches!(
+            hit_test(v, (1170., 22.)),
+            Some(Intent::Shortcut(Pad::A))
+        ));
+        assert!(!Navigation::default().command(&game, v, Intent::Row(0), 4));
+        assert!(hit_test(v, (1104., 662.)).is_none());
     }
     #[test]
     fn difficulty_header_only_accepts_input_while_selecting() {

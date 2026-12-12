@@ -80,6 +80,7 @@ impl Art {
             ("save", "saveload/saveload"),
             ("panel", "messagewindow/m_window002"),
             ("selection", "messagewindow/m_window001"),
+            ("result", "levelupresult/result001"),
             ("war", "battlelow/battle_low001"),
             ("help", "buttonhelp/button_help"),
             ("edge", "common/dejigara"),

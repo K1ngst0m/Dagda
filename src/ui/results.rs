@@ -1,7 +1,13 @@
 use super::*;
 use crate::results::Summary;
 impl Ui {
-    pub(super) fn results(&mut self, summary: &Summary, mask: u8, hover: Option<u8>) {
+    pub(super) fn results(
+        &mut self,
+        summary: &Summary,
+        view: crate::game::View,
+        hover: Option<u8>,
+    ) {
+        let mask = view.mode;
         match summary {
             Summary::Points(total) => {
                 self.panel(728, 283, 422, 69);
@@ -28,7 +34,27 @@ impl Ui {
                         if let Some(icon) = item.icon {
                             self.element(icon, left + 6, top + 7, 29);
                         }
-                        self.label(left + 42, top + 30, 23., LIGHT, true, &item.name, w - 110);
+                        let inset = if item.new {
+                            self.art(
+                                "result",
+                                [45, 0, 32, 15],
+                                [left + 39, top + 12, 43, 21],
+                                0xe3f548,
+                                1.,
+                            );
+                            86
+                        } else {
+                            42
+                        };
+                        self.label(
+                            left + inset,
+                            top + 30,
+                            23.,
+                            LIGHT,
+                            true,
+                            &item.name,
+                            w - inset - 64,
+                        );
                         self.center(
                             left + w - 70,
                             top + 30,
@@ -59,6 +85,21 @@ impl Ui {
                             self.partner_face(g.unit.id, x, top + 3, sz);
                         } else {
                             self.face(g.unit.portrait, x, top + 3, sz);
+                        }
+                        if g.raised {
+                            self.shade(x, top, 129, h - 1, 0x159ab5, 85);
+                            self.art(
+                                "result",
+                                [22, 74, 48, 11],
+                                [x - 2, top + h - 17, 57, 14],
+                                0xffffff,
+                                1.,
+                            );
+                        } else if !human && g.unit.ailments != 0 {
+                            self.condition(&g.unit, x, top + sz.saturating_sub(20).max(0));
+                        }
+                        if g.flash > 0 {
+                            self.shade(x, top, 129, h - 1, 0x86f8ff, (g.flash * 5).min(120));
                         }
                         let left = x + sz + 3;
                         let w = 125 - sz;
@@ -91,24 +132,42 @@ impl Ui {
                 }
             }
             Summary::Level {
-                skills,
-                gains,
-                help,
+                list, learnable, ..
             } => {
-                let n = (skills.len() + gains.len()) as i32;
-                let h = (300 / n.max(1)).min(39);
-                self.panel(844, 117, 406, 76 + n * h);
-                self.label(870, 156, 29., AQUA, true, "Skills", 320);
-                for (i, (name, icon, cost)) in skills.iter().chain(gains).enumerate() {
-                    let y = 173 + i as i32 * h;
-                    let c = if i < skills.len() { LIGHT } else { AQUA };
-                    if let Some(idx) = icon {
-                        self.element(*idx, 864, y + 4, h - 8);
+                let (x, y, w, h) = crate::controls::geometry(view);
+                let bottom = y + h * i32::from(view.count);
+                self.panel(x - 11, y - 44, w + 22, bottom - y + 98);
+                self.label(x + 10, y - 13, 24., AQUA, true, "Skills", w - 20);
+                for (i, e) in list.entries.iter().enumerate() {
+                    let t = y + i as i32 * h;
+                    if i == usize::from(list.row) {
+                        self.cursor(x, t, w, h - 1);
+                    } else {
+                        self.rect(x, t, w, 1, RULE);
                     }
-                    self.label(904, y + h - 9, 22., c, true, name, 237);
-                    self.label(1147, y + h - 9, 21., LIGHT, true, &format!("{cost} MP"), 85);
+                    if hover == Some(i as u8) {
+                        self.rect(x, t, 4, h - 1, AQUA);
+                    }
+                    if let Some(icon) = e.icon {
+                        self.element(icon, x + 38, t + 3, h - 7);
+                    }
+                    self.label(x + 72, t + h - 8, 22., LIGHT, true, &e.name, w - 165);
+                    self.label(x + w - 89, t + h - 8, 20., AQUA, true, &e.detail, 84);
                 }
-                self.floating_help(835, (194 + n * h).min(420), 418, help);
+                self.label(x + 8, bottom + 33, 21., AQUA, true, "Learnable", 108);
+                if learnable.is_empty() {
+                    self.label(x + 130, bottom + 33, 21., PALE, true, "None", w - 134);
+                }
+                for (i, icon) in learnable.iter().enumerate() {
+                    let l = x + 125 + i as i32 * 41;
+                    if let Some(idx) = icon {
+                        self.element(*idx, l, bottom + 14, 21);
+                    }
+                    self.label(l + 22, bottom + 32, 19., LIGHT, true, "?", 17);
+                }
+                self.floating_help(x - 11, bottom + 56, w + 22, &list.help);
+                self.dialogue(mask, None);
+                return;
             }
         }
         self.dialogue(mask, hover);

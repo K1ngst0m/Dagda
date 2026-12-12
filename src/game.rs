@@ -46,6 +46,7 @@ pub enum Page {
     Whisper,
     Stats,
     Dialogue,
+    Level,
     Title,
     Offline,
     Load,
@@ -65,6 +66,7 @@ pub struct View {
     pub row: u8,
     pub count: u8,
     pub choice: Option<u8>,
+    pub partner_level: bool,
     pub ready: bool,
     pub shortcuts: u16,
     pub mode: u8,
@@ -478,6 +480,16 @@ impl Game {
             && next.mode < crate::dialogue::TUTORIAL)
             .then(|| crate::results::Summary::read(mem))
             .flatten();
+        if let Some(crate::results::Summary::Level { slot, list, .. }) = &results {
+            if !matches!(&self.results,Some(crate::results::Summary::Level{slot:prev,..}) if slot==prev)
+            {
+                next.epoch += 1;
+            }
+            next.page = Page::Level;
+            next.count = list.entries.len() as u8;
+            next.row = list.row;
+            next.partner_level = *slot >= 25;
+        }
         changed |= results != self.results;
         self.results = results;
         if let Some(row) = self.title_notice {
@@ -503,6 +515,7 @@ impl Game {
                     | Page::Battle
                     | Page::List
                     | Page::Whisper
+                    | Page::Level
                     | Page::Dialogue
             ) && old.mode != next.mode)
         {

@@ -12,12 +12,38 @@ pub struct Gain {
     pub unit: Unit,
     pub xp: u32,
     pub progress: u32,
+    pub raised: bool,
+    pub flash: u8,
+}
+impl Gain {
+    fn read(m: &Memory, mut unit: Unit, gauge: u32) -> Option<Self> {
+        // During the roll the live unit still has the old level. At the
+        // end the task resets the accumulated levels and commits the save.
+        let data = words::<0x24>(m, gauge)?;
+        let before = crate::data::half(&data, 0x20);
+        let gained = crate::data::half(&data, 0x1a);
+        if before != 0 && gained <= 99 {
+            unit.level = unit.level.max(before.saturating_add(gained));
+        }
+        Some(Self {
+            raised: before != 0 && unit.level > before,
+            flash: if data[0x1e] != 0 {
+                data[0x1c].min(24)
+            } else {
+                0
+            },
+            unit,
+            xp: word(&data, 0),
+            progress: u32::from(crate::data::half(&data, 0x18)).min(44),
+        })
+    }
 }
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct Reward {
     pub name: String,
     pub icon: Option<u8>,
     pub count: u32,
+    pub new: bool,
 }
 fn rewards(m: &Memory, p: u32, phase: u32) -> Option<Vec<Reward>> {
     // The result task keeps six IDs followed by six quantities. During
@@ -27,7 +53,7 @@ fn rewards(m: &Memory, p: u32, phase: u32) -> Option<Vec<Reward>> {
     } else {
         6
     };
-    let raw = words::<48>(m, p + 0x43f0)?;
+    let raw = words::<56>(m, p + 0x43f0)?;
     let mut rewards = Vec::new();
     for i in 0..n as usize {
         let id = word(&raw, 4 * i);
@@ -42,6 +68,7 @@ fn rewards(m: &Memory, p: u32, phase: u32) -> Option<Vec<Reward>> {
             name: item.name,
             icon: item.icon,
             count: word(&raw, 24 + 4 * i),
+            new: raw[48 + i] == 1,
         });
     }
     Some(rewards)
@@ -55,9 +82,9 @@ pub enum Summary {
     },
     Points(u32),
     Level {
-        skills: Vec<(String, Option<u8>, u8)>,
-        gains: Vec<(String, Option<u8>, u8)>,
-        help: Vec<String>,
+        slot: u8,
+        list: crate::inventory::List,
+        learnable: Vec<Option<u8>>,
     },
 }
 // The preferred partner takes the first payout meter even when that
@@ -85,16 +112,16 @@ fn reserve_partners(m: &Memory, root: u32, result: u32) -> Option<Vec<Gain>> {
             continue;
         };
         let gauge = result + 0x7870 + (25 + meter as u32) * 0x28;
-        partners.push(Gain {
-            unit: Unit {
+        partners.push(Gain::read(
+            m,
+            Unit {
                 id,
                 name,
                 level: half(s, 0x64),
                 ..Default::default()
             },
-            xp: m.plain_read32(gauge)?,
-            progress: (m.plain_read32(gauge + 0x18)? & 0xffff).min(44),
-        });
+            gauge,
+        )?);
     }
     Some(partners)
 }
@@ -136,9 +163,7 @@ impl Summary {
                     // The result task advances these gauges as XP is paid
                     // and applies the level curve of each demon individually.
                     let meter = p + 0x7870 + (1 + u32::from(i)) * 0x28;
-                    let xp = m.plain_read32(meter)?;
-                    let progress = (m.plain_read32(meter + 0x18)? & 0xffff).min(44);
-                    stock.push(Gain { unit, xp, progress });
+                    stock.push(Gain::read(m, unit, meter)?);
                 }
                 let partners = reserve_partners(m, root, p).unwrap_or_default();
                 (!stock.is_empty() || !partners.is_empty()).then_some(Self::Stock {
@@ -148,52 +173,46 @@ impl Summary {
                 })
             }
             19 => Some(Self::Points(m.plain_read32(root + 0x2db8)?)),
-            10..=17 => {
+            10..=17 | 20 => {
                 let n = m.plain_read32(p + 0x74c0)?;
-                if n >= 24 {
+                if n >= 37 {
                     return None;
                 }
-                let block = p + 0x442c + n * 0x150;
-                let i = m.plain_read32(block)? as u8;
-                if i >= 24 {
+                let slot = m.plain_read32(p + 0x442c + n * 0x150)? as u8;
+                if !(matches!(slot, 0..=23) && phase != 20
+                    || matches!(slot, 25..=36) && phase == 20)
+                {
                     return None;
                 }
-                let unit = battle::unit(m, root, i as i16)?;
-                let learned = words::<20>(m, block + 0x138)?;
-                let gains = (0..word(&learned, 16).min(8) as usize)
-                    .filter_map(|i| {
-                        let id = crate::data::half(&learned, i * 2);
-                        (id != 0 && id != 0xffff).then(|| {
-                            (
-                                battle::skill_name(m, id),
-                                crate::inventory::skill_icon(m, id),
-                                crate::inventory::base_cost(m, id).unwrap_or(0),
-                            )
-                        })
-                    })
-                    .collect();
-                let skills = unit
-                    .skills
-                    .iter()
-                    .copied()
-                    .map(|id| {
-                        let cost = match crate::inventory::base_cost(m, id) {
-                            Some(0) => 0,
-                            _ => crate::inventory::skill_cost(m, i as i16, id)
-                                .unwrap_or_default()
-                                .clamp(0, 255) as u8,
-                        };
-                        (
-                            battle::skill_name(m, id),
-                            crate::inventory::skill_icon(m, id),
-                            cost,
-                        )
-                    })
+                // The status strip is authoritative even in the short
+                // interval between a skill being shown and being saved.
+                // Unrevealed skills contribute their element, never a name.
+                let status = m.plain_read32(0x588fe8)?;
+                if !(0x100000..0x40000000).contains(&status) {
+                    return None;
+                }
+                let mut list = crate::database::status_tab(m, status, 3)?;
+                if slot < 24 {
+                    for e in &mut list.entries {
+                        if crate::inventory::base_cost(m, e.id) != Some(0) {
+                            if let Some(cost) =
+                                crate::inventory::skill_cost(m, i16::from(slot), e.id)
+                            {
+                                e.detail = format!("{cost} MP");
+                            }
+                        }
+                    }
+                }
+                let next = words::<16>(m, status + 0x5bc)?;
+                let learnable = (0..8)
+                    .map(|i| crate::data::half(&next, i * 2))
+                    .filter(|id| !matches!(*id, 0 | 0xffff))
+                    .map(|id| crate::inventory::skill_icon(m, id))
                     .collect();
                 Some(Self::Level {
-                    skills,
-                    gains,
-                    help: crate::menu::help(m),
+                    slot,
+                    list,
+                    learnable,
                 })
             }
             _ => None,

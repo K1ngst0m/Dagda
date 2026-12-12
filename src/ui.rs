@@ -817,9 +817,9 @@ impl Ui {
             Page::Name => self.name_form(game, hover),
             Page::Whisper => self.whisper(game, hover),
             Page::Stats => self.allocate(game, hover),
-            Page::Dialogue => {
+            Page::Dialogue | Page::Level => {
                 if let Some(summary) = &game.results {
-                    self.results(summary, game.view.mode, hover)
+                    self.results(summary, game.view, hover)
                 } else {
                     if game.settings.is_some() {
                         self.settings(game, None);
