@@ -10,4 +10,6 @@ Pass `--profile examples/mods/profile.toml` to try the bundled examples in a sep
 
 Build with Rust 1.95 or newer and SDL3 using `./scripts/build.sh`. Use `--features bundled-sdl` to compile SDL with CMake. Run `cargo test --locked -p smt4a` for unit tests. See `scripts/package.py --help` to stage a distribution.
 
+For Windows x64 from Linux, install MinGW-w64, CMake and the stable Rust target `x86_64-pc-windows-gnu`. Run `scripts/build-windows.sh`. If your toolchain omits static winpthreads, set `WINPTHREADS_SOURCE` to the absolute path of a clean `mingw-w64-libraries/winpthreads` checkout with its configure script. Package the resulting EXE with `scripts/package.py windows PATH`.
+
 The experimental Apple Silicon build uses `./scripts/build-macos.sh /path/to/libMoltenVK.dylib /path/to/MoltenVK/LICENSE` on a Mac with Xcode command line tools, Python 3 and CMake. Use the standalone macOS dylib from a [MoltenVK release](https://github.com/KhronosGroup/MoltenVK/releases). The script creates a locally signed app and a launcher ZIP. Signing and gameplay still need verification on a Mac.

@@ -136,6 +136,8 @@ def package():
                 subprocess.run([strip, "--strip-debug", exe], check=True)
         for doc in ("LICENSE","README.md","vendor/LICENSE-zakuro","vendor/LICENSE-uprising"):
             shutil.copy(ROOT / doc, tree)
+        if win:
+            shutil.copy(ROOT / "vendor/LICENSE-winpthreads", tree)
         if args.mod_guide:
             shutil.copyfile(args.mod_guide, tree / "MODDING.md")
         notices(tree, target)
