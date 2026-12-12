@@ -182,6 +182,18 @@ impl Options {
         if !(1..=4).contains(&resolution) {
             return Err("Resolution must be 1 through 4".into());
         }
+        // Show the actual launch settings, including CLI and Launcher
+        // overrides. A restart should only change options the player edited.
+        prefs.resolution = resolution;
+        prefs.interpolation = interpolate;
+        prefs.aspect = if aspect == projection::BASE {
+            "5:3"
+        } else if aspect == projection::ULTRA {
+            "21:9"
+        } else {
+            "16:9"
+        }
+        .into();
         if headless && frames.unwrap_or(0) == 0 {
             return Err("Use --frames N for a headless run".into());
         }
@@ -221,15 +233,33 @@ fn save_ppm(path: &Path, rgba: &[u8], w: u32, h: u32) -> Result<()> {
     Ok(())
 }
 fn run() -> Result<()> {
-    let options = Options::parse()?;
+    let mut options = Options::parse()?;
     engine::verify(&options.game)?;
     let _session = (!options.verify)
         .then(|| saves::Session::acquire(&options.data))
         .transpose()?;
-    let mut active = mods::Active::load(&options)?;
+    loop {
+        let Some((restart, prefs)) = play(&options)? else {
+            return Ok(());
+        };
+        // All guest handles and textures have now been dropped. Keep the
+        // profile lock across the restore and through the following boot.
+        if let preferences::Restart::Restore(name) = restart {
+            saves::restore(&options.data, &name)?;
+        }
+        options.resolution = prefs.resolution;
+        options.aspect = prefs.ratio()?;
+        options.interpolate = prefs.interpolation;
+        options.prefs = prefs;
+        println!("restarting");
+    }
+}
+
+fn play(options: &Options) -> Result<Option<(preferences::Restart, preferences::Preferences)>> {
+    let mut active = mods::Active::load(options)?;
     if options.verify {
         println!("Verified USA v2");
-        return Ok(());
+        return Ok(None);
     }
     if options.console && !options.headless {
         return Err("Console diagnostics require --headless".into());
@@ -241,7 +271,7 @@ fn run() -> Result<()> {
     }
     let mut replay = options.replay.as_deref().map(Replay::open).transpose()?;
     let clock = replay.as_ref().map(Replay::clock).or(options.clock);
-    let mut system = engine::boot(&options, clock, &mut active)?;
+    let mut system = engine::boot(options, clock, &mut active)?;
     let mut desktop = (!options.headless)
         .then(|| desktop::Desktop::open(&options.prefs, &options.data, options.frames.is_some()))
         .transpose()?;
@@ -274,7 +304,7 @@ fn run() -> Result<()> {
         .transpose()?;
     let mut map_actions = mapper::Actions::default();
     #[cfg(debug_assertions)]
-    let scenes = scene::Scene::begin(&options, &mut system)?;
+    let scenes = scene::Scene::begin(options, &mut system)?;
     #[cfg(debug_assertions)]
     let first_tick = scenes.start;
     #[cfg(not(debug_assertions))]
@@ -289,7 +319,15 @@ fn run() -> Result<()> {
                         && observer.view.choice.is_none()
                         && replay.is_none(),
                 );
+                host.menu.replaying = replay.is_some();
+                host.menu.busy = matches!(observer.view.page, game::Page::Save | game::Page::Load)
+                    && observer.view.mode != 4;
                 if !host.poll(system.keyboard_request())? {
+                    if let Some(restart) = host.menu.restart.take() {
+                        if replay.is_none() {
+                            return Ok(Some((restart, host.menu.prefs.clone())));
+                        }
+                    }
                     break 'play;
                 }
                 if !host.menu.open {
@@ -434,7 +472,7 @@ fn run() -> Result<()> {
             host.pace()
         }
         #[cfg(debug_assertions)]
-        scenes.finish_frame(&options, &mut system, frame)?;
+        scenes.finish_frame(options, &mut system, frame)?;
         if frame % 10000 == 0 {
             println!("frame={frame} of {frames}")
         }
@@ -461,7 +499,7 @@ fn run() -> Result<()> {
         "completed={completed} direct_instructions={ran} unmapped={}",
         system.memory.fault_summary().len()
     );
-    Ok(())
+    Ok(None)
 }
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();

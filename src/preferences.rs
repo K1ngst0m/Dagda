@@ -97,6 +97,9 @@ pub enum Page {
     Main,
     Keys,
     Buttons,
+    Restart,
+    Backups,
+    Restore,
     Quit,
 }
 #[derive(Clone, Copy, PartialEq)]
@@ -107,6 +110,24 @@ pub enum Direction {
     Right,
     Accept,
     Back,
+}
+#[derive(Debug, Clone, PartialEq)]
+pub enum Restart {
+    Game,
+    Restore(String),
+}
+
+const BACKUP_PAGE: usize = 7;
+fn timestamp(id: &str) -> String {
+    id.split_once('-')
+        .and_then(|(s, _)| s.parse::<i64>().ok())
+        .map(|ns| {
+            chrono::DateTime::from_timestamp_nanos(ns)
+                .with_timezone(&chrono::Local)
+                .format("%Y-%m-%d    %H:%M:%S%.3f")
+                .to_string()
+        })
+        .unwrap_or_else(|| "Unknown date".into())
 }
 pub struct Menu {
     pub prefs: Preferences,
@@ -120,6 +141,12 @@ pub struct Menu {
     pub dirty: bool,
     pub revision: u64,
     pub notice: String,
+    pub restart: Option<Restart>,
+    pub busy: bool,
+    pub replaying: bool,
+    backups: Vec<String>,
+    offset: usize,
+    selected: usize,
 }
 impl Menu {
     pub fn new(prefs: Preferences, data: PathBuf) -> Self {
@@ -149,6 +176,12 @@ impl Menu {
             dirty: false,
             revision: 1,
             notice: String::new(),
+            restart: None,
+            busy: false,
+            replaying: false,
+            backups: vec![],
+            offset: 0,
+            selected: 0,
         }
     }
     pub fn flush(&mut self) {
@@ -167,11 +200,23 @@ impl Menu {
     }
     pub fn toggle(&mut self) {
         self.open = !self.open;
+        self.notice.clear();
         self.listening = false;
         self.page = Page::Main;
         self.row = 0;
         self.touch();
         self.flush()
+    }
+    fn refresh_backups(&mut self) {
+        self.backups = crate::saves::list(&self.data)
+            .map(|v| v.into_iter().rev().collect())
+            .unwrap_or_else(|e| {
+                log::warn!("Backup list: {e}");
+                self.notice = "Cannot read backups".into();
+                vec![]
+            });
+        self.offset = 0;
+        self.row = 0;
     }
     pub fn rows(&self) -> Vec<(String, String)> {
         let p = &self.prefs;
@@ -195,6 +240,8 @@ impl Menu {
                 ("Frame interpolation".into(), on(p.interpolation)),
                 ("Keyboard".into(), "Change keys".into()),
                 ("Controller".into(), "Change buttons".into()),
+                ("Restart game".into(), String::new()),
+                ("Save backups".into(), String::new()),
                 ("Quit game".into(), String::new()),
             ],
             Page::Keys | Page::Buttons => ACTIONS
@@ -214,6 +261,35 @@ impl Menu {
                 })
                 .chain([("Reset bindings".into(), String::new())])
                 .collect(),
+            Page::Restart => vec![
+                ("Go back".into(), String::new()),
+                ("Restart without saving".into(), String::new()),
+            ],
+            Page::Backups => {
+                let mut list = vec![("Back up save files".into(), String::new())];
+                let shown = self.backups.iter().skip(self.offset).take(BACKUP_PAGE);
+                for id in shown {
+                    let digest = id
+                        .split_once('-')
+                        .map(|(_, s)| &s[..10])
+                        .unwrap_or_default();
+                    list.push((timestamp(id), digest.into()));
+                }
+                if self.offset + BACKUP_PAGE < self.backups.len() {
+                    list.push(("Older backups".into(), String::new()));
+                }
+                if self.offset > 0 {
+                    list.push(("Newer backups".into(), String::new()));
+                }
+                list
+            }
+            Page::Restore => vec![
+                ("Go back".into(), String::new()),
+                (
+                    "Restore and restart".into(),
+                    timestamp(&self.backups[self.selected]),
+                ),
+            ],
             Page::Quit => vec![
                 ("Go back".into(), String::new()),
                 ("Quit without saving".into(), String::new()),
@@ -298,11 +374,16 @@ impl Menu {
             Back => {
                 if self.page == Page::Main {
                     self.toggle()
+                } else if self.page == Page::Restore {
+                    self.page = Page::Backups;
+                    self.row = self.selected - self.offset + 1;
                 } else {
                     self.row = match self.page {
                         Page::Keys => 6,
                         Page::Buttons => 7,
-                        _ => 8,
+                        Page::Restart => 8,
+                        Page::Backups => 9,
+                        _ => 10,
                     };
                     self.page = Page::Main;
                 }
@@ -330,9 +411,26 @@ impl Menu {
                             p.aspect = RATIOS[(i as i32 + delta).rem_euclid(3) as usize].into();
                         }
                         5 => p.interpolation = !p.interpolation,
-                        6..=8 if d == Accept => {
-                            self.page = [Page::Keys, Page::Buttons, Page::Quit][self.row - 6];
+                        6..=10 if d == Accept => {
+                            if matches!(self.row, 8 | 9) && self.replaying {
+                                self.notice = "Unavailable during replay".into();
+                                return false;
+                            }
+                            if self.row >= 8 && self.busy {
+                                self.notice = "Wait until file access finishes".into();
+                                return false;
+                            }
+                            self.page = [
+                                Page::Keys,
+                                Page::Buttons,
+                                Page::Restart,
+                                Page::Backups,
+                                Page::Quit,
+                            ][self.row - 6];
                             self.row = 0;
+                            if self.page == Page::Backups {
+                                self.refresh_backups();
+                            }
                         }
                         _ => return false,
                     }
@@ -340,14 +438,52 @@ impl Menu {
                         self.dirty = true;
                     }
                 }
-                Page::Quit if d == Accept => {
-                    if self.row == 1 {
-                        self.flush();
-                        return true;
+                Page::Backups if d == Accept => {
+                    let index = self.offset + self.row.saturating_sub(1);
+                    if self.row == 0 {
+                        match crate::saves::backup(&self.data) {
+                            Ok(Some(_)) => {
+                                self.notice = "Saved files backed up".into();
+                                self.refresh_backups();
+                            }
+                            Ok(None) => self.notice = "No saves to back up yet".into(),
+                            Err(e) => {
+                                log::warn!("Backup: {e}");
+                                self.notice = "Could not back up saves".into();
+                            }
+                        }
+                    } else if self.row <= BACKUP_PAGE && index < self.backups.len() {
+                        self.selected = index;
+                        self.page = Page::Restore;
+                        self.row = 0;
                     } else {
-                        self.page = Page::Main;
-                        self.row = 8;
+                        if self.row == BACKUP_PAGE + 1
+                            && self.offset + BACKUP_PAGE < self.backups.len()
+                        {
+                            self.offset += BACKUP_PAGE;
+                        } else {
+                            self.offset = self.offset.saturating_sub(BACKUP_PAGE);
+                        }
+                        self.row = 1;
                     }
+                }
+                Page::Quit | Page::Restart | Page::Restore if d == Accept => {
+                    if self.row == 0 {
+                        return self.action(Back);
+                    }
+                    if self.page == Page::Restore {
+                        let name = &self.backups[self.selected];
+                        if let Err(e) = crate::saves::check(&self.data, name) {
+                            log::warn!("Backup: {e}");
+                            self.notice = "Backup is missing or damaged".into();
+                            return false;
+                        }
+                        self.restart = Some(Restart::Restore(name.clone()));
+                    } else if self.page == Page::Restart {
+                        self.restart = Some(Restart::Game);
+                    }
+                    self.flush();
+                    return true;
                 }
                 Page::Keys | Page::Buttons if d == Accept => {
                     if self.row < 12 {
@@ -373,6 +509,48 @@ impl Menu {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn restore_is_confirmed_paged_and_checked_before_restart() -> Result<()> {
+        use Direction::*;
+        let tmp = tempfile::tempdir()?;
+        let mut m = Menu::new(Preferences::default(), tmp.path().to_owned());
+        let folder = tmp.path().join("user");
+        fs::create_dir(&folder)?;
+        for i in 0..9 {
+            fs::write(folder.join("save"), [i])?;
+            crate::saves::backup(tmp.path())?;
+        }
+        m.toggle();
+        m.row = 9;
+        m.busy = true;
+        assert!(!m.action(Accept));
+        assert_eq!(m.page, Page::Main);
+        m.busy = false;
+        m.action(Accept);
+        assert_eq!(m.page, Page::Backups);
+        m.row = 8;
+        m.action(Accept);
+        assert_eq!(m.offset, 7);
+        m.action(Accept);
+        assert_eq!(m.page, Page::Restore);
+        assert!(!m.action(Accept));
+        assert_eq!(m.page, Page::Backups);
+        assert_eq!(m.row, 1);
+        let first = m.backups[7].clone();
+        fs::write(tmp.path().join("backups").join(&first).join("save"), [240])?;
+        m.action(Accept);
+        m.action(Down);
+        assert!(!m.action(Accept));
+        assert!(m.restart.is_none());
+        m.action(Back);
+        m.action(Down);
+        m.action(Accept);
+        m.action(Down);
+        assert!(m.action(Accept));
+        assert_eq!(m.restart, Some(Restart::Restore(m.backups[8].clone())));
+        assert_eq!(fs::read(folder.join("save"))?, [8]);
+        Ok(())
+    }
     #[test]
     fn persists_swap_and_preserves_extra_fields() -> Result<()> {
         let tmp = tempfile::tempdir()?;

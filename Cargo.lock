@@ -1777,6 +1777,7 @@ name = "smt4a"
 version = "0.1.0"
 dependencies = [
  "ab_glyph",
+ "chrono",
  "encoding_rs",
  "env_logger",
  "log",

@@ -19,6 +19,9 @@ impl Ui {
             Tab::Main => "PC settings",
             Tab::Keys => "Keyboard",
             Tab::Buttons => "Controller",
+            Tab::Restart => "Restart game?",
+            Tab::Backups => "Save backups",
+            Tab::Restore => "Restore backup?",
             Tab::Quit => "Quit game?",
         };
         self.panel(284, y - 86, 712, rows.len() as i32 * h + 161);
@@ -45,10 +48,14 @@ impl Ui {
         } else if m.listening {
             "Press a key or button. Esc cancels."
         } else if m.page == Tab::Main && (3..=5).contains(&m.row) {
-            "Takes effect at next launch"
+            "Restart game to apply"
         } else if m.page == Tab::Main && m.row == 2 {
             "Left / Right   Adjust       Enter   Mute"
-        } else if m.page == Tab::Quit {
+        } else if m.page == Tab::Backups {
+            "Select a date to restore all saved slots and extra data."
+        } else if m.page == Tab::Restore {
+            "Unsaved progress will be lost. Current files will be backed up."
+        } else if matches!(m.page, Tab::Quit | Tab::Restart) {
             "Unsaved progress will be lost."
         } else {
             "Enter   Select        Esc   Back        F1   Resume"

@@ -142,6 +142,17 @@ pub fn backup(data: &Path) -> Result<Option<String>> {
     fs::rename(copy, root.join(&name))?;
     Ok(Some(name))
 }
+pub fn check(data: &Path, name: &str) -> Result<()> {
+    if !valid(name) {
+        return Err("Invalid backup ID".into());
+    }
+    let (sum, n) = hash(&data.join("backups").join(name), None)?;
+    if n == 0 || !name.ends_with(&sum) {
+        return Err("Save backup checksum mismatch".into());
+    }
+    Ok(())
+}
+
 pub fn restore(data: &Path, name: &str) -> Result<()> {
     if !valid(name) {
         return Err("Choose a backup ID from --list-backups".into());
