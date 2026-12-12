@@ -1,4 +1,5 @@
 use super::*;
+use zakuro_core::services::hid::PadState as Pad;
 impl Ui {
     fn market(&mut self, list: &crate::inventory::List, hover: Option<u8>) {
         use crate::shop;
@@ -16,7 +17,6 @@ impl Ui {
             self.center(774 + dx, 70, 72, 37., AQUA, "+");
         } else if list.mode != shop::APPRAISE {
             self.panel(462 + dx, 24, 389, 70);
-            use zakuro_core::services::hid::PadState as Pad;
             self.hint(465 + dx, 67, 115, Pad::L, "Prev", true);
             self.hint(580 + dx, 67, 142, Pad::X, "Sort", true);
             self.hint(722 + dx, 67, 124, Pad::R, "Next", true);
@@ -337,12 +337,15 @@ impl Ui {
                 19.,
                 LIGHT,
                 &format!(
-                    "{} / {}    Q  Note  E",
+                    "{} / {}    {}  {}  {}",
                     list.start + u16::from(list.row) + 1,
-                    list.total
+                    list.total,
+                    self.binding(Pad::L),
+                    self.strings.get("Note").map_or("Note", String::as_str),
+                    self.binding(Pad::R)
                 ),
             );
-            self.center(1050, 693, 207, 20., PALE, "Esc    Back");
+            self.hint(1070, 693, 165, Pad::B, "Back", true);
             return;
         }
         if !list.secondary.is_empty() {
@@ -364,18 +367,12 @@ impl Ui {
         }
         if matches!(list.mode, 102 | 104) {
             self.panel(38, 531, 409, 66);
-            self.center(
-                46,
-                574,
-                386,
-                25.,
-                AQUA,
-                if list.mode == 102 {
-                    "I     Change skills"
-                } else {
-                    "Tab    Run search"
-                },
-            );
+            let (key, label) = if list.mode == 102 {
+                (Pad::X, "Change skills")
+            } else {
+                (Pad::Y, "Run search")
+            };
+            self.hint(74, 572, 328, key, label, true);
         }
         self.panel(
             x - 14,

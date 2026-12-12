@@ -308,15 +308,9 @@ impl Ui {
             status.to_owned()
         };
         self.center(145, 31, 763, 25., LIGHT, &details);
-        self.center(932, 31, 133, 22., PALE, "Esc    Back");
-        self.center(
-            1089,
-            31,
-            154,
-            22.,
-            if game.can_confirm() { AQUA } else { MUTED },
-            "Enter    OK",
-        );
+        use zakuro_core::services::hid::PadState as Pad;
+        self.hint(932, 31, 133, Pad::B, "Back", true);
+        self.hint(1089, 31, 154, Pad::A, "OK", game.can_confirm());
         self.shade(0, t - 7, 1280, h + 14, 0x01050b, 223);
         self.art(
             "title",
