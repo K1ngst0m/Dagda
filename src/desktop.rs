@@ -54,6 +54,28 @@ fn stick(x: f32, y: f32) -> (f32, f32) {
     (x * gain, y * gain)
 }
 
+// The title samples digital buttons on alternate VBlanks. Keep a new edge
+// for one more poll, including taps released before the first state query.
+// Device removal must not clear a pending keyboard press, or vice versa.
+#[derive(Default)]
+struct Taps {
+    keyboard: Pad,
+    controller: Pad,
+}
+impl Taps {
+    fn sample(&mut self, pressed: Self, held: Pad) -> Pad {
+        let previous = std::mem::replace(self, pressed);
+        let current = held | self.keyboard | self.controller;
+        let mut tail = previous.keyboard | previous.controller;
+        for (a, b) in [(Pad::UP, Pad::DOWN), (Pad::LEFT, Pad::RIGHT)] {
+            if current.intersects(a | b) {
+                tail.remove(a | b);
+            }
+        }
+        current | tail
+    }
+}
+
 pub struct Desktop {
     pub canvas: WindowCanvas,
     pub menu: Menu,
@@ -83,6 +105,7 @@ pub struct Desktop {
     pub presented: u64,
     pub input: InputState,
     bounded: bool,
+    taps: Taps,
     mouse_pulse: (Pad, u8),
     overlay_revision: u64,
     overlay_aspect: f32,
@@ -153,6 +176,7 @@ impl Desktop {
             presented: 0,
             input: InputState::default(),
             bounded,
+            taps: Taps::default(),
             mouse_pulse: (Pad::empty(), 0),
             overlay_revision: 0,
             overlay_aspect: 16. / 9.,
@@ -227,16 +251,7 @@ impl Desktop {
         }
         self.toggle_map
     }
-    fn read_pad(&self) -> InputState {
-        let keyboard = self.events.keyboard_state();
-        let down = |key| {
-            keyboard.is_scancode_pressed(key)
-                && (!self.naming
-                    || matches!(
-                        key,
-                        Key::Up | Key::Down | Key::Left | Key::Right | Key::Escape | Key::Backspace
-                    ))
-        };
+    fn keyboard_buttons(&self, down: impl Fn(Key) -> bool) -> Pad {
         let mut buttons = Pad::empty();
         for (i, action) in held_actions() {
             if down(self.menu.keys[i]) {
@@ -256,15 +271,33 @@ impl Desktop {
                 buttons |= button;
             }
         }
+        buttons
+    }
+    fn gamepad_buttons(&self, down: impl Fn(Button) -> bool) -> Pad {
+        let mut buttons = Pad::empty();
+        for (i, action) in held_actions() {
+            if down(self.menu.buttons[i]) {
+                buttons |= action;
+            }
+        }
+        buttons
+    }
+    fn read_pad(&self) -> InputState {
+        let keyboard = self.events.keyboard_state();
+        let down = |key| {
+            keyboard.is_scancode_pressed(key)
+                && (!self.naming
+                    || matches!(
+                        key,
+                        Key::Up | Key::Down | Key::Left | Key::Right | Key::Escape | Key::Backspace
+                    ))
+        };
+        let mut buttons = self.keyboard_buttons(down);
         let (x, y) = self.menu.movement(down);
         let mut left = stick(x, y);
         let mut right = (0., 0.);
         if let Some(p) = &self.pad {
-            for (i, action) in held_actions() {
-                if p.button(self.menu.buttons[i]) {
-                    buttons |= action;
-                }
-            }
+            buttons |= self.gamepad_buttons(|button| p.button(button));
             let axis = |a| p.axis(a) as f32 / 32768.;
             if axis(Axis::TriggerLeft) > 0.5 {
                 buttons |= Pad::ZL
@@ -406,6 +439,7 @@ impl Desktop {
         self.clicked = false;
         self.toggle_map = false;
         let mut extra = Pad::empty();
+        let mut taps = Taps::default();
         loop {
             while let Some(event) = self.events.poll_event() {
                 match event {
@@ -454,6 +488,22 @@ impl Desktop {
                     }
                     continue;
                 }
+                if self.focus && !self.paused && !self.naming && request.is_none() && !self.neutral
+                {
+                    match event {
+                        Event::KeyDown {
+                            scancode: Some(key),
+                            repeat: false,
+                            ..
+                        } => {
+                            taps.keyboard |= self.keyboard_buttons(|k| k == key);
+                        }
+                        Event::GamepadButtonDown { button, .. } => {
+                            taps.controller |= self.gamepad_buttons(|b| b == button);
+                        }
+                        _ => {}
+                    }
+                }
                 match event {
                     Event::GamepadButtonDown { button, .. }
                         if button == self.menu.buttons[crate::preferences::MAPPER] =>
@@ -480,13 +530,25 @@ impl Desktop {
                         ..
                     } => {
                         self.focus = false;
+                        self.taps = Taps::default();
+                        taps = Taps::default();
+                        self.mouse_pulse = Default::default();
+                        extra = Pad::empty();
+                        self.clicked = false;
+                        self.toggle_map = false;
                         self.map_drag(false);
                     }
                     Event::Window {
                         win_event: WindowEvent::FocusGained,
                         ..
                     } => self.focus = true,
-                    Event::GamepadAdded { .. } | Event::GamepadRemoved { .. } => self.reconnect(),
+                    Event::GamepadAdded { .. } | Event::GamepadRemoved { .. } => {
+                        if !self.pad.as_ref().is_some_and(Gamepad::connected) {
+                            taps.controller = Pad::empty();
+                            self.taps.controller = Pad::empty();
+                        }
+                        self.reconnect();
+                    }
                     Event::KeyDown {
                         keycode: Some(key),
                         repeat: false,
@@ -593,6 +655,11 @@ impl Desktop {
         } else {
             self.read_pad()
         };
+        if self.neutral || !self.focus || self.naming || request.is_some() {
+            self.taps = Taps::default();
+        } else {
+            self.input.buttons = self.taps.sample(taps, self.input.buttons);
+        }
         if !extra.is_empty() {
             self.mouse_pulse = (extra, 4)
         }
@@ -802,6 +869,24 @@ fn desktop_options_round_trip() -> crate::Result<()> {
     key(Key::F1)?;
     assert!(host.poll(None)?);
     assert!(!host.menu.open);
+    // Synthetic SDL events carry a press without changing the live
+    // keyboard array. The new binding must survive either guest phase.
+    key(Key::H)?;
+    for down in [true, true, false] {
+        assert!(host.poll(None)?);
+        assert_eq!(host.input.buttons.contains(Pad::A), down);
+    }
+    key(Key::Down)?;
+    assert!(host.poll(None)?);
+    key(Key::Up)?;
+    assert!(host.poll(None)?);
+    assert_eq!(host.input.buttons, Pad::UP);
+    key(Key::F1)?;
+    assert!(host.poll(None)?);
+    assert!(host.menu.open && host.input.buttons.is_empty());
+    key(Key::F1)?;
+    assert!(host.poll(None)?);
+    assert!(!host.menu.open && host.input.buttons.is_empty());
     let loaded = crate::preferences::Preferences::load(data.path())?;
     assert_eq!(loaded.volume, 95);
     assert_eq!(loaded.keyboard["Confirm"], "H");
@@ -883,6 +968,11 @@ fn virtual_pad_round_trip(host: &mut Desktop) -> crate::Result<()> {
     stick.set_virtual_button(0, true)?;
     assert!(host.poll(None)?);
     assert!(host.input.buttons.contains(Pad::A));
+    stick.set_virtual_button(0, false)?;
+    assert!(host.poll(None)?);
+    assert!(host.input.buttons.contains(Pad::A));
+    assert!(host.poll(None)?);
+    assert!(!host.input.buttons.contains(Pad::A));
     let second = connect()?;
     let spare = hub.open(second.id())?;
     assert!(host.poll(None)?);
