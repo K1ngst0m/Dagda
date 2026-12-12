@@ -28,7 +28,10 @@ impl Ui {
                 self.art.portrait(title, g.unit.portrait);
             }
         }
-        if game.view.page == Page::Battle {
+        if game.view.page == Page::Battle
+            || (game.view.page == Page::Dialogue
+                && game.view.mode == crate::dialogue::BATTLE_TUTORIAL)
+        {
             if let Some(b) = &game.battle {
                 for unit in b.party.iter().flatten() {
                     self.art.portrait(title, unit.portrait);

@@ -175,6 +175,9 @@ impl Motion {
         let v = ((self.now - self.moved) % 48) as f32 * std::f32::consts::TAU / 48.;
         0.5 + 0.5 * v.cos()
     }
+    pub fn status_phase(&self) -> u64 {
+        self.now.saturating_sub(self.born)
+    }
     pub fn flash(&self) -> f32 {
         self.pressed.map_or(0., |t| 1. - eased(self.now - t, 7))
     }

@@ -573,6 +573,7 @@ impl Ui {
             );
             if let Some(u) = slot {
                 self.face(u.portrait, left, top + 1, 90);
+                self.condition(u, left + 66, top + 1);
                 self.label(left + 95, top + 26, 24., LIGHT, true, &u.name, 130);
                 self.label(
                     left + 222,
@@ -813,6 +814,9 @@ impl Ui {
                 if let Some(summary) = &game.results {
                     self.results(summary, game.view.mode, hover)
                 } else {
+                    if game.view.mode == crate::dialogue::BATTLE_TUTORIAL {
+                        self.tutorial_party(game);
+                    }
                     self.dialogue(game.view.mode, hover)
                 }
             }

@@ -69,6 +69,7 @@ pub struct Unit {
     pub max_hp: u16,
     pub mp: u16,
     pub max_mp: u16,
+    pub ailments: u16,
     pub skills: Vec<u16>,
 }
 
@@ -145,6 +146,7 @@ pub fn unit(m: &Memory, root: u32, index: i16) -> Option<Unit> {
         max_hp: half(&s, 0x1c).max(half(&s, 0x0e)),
         mp: half(&s, 0x2c),
         max_mp: half(&s, 0x1e).max(half(&s, 0x10)),
+        ailments: half(&s, if hero { 0x5e } else { 0x60 }),
         skills: (0..8)
             .map(|i| half(&s, 0x34 + i * 2))
             .filter(|id| *id != 0 && *id != 0xffff)
@@ -158,6 +160,7 @@ pub struct Battle {
     pub actor: u8,
     pub party: [Option<Unit>; 4],
     pub partner: Option<Unit>,
+    pub order: [Option<u8>; 4],
     pub assist: u8,
     pub impacts: [i32; 5],
     pub rows: Vec<String>,
@@ -206,6 +209,22 @@ fn partner(m: &Memory, save: u32, id: u16) -> Option<Unit> {
     }
     None
 }
+// The HUD caches the last turn queue as ranks indexed by party slot
+// (0x4a9b50). During a phase change it clears all four ranks to -1.
+fn turn_order(ranks: [u16; 4]) -> [Option<u8>; 4] {
+    let mut seen = 0;
+    for rank in ranks {
+        if rank == u16::MAX {
+            continue;
+        }
+        if rank >= 4 || seen & (1 << rank) != 0 {
+            return [None; 4];
+        }
+        seen |= 1 << rank;
+    }
+    ranks.map(|rank| (rank < 4).then_some(rank as u8))
+}
+
 impl Battle {
     pub fn visible(&self) -> bool {
         !self.rows.is_empty()
@@ -214,6 +233,9 @@ impl Battle {
     }
     fn read_effects(&mut self, m: &Memory, save: u32) -> Option<()> {
         let hud = m.plain_read32(0x57a9c8)?;
+        if let Some(ids) = words::<8>(m, hud.checked_add(0x74fc)?) {
+            self.order = turn_order(std::array::from_fn(|i| half(&ids, i * 2)));
+        }
         let fx = words::<0x158>(m, hud.checked_add(0x699c)?)?;
         self.partner = partner(m, save, half(&fx, 0x154));
         // The partner controller counts lit segments separately from HP.
@@ -410,6 +432,20 @@ impl Battle {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn ranks_are_slot_relative_and_can_have_gaps() {
+        assert_eq!(
+            super::turn_order([2, 3, 0, 1]),
+            [Some(2), Some(3), Some(0), Some(1)]
+        );
+        assert_eq!(
+            super::turn_order([2, u16::MAX, 0, 1]),
+            [Some(2), None, Some(0), Some(1)]
+        );
+        assert_eq!(super::turn_order([u16::MAX; 4]), [None; 4]);
+        assert_eq!(super::turn_order([0; 4]), [None; 4]);
+        assert_eq!(super::turn_order([0, 1, 2, 4]), [None; 4]);
+    }
     #[test]
     fn signed_display_values_include_overkill_and_overheal() {
         assert_eq!(super::impact(44, 0, 52), -52);

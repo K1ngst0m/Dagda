@@ -455,8 +455,12 @@ impl Game {
             if let Some(mask) = crate::dialogue::read(mem)
                 .filter(|&mask| next.page == Page::Hidden || mask == crate::dialogue::TUTORIAL)
             {
+                next.mode = if next.page == Page::Battle {
+                    crate::dialogue::BATTLE_TUTORIAL
+                } else {
+                    mask
+                };
                 next.page = Page::Dialogue;
-                next.mode = mask;
                 next.ready = true;
                 next.count = crate::dialogue::actions(mask).count() as u8;
             }
@@ -466,7 +470,7 @@ impl Game {
             next.count = dialog.lines.len() as u8;
             next.choice = Some(dialog.row);
         }
-        let results = (next.page == Page::Dialogue)
+        let results = (next.page == Page::Dialogue && next.mode < crate::dialogue::TUTORIAL)
             .then(|| crate::results::Summary::read(mem))
             .flatten();
         changed |= results != self.results;

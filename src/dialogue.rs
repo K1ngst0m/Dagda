@@ -14,6 +14,7 @@ pub const COMMANDS: [(Pad, &str); 7] = [
 // Automatic tutorials have no row cursor. Y/X scroll the illustrated
 // text, while the guest maps both A and B to advance.
 pub const TUTORIAL: u8 = 0x80;
+pub const BATTLE_TUTORIAL: u8 = 0x81;
 pub const WIDTH: i32 = 157;
 pub fn top(mask: u8) -> i32 {
     // Quest updates use the entire top line for the request title.
@@ -27,7 +28,7 @@ pub fn left(mask: u8) -> i32 {
     (if mask == 12 { 780 } else { 1260 }) - WIDTH * actions(mask).count() as i32
 }
 pub fn actions(mask: u8) -> impl Iterator<Item = (Pad, &'static str)> {
-    let tutorial = mask == TUTORIAL;
+    let tutorial = matches!(mask, TUTORIAL | BATTLE_TUTORIAL);
     const SCROLL: [(Pad, &str); 3] = [(Pad::Y, "Down"), (Pad::X, "Up"), (Pad::A, "Next")];
     [0, 1, 2, 4, 5, 3, 6].into_iter().filter_map(move |i| {
         if tutorial {

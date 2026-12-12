@@ -2,6 +2,67 @@ use super::*;
 use crate::battle::Unit;
 const CYAN: u32 = 0x41ddff;
 impl Ui {
+    pub(super) fn condition(&mut self, unit: &Unit, x: i32, y: i32) {
+        // Bit positions follow the status selector. Bit 2 is never
+        // presented by the party strip. The last three use bt_icon.
+        const ICONS: [(u16, i32, i32); 12] = [
+            (1, 0, 12),
+            (3, 24, 12),
+            (4, 24, 36),
+            (5, 24, 0),
+            (6, 12, 0),
+            (7, 0, 0),
+            (8, 36, 0),
+            (9, 48, 0),
+            (10, 12, 12),
+            (11, 36, 24),
+            (12, 24, 24),
+            (13, 12, 24),
+        ];
+        let icons = ICONS
+            .iter()
+            .copied()
+            .filter(|(bit, _, _)| unit.ailments & (1 << bit) != 0);
+        let count = icons.clone().count();
+        if count == 0 {
+            return;
+        }
+        // Party panel cycles every 24 game frames, sliding for the last
+        // four. Crop both tiles in source space to stay inside the face.
+        let tick = self.motion.status_phase();
+        let index = (tick / 48) as usize % count;
+        let shift = if count == 1 {
+            0
+        } else {
+            ((tick % 48).saturating_sub(40) * 3 / 2) as i32
+        };
+        for (n, dx) in [(index, -shift), ((index + 1) % count, 13 - shift)] {
+            let skip = (-dx).max(0);
+            let offset = dx.max(0);
+            let width = 12 - skip - offset;
+            if width <= 0 {
+                continue;
+            }
+            let (bit, l, t) = icons.clone().nth(n).unwrap();
+            self.art(
+                if bit >= 11 { "condition" } else { "status" },
+                [l + skip, t, width, 12],
+                [x + 2 * offset, y, width * 2, 24],
+                0xffffff,
+                1.,
+            );
+        }
+    }
+    fn turn_badge(&mut self, x: i32, y: i32, rank: u8) {
+        self.art("war", [96, 0, 22, 12], [x, y, 33, 18], 0xffffff, 1.);
+        self.art(
+            "war",
+            [118, i32::from(rank) * 10, 10, 10],
+            [x + 9, y + 1, 15, 15],
+            0xffffff,
+            1.,
+        );
+    }
     fn vitals(&mut self, x: i32, y: i32, unit: &Unit, active: bool) {
         self.shade(x, y, 271, 83, 0x020408, 209);
         self.art("title", [0, 0, 250, 58], [x, y, 271, 83], 0x8ba4bc, 0.4);
@@ -51,6 +112,59 @@ impl Ui {
         self.shade(x, top, 101, 49, BG, 219);
         self.center(x, top + 35, 101, 34., color, &format!("{value:+}"));
     }
+    pub(super) fn tutorial_party(&mut self, game: &Game) {
+        let Some(b) = game.battle.as_ref() else {
+            return;
+        };
+        let members = b.party.iter().flatten().count() as i32 + i32::from(b.partner.is_some());
+        let left = (1280 - 125 * members) / 2;
+        self.compact_party(b, left, 666);
+        if b.partner.is_some() {
+            let x = left + (members - 1) * 125 + 53;
+            for i in 0..8 {
+                self.rect(
+                    x + i * 8,
+                    702,
+                    6,
+                    10,
+                    if i < i32::from(b.assist) {
+                        CYAN
+                    } else {
+                        0x4e5262
+                    },
+                );
+            }
+        }
+    }
+    fn compact_party(&mut self, b: &crate::battle::Battle, left: i32, top: i32) {
+        for (i, (u, partner)) in b
+            .party
+            .iter()
+            .flatten()
+            .map(|u| (u, false))
+            .chain(b.partner.iter().map(|u| (u, true)))
+            .enumerate()
+        {
+            let x = left + 125 * i as i32;
+            self.shade(x, top, 123, 52, BG, 215);
+            if partner {
+                self.partner_face(u.id, x + 1, top + 1, 50);
+            } else {
+                self.face(u.portrait, x + 1, top + 1, 50);
+            }
+            for (line, value, color) in [
+                (0, u.hp, if u.hp == 0 { 0xff564f } else { 0xfbbe62 }),
+                (1, u.mp, AQUA),
+            ] {
+                if line == 1 && u.max_mp == 0 {
+                    continue;
+                }
+                let y = top + 21 + line * 23;
+                self.rect(x + 53, y - 11, 4, 12, color);
+                self.label(x + 63, y, 20., LIGHT, true, &value.to_string(), 57);
+            }
+        }
+    }
     pub(super) fn battle(&mut self, game: &Game, hover: Option<u8>) {
         let Some(b) = game.battle.as_ref() else {
             return;
@@ -73,33 +187,7 @@ impl Ui {
         if speaking {
             // Some negotiators lean into the left of the scene. Keep faces
             // and resource costs within the same top strip as the controls.
-            for (i, (u, partner)) in b
-                .party
-                .iter()
-                .flatten()
-                .map(|u| (u, false))
-                .chain(b.partner.iter().map(|u| (u, true)))
-                .enumerate()
-            {
-                let x = 22 + 125 * i as i32;
-                self.shade(x, 7, 123, 52, BG, 215);
-                if partner {
-                    self.partner_face(u.id, x + 1, 8, 50);
-                } else {
-                    self.face(u.portrait, x + 1, 8, 50);
-                }
-                for (line, value, color) in [
-                    (0, u.hp, if u.hp == 0 { 0xff564f } else { 0xfbbe62 }),
-                    (1, u.mp, AQUA),
-                ] {
-                    if line == 1 && u.max_mp == 0 {
-                        continue;
-                    }
-                    let y = 28 + line * 23;
-                    self.rect(x + 53, y - 11, 4, 12, color);
-                    self.label(x + 63, y, 20., LIGHT, true, &value.to_string(), 57);
-                }
-            }
+            self.compact_party(b, 22, 7);
             return;
         }
         if b.mode != 6 {
@@ -107,6 +195,12 @@ impl Ui {
             for (i, unit) in b.party.iter().enumerate() {
                 if let Some(u) = unit {
                     self.vitals(23, y, u, active && b.actor as usize == i);
+                    if u.hp != 0 {
+                        if let Some(rank) = b.order[i] {
+                            self.turn_badge(25, y + 2, rank);
+                        }
+                        self.condition(u, 80, y + 2);
+                    }
                     self.impact(u, y, b.impacts[i]);
                     y += 86;
                 }

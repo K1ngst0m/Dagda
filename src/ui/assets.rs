@@ -87,6 +87,8 @@ impl Art {
             ("seal", "map/Lmap_deadman"),
             ("mapper", "mapnavi/mapnavi005"),
             ("compass", "mapnavi/mapnavi004"),
+            ("status", "icon/st_icon"),
+            ("condition", "icon/bt_icon"),
             ("elem", "icon/element_icon"),
             ("asahi", "faceiconall/info_face_heroine"),
             ("navarre", "faceiconall/info_face_navarre"),
