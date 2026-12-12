@@ -59,11 +59,11 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
             }
             crate::database::ANALYZE => (659, 135, 201, 36),
             crate::status::EQUIPMENT => (654, 135, 519, 46),
-            crate::status::ORDER => (652, 120, 379, 39),
-            crate::status::DEMON | crate::status::HERO | crate::database::SKILLS => {
-                (658, 135, 310, 39)
+            crate::status::ORDER => (675, (510 - 35 * i32::from(view.count)).min(322), 421, 35),
+            mode if crate::database::skill_page(mode) => {
+                (675, (488 - i32::from(view.count) * 35).min(322), 421, 35)
             }
-            crate::database::PROFILE => (60, 170, 621, 36),
+            mode if crate::database::biography(mode) => (60, 170, 621, 36),
             crate::database::LOG => (640, 161, 551, 78),
             crate::database::INBOX => (626, 190, 579, 107),
             _ => (638, 138, 571, 44),
@@ -305,9 +305,17 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
             }
             return None;
         }
-        if matches!(view.mode, crate::database::LOG | crate::database::PROFILE) || y >= 630. {
+        if view.mode == crate::database::LOG || crate::database::biography(view.mode) || y >= 630. {
             return None;
         }
+    }
+    if view.choice.is_none()
+        && view.page == Page::List
+        && view.mode == 104
+        && (38.0..447.).contains(&x)
+        && (531.0..597.).contains(&y)
+    {
+        return Some(Intent::Shortcut(Pad::Y));
     }
     if view.choice.is_none() && view.page == Page::List && view.mode == 108 {
         if (l as f32..(l + w * i32::from(view.count)) as f32).contains(&x)
@@ -715,6 +723,34 @@ mod tests {
         assert!(matches!(hit_test(v, (1050., 460.)), Some(Intent::Row(1))));
     }
     #[test]
+    fn skill_controls_follow_the_context_of_the_open_tab() {
+        let mut v = View {
+            page: Page::List,
+            mode: crate::status::QUICK,
+            ready: true,
+            count: 4,
+            ..Default::default()
+        };
+        let order = crate::database::actions_left(v.mode) + 2 * 155 + 40;
+        assert!(matches!(
+            hit_test(v, (order as f32, 687.)),
+            Some(Intent::Shortcut(Pad::Y))
+        ));
+        v.mode = crate::fusion::PREVIEW;
+        let change = crate::database::actions_left(v.mode) + 2 * 155 + 40;
+        assert!(matches!(
+            hit_test(v, (change as f32, 687.)),
+            Some(Intent::Shortcut(Pad::X))
+        ));
+        v.mode = crate::fusion::BIO;
+        assert!(hit_test(v, (216., 193.)).is_none());
+        v.mode = 104;
+        assert!(matches!(
+            hit_test(v, (115., 560.)),
+            Some(Intent::Shortcut(Pad::Y))
+        ));
+    }
+    #[test]
     fn journal_obeys_live_tab_and_sort_permissions() {
         let mut v = View {
             page: Page::List,
@@ -883,7 +919,11 @@ mod tests {
         assert!(hit_test(view, (150., 236.)).is_none());
         assert!(matches!(hit_test(view, (828., 687.)), Some(Intent::Back)));
         view.mode = crate::status::ORDER;
-        assert!(matches!(hit_test(view, (702., 249.)), Some(Intent::Row(3))));
+        // Six rows include an unlocked blank slot followed by End.
+        view.count = 6;
+        assert!(hit_test(view, (702., 249.)).is_none());
+        assert!(matches!(hit_test(view, (702., 424.)), Some(Intent::Row(3))));
+        assert!(matches!(hit_test(view, (702., 459.)), Some(Intent::Row(4))));
         assert!(matches!(
             hit_test(view, (710., 683.)),
             Some(Intent::Confirm)

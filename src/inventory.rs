@@ -176,6 +176,15 @@ pub fn learnable(m: &Memory, status: u32) -> Option<Vec<Option<u8>>> {
     )
 }
 pub fn list(m: &Memory, camp: &crate::menu::Camp) -> Option<List> {
+    // In the field skill list L/R jumps straight to one user's skills.
+    // The same status controller also owns its nested order editor.
+    if camp.group == 2 && camp.state == 24 {
+        let mut list = crate::status::party(m)?;
+        if matches!(list.mode, crate::status::DEMON | crate::status::HERO) {
+            list.mode = crate::status::QUICK;
+        }
+        return Some(list);
+    }
     if camp.group == 4 && matches!(camp.state, 23 | 27 | 76) {
         return crate::status::party(m);
     }

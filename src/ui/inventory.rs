@@ -410,14 +410,9 @@ impl Ui {
                 );
             }
         }
-        if matches!(list.mode, 102 | 104) {
+        if list.mode == 104 {
             self.panel(38, 531, 409, 66);
-            let (key, label) = if list.mode == 102 {
-                (Pad::X, "Change skills")
-            } else {
-                (Pad::Y, "Run search")
-            };
-            self.hint(74, 572, 328, key, label, true);
+            self.hint(74, 572, 328, Pad::Y, "Run search", true);
         }
         self.panel(
             x - 14,

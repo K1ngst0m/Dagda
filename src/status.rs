@@ -13,6 +13,8 @@ pub const EQUIPMENT: u8 = 150;
 pub const HERO: u8 = 151;
 pub const DEMON: u8 = 152;
 pub const ORDER: u8 = 153;
+pub const QUICK: u8 = 156;
+pub const VIEW_HERO: u8 = 157;
 
 fn skill(m: &Memory, user: Option<i16>, id: u16) -> Entry {
     let base = inventory::base_cost(m, id).unwrap_or_default();
@@ -37,8 +39,9 @@ fn ordering(m: &Memory, status: u32, save: u32) -> Option<List> {
     if !(1..=8).contains(&count) || current > count || word(&work, 0x70) != count + 1 {
         return None;
     }
-    let addr = word(&work, 0x50).checked_sub(save)?;
-    let slot = match addr {
+    // The quick order editor for the hero supplies no party pointer.
+    // Its displayed costs are the base costs in the skill table.
+    let slot = match word(&work, 0x50).checked_sub(save).unwrap_or(u32::MAX) {
         0x90 => Some(-1),
         x if x >= 0xf4 && (x - 0xf4) % 0x12c == 0 && (x - 0xf4) / 0x12c < 24 => {
             Some(((x - 0xf4) / 0x12c) as i16)
@@ -48,10 +51,15 @@ fn ordering(m: &Memory, status: u32, save: u32) -> Option<List> {
     let mut list = grid(ORDER, "Change Skill Order", count + 1, 0, current);
     for i in 0..count {
         let id = half(&work, 8 * i as usize);
-        if id == 0 || id == 0xffff {
-            return None;
-        }
-        let mut e = skill(m, slot, id);
+        // Unassigned, unlocked slots remain selectable move targets.
+        let mut e = if matches!(id, 0 | 0xffff) {
+            Entry {
+                name: "– – –".into(),
+                ..Default::default()
+            }
+        } else {
+            skill(m, slot, id)
+        };
         if i == pinned {
             e.detail = "Move".into()
         }
@@ -114,12 +122,7 @@ pub fn party(m: &Memory) -> Option<List> {
                 *e = skill(m, user, e.id)
             }
             if !hero {
-                let next = words::<16>(m, p + 0x5bc)?;
-                list.secondary = (0..8)
-                    .map(|i| half(&next, i * 2))
-                    .filter(|id| !matches!(*id, 0 | 0xffff))
-                    .map(|id| skill_name(m, id))
-                    .collect();
+                list.learnable = inventory::learnable(m, p)?;
             }
             Some(list)
         }

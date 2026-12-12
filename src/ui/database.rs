@@ -1,5 +1,5 @@
 use super::*;
-use crate::status::{DEMON, EQUIPMENT, HERO, ORDER};
+use crate::status::{DEMON, EQUIPMENT, ORDER};
 use crate::{database::*, game::View, inventory::List};
 use zakuro_core::services::hid::PadState as Pad;
 impl Ui {
@@ -88,13 +88,13 @@ impl Ui {
             }
             for (i, e) in list.entries.iter().enumerate() {
                 let top = y + h * i as i32;
-                let selected = !matches!(view.mode, LOG | PROFILE) && i == list.row as usize;
+                let selected = view.mode != LOG && !biography(view.mode) && i == list.row as usize;
                 if selected {
                     self.cursor(x, top, w, h - 2)
                 } else {
                     self.rect(x, top, w, 1, RULE);
                 }
-                if hover == Some(i as u8) && !matches!(view.mode, LOG | PROFILE) {
+                if hover == Some(i as u8) && view.mode != LOG && !biography(view.mode) {
                     self.rect(x + w - 5, top + 2, 4, h - 5, LIGHT);
                 }
                 let color = if selected { AQUA } else { LIGHT };
@@ -108,7 +108,7 @@ impl Ui {
                         PALE,
                         e.detail.trim_start_matches("Lv. "),
                     );
-                } else if matches!(view.mode, SKILLS | DEMON | HERO | ORDER) {
+                } else if skill_page(view.mode) || view.mode == ORDER {
                     if view.mode == ORDER && e.detail == "Move" {
                         self.shade(x, top, w, h - 1, 0x0878ae, 134);
                     }
@@ -117,7 +117,7 @@ impl Ui {
                     }
                     self.label(x + 68, top + 27, 22., color, true, &e.name, w - 150);
                     self.label(x + w - 75, top + 27, 21., PALE, true, &e.detail, 74);
-                } else if view.mode == PROFILE {
+                } else if biography(view.mode) {
                     self.label(x + 12, top + 27, 25., LIGHT, false, &e.name, w - 24);
                 } else if view.mode == INBOX {
                     self.label(x + 20, top + 34, 23., PALE, true, &e.detail, w - 35);
@@ -153,15 +153,16 @@ impl Ui {
                     }
                 }
             }
-            if matches!(
-                view.mode,
-                ANALYZE | SKILLS | DEMON | HERO | ORDER | EQUIPMENT
-            ) {
-                if view.mode == DEMON && !list.secondary.is_empty() {
-                    self.panel(608, 599, 467, 47);
-                    self.label(624, 630, 21., AQUA, true, "Learnable", 139);
-                    self.label(763, 630, 22., LIGHT, true, &list.secondary.join("  "), 287);
+            if skill_page(view.mode) || view.mode == ORDER {
+                let mut top = y + height + 19;
+                if !list.learnable.is_empty() || matches!(view.mode, DEMON | crate::fusion::PREVIEW)
+                {
+                    self.panel(x - 15, top, w + 30, 47);
+                    self.learnable(x, top, w, &list.learnable);
+                    top += 51;
                 }
+                self.floating_help(x - 15, top, w + 30, &list.help);
+            } else if matches!(view.mode, ANALYZE | EQUIPMENT) {
                 self.floating_help(603, y + height + 19, 406, &list.help);
             }
         }

@@ -75,7 +75,7 @@ fn skills(m: &Memory, slots: &[u8], n: usize, row: u32, start: u32, editing: boo
         });
     }
     Some(List {
-        mode: if editing { 103 } else { 102 },
+        mode: if editing { 103 } else { PREVIEW },
         heading: if editing {
             "Parent skills"
         } else {
@@ -92,6 +92,8 @@ fn skills(m: &Memory, slots: &[u8], n: usize, row: u32, start: u32, editing: boo
     })
 }
 
+pub const PREVIEW: u8 = 102;
+pub const BIO: u8 = 158;
 pub fn list(m: &Memory) -> Option<List> {
     let ptr = m
         .plain_read32(0x57f290)
@@ -189,15 +191,23 @@ pub fn list(m: &Memory) -> Option<List> {
         }
         19 => {
             let s = words::<16>(m, ptr + 0x8b60)?;
-            let cursor = words::<12>(m, m.plain_read32(0x588fe8)?.checked_add(0x608)?)?;
-            skills(
+            let status = m.plain_read32(0x588fe8)?;
+            if m.plain_read32(status.checked_add(0x518)?)? == 0x18 {
+                let mut profile = crate::database::status_tab(m, status, 5)?;
+                profile.mode = BIO;
+                return Some(profile);
+            }
+            let cursor = words::<12>(m, status.checked_add(0x608)?)?;
+            let mut preview = skills(
                 m,
                 &s,
                 (word(&cursor, 0) as usize).min(8),
                 word(&cursor, 4),
                 0,
                 false,
-            )
+            )?;
+            preview.learnable = crate::inventory::learnable(m, status)?;
+            Some(preview)
         }
         15 => {
             let s = words::<0x350>(m, ptr + 0x8b60)?;

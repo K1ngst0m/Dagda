@@ -20,7 +20,24 @@ pub const PROFILE: u8 = 148;
 pub const SKILLS: u8 = 149;
 pub const PARTNER_SKILLS: u8 = 155;
 pub fn is_page(mode: u8) -> bool {
-    (ANALYZE..=crate::status::ORDER).contains(&mode) || mode == PARTNER_SKILLS
+    (ANALYZE..=crate::status::ORDER).contains(&mode)
+        || mode == PARTNER_SKILLS
+        || skill_page(mode)
+        || biography(mode)
+}
+pub fn skill_page(mode: u8) -> bool {
+    matches!(
+        mode,
+        SKILLS
+            | DEMON
+            | HERO
+            | crate::status::QUICK
+            | crate::status::VIEW_HERO
+            | crate::fusion::PREVIEW
+    )
+}
+pub fn biography(mode: u8) -> bool {
+    matches!(mode, PROFILE | crate::fusion::BIO)
 }
 
 fn root(m: &Memory, addr: u32) -> Option<u32> {
@@ -329,16 +346,36 @@ pub fn actions(mode: u8) -> &'static [(Pad, &'static str)] {
             (Pad::X, "Sort"),
             (Pad::B, "Back"),
         ],
+        crate::fusion::PREVIEW => &[
+            (Pad::L, "Profile"),
+            (Pad::R, "Profile"),
+            (Pad::X, "Change skills"),
+            (Pad::B, "Cancel"),
+            (Pad::A, "Fusion"),
+        ],
+        crate::fusion::BIO => &[
+            (Pad::L, "Skill"),
+            (Pad::R, "Skill"),
+            (Pad::B, "Back"),
+            (Pad::A, "Fusion"),
+        ],
+        crate::status::QUICK => &[
+            (Pad::L, "All"),
+            (Pad::R, "All"),
+            (Pad::Y, "Order"),
+            (Pad::B, "Back"),
+        ],
+        crate::status::VIEW_HERO => &[(Pad::L, "All"), (Pad::R, "Equip"), (Pad::B, "Back")],
         DEMON => &[
             (Pad::L, "All"),
             (Pad::R, "Profile"),
-            (Pad::X, "Order"),
+            (Pad::Y, "Order"),
             (Pad::B, "Back"),
         ],
         HERO => &[
             (Pad::L, "All"),
             (Pad::R, "Equip"),
-            (Pad::X, "Order"),
+            (Pad::Y, "Order"),
             (Pad::B, "Back"),
         ],
         EQUIPMENT => &[(Pad::L, "Skills"), (Pad::R, "All"), (Pad::B, "Back")],
@@ -352,10 +389,10 @@ pub fn actions(mode: u8) -> &'static [(Pad, &'static str)] {
 
 pub fn actions_left(mode: u8) -> i32 {
     let width = actions(mode).len() as i32 * 155;
-    if matches!(
-        mode,
-        ANALYZE | PROFILE | SKILLS | EQUIPMENT | DEMON | HERO | ORDER | PARTNER_SKILLS
-    ) {
+    if skill_page(mode)
+        || biography(mode)
+        || matches!(mode, ANALYZE | EQUIPMENT | ORDER | PARTNER_SKILLS)
+    {
         640 - width / 2
     } else {
         1250 - width

@@ -378,9 +378,11 @@ impl Game {
                 .is_some_and(|bits| bits >> 24 == 1)
         {
             if let Some(mut list) = crate::status::party(mem) {
-                if matches!(list.mode, crate::status::DEMON | crate::status::HERO) {
-                    list.mode = crate::database::SKILLS;
-                }
+                list.mode = match list.mode {
+                    crate::status::HERO => crate::status::VIEW_HERO,
+                    crate::status::DEMON => crate::database::SKILLS,
+                    mode => mode,
+                };
                 self.install_list(Some(list), &mut next, &mut changed);
             }
         }
@@ -598,7 +600,14 @@ impl Game {
                             .as_ref()
                             .is_some_and(|l| l.main_partner != Some(self.view.row))
                 }
-                crate::database::PARTNER_SKILLS | crate::journal::MODE => return false,
+                crate::database::PARTNER_SKILLS
+                | crate::journal::MODE
+                | crate::status::QUICK
+                | crate::status::DEMON
+                | crate::status::HERO
+                | crate::status::VIEW_HERO
+                | crate::database::PROFILE
+                | crate::database::SKILLS => return false,
                 _ => {}
             }
         }
