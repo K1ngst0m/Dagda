@@ -6,6 +6,7 @@ impl Ui {
         if self.key.as_ref() == Some(&key) {
             return;
         }
+        self.edges = false;
         self.active = true;
         self.key = Some(key);
         self.generation = self.generation.wrapping_add(1);

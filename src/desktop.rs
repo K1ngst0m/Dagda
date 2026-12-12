@@ -82,6 +82,8 @@ pub struct Desktop {
     bounded: bool,
     mouse_pulse: (Pad, u8),
     overlay_revision: u64,
+    overlay_aspect: f32,
+    overlay_edges: bool,
     _sdl: sdl3::Sdl,
 }
 impl Desktop {
@@ -140,6 +142,8 @@ impl Desktop {
             bounded,
             mouse_pulse: (Pad::empty(), 0),
             overlay_revision: 0,
+            overlay_aspect: 16. / 9.,
+            overlay_edges: false,
             _sdl: sdl,
         };
         desktop.reconnect();
@@ -464,9 +468,12 @@ impl Desktop {
                         y,
                         ..
                     } => {
-                        let area = viewport(self.canvas.window().size(), (1280, 720));
-                        self.pointer =
-                            Some(((x - area.x) * 1280. / area.w, (y - area.y) * 720. / area.h));
+                        self.pointer = crate::ui::layout::Layout::new(
+                            self.canvas.window().size(),
+                            self.overlay_aspect,
+                            self.overlay_edges,
+                        )
+                        .point(x, y);
                         self.clicked |= matches!(event, Event::MouseButtonDown { .. });
                     }
                     Event::MouseButtonDown {
@@ -547,7 +554,9 @@ impl Desktop {
         self.canvas.set_draw_color(Color::RGB(5, 9, 11));
         self.canvas.clear();
         let out = self.canvas.output_size()?;
-        let vp = viewport(out, (crate::ui::W, crate::ui::H));
+        self.overlay_aspect = if self.menu.open { 16. / 9. } else { aspect };
+        self.overlay_edges = ui.edges;
+        let layout = crate::ui::layout::Layout::new(out, self.overlay_aspect, ui.edges);
         if let Some(t) = surface.as_ref() {
             let h = t.query().height;
             let main = viewport(out, ((h as f32 * aspect).round() as u32, h));
@@ -581,8 +590,12 @@ impl Desktop {
             let a = (alpha * 255.).round() as u8;
             layer.set_alpha_mod(a);
             layer.set_color_mod(a, a, a);
-            let vp = FRect::new(vp.x, vp.y + dy * vp.h / crate::ui::H as f32, vp.w, vp.h);
-            self.canvas.copy(layer, None, vp)?;
+            let k = layout.scale;
+            for (start, rows, top) in layout.bands() {
+                let src = FRect::new(0., start as f32, crate::ui::W as f32, rows as f32);
+                let dst = FRect::new(layout.left, top + dy * k, src.w * k, src.h * k);
+                self.canvas.copy(layer, src, dst)?;
+            }
         }
         self.canvas.present();
         self.presented += 1;

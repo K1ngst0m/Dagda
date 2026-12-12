@@ -5,6 +5,7 @@ mod assets;
 mod battle;
 mod field;
 mod inventory;
+pub mod layout;
 mod name;
 mod preferences;
 mod settings;
@@ -81,6 +82,7 @@ fn color(value: u32) -> tiny_skia::Color {
     tiny_skia::Color::from_rgba8((value >> 16) as u8, (value >> 8) as u8, value as u8, 255)
 }
 pub struct Ui {
+    pub edges: bool,
     pub canvas: Pixmap,
     fonts: [FontArc; 2],
     art: assets::Art,
@@ -118,6 +120,7 @@ impl Ui {
             strings.extend(overrides.clone());
         }
         Ok(Self {
+            edges: false,
             art: assets::Art::new(title),
             fallback,
             strings,
@@ -287,6 +290,7 @@ impl Ui {
         if game.choices.is_some() || matches!(view.mode, 10 | 11 | 21) {
             return;
         }
+        self.edges = true;
         let save = view.page == Page::Save;
         let (x, t, w, h) = list_geometry(view.page);
         let current = view.row as usize;
@@ -777,6 +781,7 @@ impl Ui {
         self.generation = self.generation.wrapping_add(1);
         self.canvas.fill(tiny_skia::Color::TRANSPARENT);
         self.active = true;
+        self.edges = false;
         match game.view.page {
             Page::Name => self.name_form(game, hover),
             Page::List if game.choices.is_none() => self.inventory(game, hover),
@@ -825,24 +830,23 @@ impl Ui {
         };
         out.draw_pixmap(0, 0, src, &paint, transform, None);
         if self.active {
-            let k = (output_w as f32 / W as f32).min(1.);
-            let transform = Transform::from_row(
-                k,
-                0.,
-                0.,
-                k,
-                (output_w as f32 - W as f32 * k) / 2.,
-                (H as f32 - H as f32 * k) / 2.,
-            );
+            let layout = layout::Layout::new((output_w, H), aspect, self.edges);
+            let k = layout.scale;
             let (opacity, dy) = self.presentation();
-            out.draw_pixmap(
-                0,
-                0,
-                self.canvas.as_ref(),
-                &PixmapPaint { opacity, ..paint },
-                transform.post_translate(0., dy * k),
-                None,
-            );
+            for (start, rows, top) in layout.bands() {
+                let from = (start * W * 4) as usize;
+                let slice = &self.canvas.data()[from..from + (rows * W * 4) as usize];
+                let strip = PixmapRef::from_bytes(slice, W, rows).unwrap();
+                let transform = Transform::from_row(k, 0., 0., k, layout.left, top + dy * k);
+                out.draw_pixmap(
+                    0,
+                    0,
+                    strip,
+                    &PixmapPaint { opacity, ..paint },
+                    transform,
+                    None,
+                );
+            }
         }
         out
     }
