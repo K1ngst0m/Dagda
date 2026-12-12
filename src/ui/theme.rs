@@ -23,7 +23,7 @@ impl Ui {
                 }
             }
         }
-        if let Some(crate::results::Summary::Stock(stock)) = &game.results {
+        if let Some(crate::results::Summary::Stock { entries: stock, .. }) = &game.results {
             for g in stock {
                 self.art.portrait(title, g.unit.portrait);
             }
@@ -149,6 +149,35 @@ impl Ui {
             },
             tf,
             None,
+        );
+    }
+    pub(super) fn partner_face(&mut self, id: u16, x: i32, y: i32, size: i32) {
+        let key = match id {
+            0x317 => "isabeau",
+            0x318 => "asahi",
+            0x319 => "navarre",
+            0x31a => "nozomi",
+            0x31b => "gaston",
+            0x31c => "hallelujah",
+            0x31d => "hallelujah2",
+            0x31e => "toki",
+            0x31f => "flynn",
+            0x32f => "toki2",
+            _ => return,
+        };
+        let Some(img) = self.art.sheets.get(key) else {
+            return;
+        };
+        let n = (img.width().min(img.height()) * 3 / 4) as i32;
+        if n == 0 {
+            return;
+        }
+        self.art(
+            key,
+            [(img.width() as i32 - n) / 2, img.height() as i32 - n, n, n],
+            [x, y, size, size],
+            0xffffff,
+            1.,
         );
     }
     pub(super) fn face(&mut self, id: u16, x: i32, y: i32, sz: i32) {

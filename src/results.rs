@@ -15,7 +15,10 @@ pub struct Gain {
 }
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub enum Summary {
-    Stock(Vec<Gain>),
+    Stock {
+        entries: Vec<Gain>,
+        partners: Vec<Gain>,
+    },
     Points(u32),
     Level {
         skills: Vec<(String, Option<u8>, u8)>,
@@ -23,6 +26,57 @@ pub enum Summary {
         help: Vec<String>,
     },
 }
+// The preferred partner takes the first payout meter even when that
+// partner is not stored in slot zero. Disabled slots still occupy a meter.
+fn partner_order(selected: Option<usize>) -> impl Iterator<Item = usize> {
+    selected
+        .into_iter()
+        .chain((0..12).filter(move |i| Some(*i) != selected))
+}
+fn reserve_partners(m: &Memory, root: u32, result: u32) -> Option<Vec<Gain>> {
+    use crate::data::half;
+    let preferred = m.plain_read32(root + 0x2cd8)? as u16;
+    let slots = words::<{ 12 * 0x134 }>(m, root + 0x1e68)?;
+    let selected = slots
+        .chunks_exact(0x134)
+        .position(|s| preferred != 0 && half(s, 0x12c) == preferred);
+    let mut partners = Vec::new();
+    for (meter, slot) in partner_order(selected).enumerate() {
+        let s = &slots[slot * 0x134..];
+        if Some(slot) == selected || word(s, 0x130) & 1 == 0 || half(s, 0x60) & 0x406 != 0 {
+            continue;
+        }
+        let id = half(s, 0x62);
+        let Some(name) = battle::demon_name(m, id) else {
+            continue;
+        };
+        let gauge = result + 0x7870 + (25 + meter as u32) * 0x28;
+        partners.push(Gain {
+            unit: Unit {
+                id,
+                name,
+                level: half(s, 0x64),
+                ..Default::default()
+            },
+            xp: m.plain_read32(gauge)?,
+            progress: (m.plain_read32(gauge + 0x18)? & 0xffff).min(44),
+        });
+    }
+    Some(partners)
+}
+
+#[test]
+fn selected_partner_owns_first_meter() {
+    assert_eq!(
+        partner_order(None).collect::<Vec<_>>(),
+        (0..12).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        partner_order(Some(2)).collect::<Vec<_>>(),
+        [2, 0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+    );
+}
+
 impl Summary {
     pub fn read(m: &Memory) -> Option<Self> {
         let p = m.plain_read32(ROOT)?;
@@ -49,10 +103,14 @@ impl Summary {
                     // and applies the level curve of each demon individually.
                     let meter = p + 0x7870 + (1 + u32::from(i)) * 0x28;
                     let xp = m.plain_read32(meter)?;
-                    let progress = m.plain_read32(meter + 0x18)?.min(44);
+                    let progress = (m.plain_read32(meter + 0x18)? & 0xffff).min(44);
                     stock.push(Gain { unit, xp, progress });
                 }
-                (!stock.is_empty()).then_some(Self::Stock(stock))
+                let partners = reserve_partners(m, root, p).unwrap_or_default();
+                (!stock.is_empty() || !partners.is_empty()).then_some(Self::Stock {
+                    entries: stock,
+                    partners,
+                })
             }
             19 => Some(Self::Points(m.plain_read32(root + 0x2db8)?)),
             10..=17 => {

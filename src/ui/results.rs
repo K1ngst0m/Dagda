@@ -8,44 +8,58 @@ impl Ui {
                 self.label(752, 327, 28., LIGHT, true, "App Points", 268);
                 self.center(1010, 327, 129, 31., AQUA, &total.to_string());
             }
-            Summary::Stock(entries) => {
-                let rows = entries.len().div_ceil(4) as i32;
-                let h = (144 / rows.max(1)).min(75);
-                let y = 702 - rows * h;
-                self.panel(610, y - 44, 650, rows * h + 51);
-                self.label(629, y - 12, 23., AQUA, true, "Stock", 190);
-                for (i, g) in entries.iter().enumerate() {
-                    let x = 627 + i as i32 % 4 * 155;
-                    let t = y + i as i32 / 4 * h;
-                    let sz = (h - 9).min(60);
-                    self.face(g.unit.portrait, x, t, sz);
-                    let a = x + sz + 4;
-                    let w = 144 - sz;
-                    if h >= 46 {
-                        self.label(
-                            a,
-                            t + 20,
-                            20.,
-                            LIGHT,
-                            true,
-                            &format!("Lv. {}", g.unit.level),
-                            w,
-                        );
-                        self.label(a, t + 40, 18., AQUA, true, &format!("+{} XP", g.xp), w);
-                    } else {
-                        self.label(
-                            a,
-                            t + 15,
-                            17.,
-                            LIGHT,
-                            true,
-                            &format!("Lv. {}    +{}", g.unit.level, g.xp),
-                            w,
-                        );
+            Summary::Stock { entries, partners } => {
+                // The game uses the left side for the acquired items. Keep
+                // both reserve groups to their right, below the main partner.
+                let rows = (entries.len().div_ceil(4) + partners.len().div_ceil(4)) as i32;
+                let h = (176 / rows.max(1)).min(68);
+                let mut y = 700 - rows * h;
+                self.panel(610, y - 9, 650, rows * h + 19);
+                for (group, label, human) in
+                    [(entries, "Stock", false), (partners, "Partner", true)]
+                {
+                    if group.is_empty() {
+                        continue;
                     }
-                    let width = w * g.progress as i32 / 44;
-                    self.rect(a, t + h - 8, w, 4, RULE);
-                    self.rect(a, t + h - 8, width, 4, AQUA);
+                    self.rect(620, y, 630, 1, RULE);
+                    self.label(623, y + (h / 2 + 6).min(30), 20., AQUA, true, label, 82);
+                    for (i, g) in group.iter().enumerate() {
+                        let x = 709 + i as i32 % 4 * 135;
+                        let top = y + i as i32 / 4 * h;
+                        let sz = (h - 7).min(47);
+                        if human {
+                            self.partner_face(g.unit.id, x, top + 3, sz);
+                        } else {
+                            self.face(g.unit.portrait, x, top + 3, sz);
+                        }
+                        let left = x + sz + 3;
+                        let w = 125 - sz;
+                        if h >= 46 {
+                            self.label(left, top + 19, 18., LIGHT, true, &g.unit.name, w);
+                            self.label(
+                                left,
+                                top + 37,
+                                17.,
+                                AQUA,
+                                true,
+                                &format!("Lv. {}  +{}", g.unit.level, g.xp),
+                                w,
+                            );
+                        } else {
+                            self.label(
+                                left,
+                                top + h / 2 + 3,
+                                16.,
+                                LIGHT,
+                                true,
+                                &format!("Lv. {}   +{}", g.unit.level, g.xp),
+                                w,
+                            );
+                        }
+                        self.rect(left, top + h - 5, w, 3, RULE);
+                        self.rect(left, top + h - 5, w * g.progress as i32 / 44, 3, AQUA);
+                    }
+                    y += h * (group.len().div_ceil(4) as i32);
                 }
             }
             Summary::Level {

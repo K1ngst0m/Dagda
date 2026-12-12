@@ -87,6 +87,16 @@ impl Art {
             ("mapper", "mapnavi/mapnavi005"),
             ("compass", "mapnavi/mapnavi004"),
             ("elem", "icon/element_icon"),
+            ("asahi", "faceiconall/info_face_heroine"),
+            ("navarre", "faceiconall/info_face_navarre"),
+            ("nozomi", "faceiconall/info_face_nozomi"),
+            ("gaston", "faceiconall/info_face_gaston"),
+            ("hallelujah", "faceiconall/info_face_hallelujah"),
+            ("hallelujah2", "faceiconall/info_face_hallelujah2"),
+            ("toki", "faceiconall/info_face_toki1"),
+            ("toki2", "faceiconall/info_face_toki2"),
+            ("isabeau", "faceiconall/info_face_izabo"),
+            ("flynn", "faceiconall/info_face_hurin"),
         ] {
             if let Some(img) = read(t, &format!("tex/stex/{name}.stex")).and_then(|d| stex(&d)) {
                 sheets.insert(key, img);
