@@ -60,7 +60,7 @@ pub struct Atlas {
     pub id: u32,
     width: u32,
     height: u32,
-    coverage: Vec<u8>,
+    pixels: Vec<[u8; 4]>,
 }
 impl Atlas {
     pub fn load(title: &Title, id: u32) -> Option<Self> {
@@ -90,23 +90,28 @@ impl Atlas {
         if tex.len() < w as usize * h as usize * 2 {
             return None;
         }
-        let mut coverage = Vec::with_capacity((w * h) as usize);
+        let mut pixels = Vec::with_capacity((w * h) as usize);
         for y in 0..h {
             for x in 0..w {
-                coverage.push(sample_texel(tex, TextureFormat::Rgba5551, w, x, y)[3]);
+                pixels.push(sample_texel(tex, TextureFormat::Rgba5551, w, x, y));
             }
         }
         Some(Self {
             id,
             width: w,
             height: h,
-            coverage,
+            pixels,
         })
     }
+    pub fn pixel(&self, x: i32, y: i32) -> Option<[u8; 4]> {
+        if !(0..self.width as i32).contains(&x) || !(0..self.height as i32).contains(&y) {
+            return None;
+        }
+        let p = self.pixels[(y as u32 * self.width + x as u32) as usize];
+        (p[3] > 0).then_some(p)
+    }
     pub fn path(&self, x: i32, y: i32) -> bool {
-        (0..self.width as i32).contains(&x)
-            && (0..self.height as i32).contains(&y)
-            && self.coverage[y as usize * self.width as usize + x as usize] > 0
+        self.pixel(x, y).is_some()
     }
 }
 
@@ -131,6 +136,12 @@ pub struct Marker {
     pub y: i32,
 }
 #[derive(Debug, PartialEq, Eq, serde::Serialize)]
+pub struct MapFeature {
+    pub gate: bool,
+    pub rect: [i32; 4],
+    pub crop: [i32; 4],
+}
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Map {
     pub world: Option<crate::region::Region>,
     pub open: bool,
@@ -147,6 +158,7 @@ pub struct Map {
     pub x: i32,
     pub y: i32,
     pub rooms: Vec<Room>,
+    pub features: Vec<MapFeature>,
     pub markers: Vec<Marker>,
     pub explored: BTreeSet<(u8, i32, i32)>,
 }
@@ -273,6 +285,8 @@ impl Map {
         if room_count > 24 || marker_count > 256 || cells > 2048 {
             return None;
         }
+        let mut features = Vec::new();
+        let mut atlas_group = None;
         for i in 0..room_count {
             let r = words::<76>(m, base + 0x7b94 + i * 100)?;
             if half(&r, 52) == 0 {
@@ -284,6 +298,7 @@ impl Map {
             if !(1..=4096).contains(&w) || !(1..=4096).contains(&h) {
                 continue;
             }
+            atlas_group = Some((word(&r, 0), half(&r, 8) / 1000));
             rooms.push(Room {
                 cat: r[4],
                 x: float(&r, 12)?,
@@ -297,7 +312,41 @@ impl Map {
         }
         for i in 0..marker_count {
             let r = words::<76>(m, base + 0x178c + i * 100)?;
-            if half(&r, 52) == 0 || word(&r, 0) != 11 {
+            if half(&r, 52) == 0 {
+                continue;
+            }
+            let bank = word(&r, 0);
+            if bank != 11 {
+                // Known passages use the current floor's own atlas. Seals
+                // and destructible walls use Lmap_deadman in the field bank.
+                let id = half(&r, 8);
+                let gate = bank == 4 && id / 1000 == 42;
+                if is_region || !(gate || atlas_group == Some((bank, id / 1000))) {
+                    continue;
+                }
+                let active = half(&r, 54);
+                let frame = if active / 1000 == id / 1000 {
+                    active
+                } else {
+                    id
+                };
+                let Some((u, v, sw, sh)) = region(m, bank, frame) else {
+                    continue;
+                };
+                let w = float(&r, 20).unwrap_or_default();
+                let h = float(&r, 24).unwrap_or_default();
+                if !(1..=512).contains(&w)
+                    || !(1..=512).contains(&h)
+                    || sw & 0x7fff == 0
+                    || sh & 0x7fff == 0
+                {
+                    continue;
+                }
+                features.push(MapFeature {
+                    gate,
+                    rect: [float(&r, 12)?, float(&r, 16)?, w, h],
+                    crop: [u, v, sw, sh],
+                });
                 continue;
             }
             let (x, y) = (
@@ -380,6 +429,7 @@ impl Map {
             x,
             y,
             rooms,
+            features,
             markers,
             explored,
         })

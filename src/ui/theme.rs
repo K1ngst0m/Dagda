@@ -58,8 +58,8 @@ impl Ui {
         };
         let [l, t, w, h] = crop;
         let (flip_x, flip_y) = (
-            key == "map" && w & 0x8000 != 0,
-            key == "map" && h & 0x8000 != 0,
+            matches!(key, "map" | "seal") && w & 0x8000 != 0,
+            matches!(key, "map" | "seal") && h & 0x8000 != 0,
         );
         let w = if flip_x { w & 0x7fff } else { w };
         let h = if flip_y { h & 0x7fff } else { h };

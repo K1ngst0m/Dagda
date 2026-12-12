@@ -36,6 +36,15 @@ fn bounds(map: &Map) -> (i32, i32, i32, i32) {
     }
     (x0, y0, x1, y1)
 }
+fn source(pos: i32, span: i32, encoded: i32) -> i32 {
+    let size = encoded & 0x7fff;
+    let texel = pos * size / span;
+    if encoded & 0x8000 != 0 {
+        size - 1 - texel
+    } else {
+        texel
+    }
+}
 impl Ui {
     fn terrain(&mut self, map: &Map, r: &Room, atlas: &Atlas, view: Plane) {
         let (left, top) = view.screen(r.x, r.y);
@@ -62,6 +71,44 @@ impl Ui {
                 if seen && dx < r.w && dy < r.h && atlas.path(r.u + dx, r.v + dy) {
                     let p = (y as usize * W as usize + x as usize) * 4;
                     buf[p..p + 4].copy_from_slice(&tint);
+                }
+            }
+        }
+    }
+    fn connections(&mut self, map: &Map, atlas: &Atlas, view: Plane) {
+        for item in &map.features {
+            let [x, y, w, h] = item.rect;
+            let (left, top) = view.screen(x, y);
+            let (right, bottom) = view.screen(x + w, y + h);
+            let x0 = left.max(view.l);
+            let y0 = top.max(view.t);
+            let x1 = right.min(view.l + view.w);
+            let y1 = bottom.min(view.t + view.h);
+            if x1 <= x0 || y1 <= y0 {
+                continue;
+            }
+            if item.gate {
+                if (x0, y0, x1, y1) == (left, top, right, bottom) {
+                    self.art(
+                        "seal",
+                        item.crop,
+                        [left, top, right - left, bottom - top],
+                        0xffffff,
+                        1.,
+                    );
+                }
+                continue;
+            }
+            let [u, v, sw, sh] = item.crop;
+            let buf = self.canvas.data_mut();
+            for y in y0..y1 {
+                let sy = v + source(y - top, bottom - top, sh);
+                for x in x0..x1 {
+                    let sx = u + source(x - left, right - left, sw);
+                    if let Some(rgb) = atlas.pixel(sx, sy) {
+                        let p = (y as usize * W as usize + x as usize) * 4;
+                        buf[p..p + 4].copy_from_slice(&rgb);
+                    }
                 }
             }
         }
@@ -159,6 +206,7 @@ impl Ui {
             for room in &map.rooms {
                 self.terrain(map, room, atlas, view);
             }
+            self.connections(map, atlas, view);
         }
         if let Some(world) = &map.world {
             if let Some(key) = assets::region_key(map.id) {

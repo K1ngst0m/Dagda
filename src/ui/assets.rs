@@ -84,6 +84,7 @@ impl Art {
             ("help", "buttonhelp/button_help"),
             ("edge", "common/dejigara"),
             ("map", "icon/automap_icon3"),
+            ("seal", "map/Lmap_deadman"),
             ("mapper", "mapnavi/mapnavi005"),
             ("compass", "mapnavi/mapnavi004"),
             ("elem", "icon/element_icon"),
