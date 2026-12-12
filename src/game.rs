@@ -314,7 +314,15 @@ impl Game {
                 .or_else(|| camp.as_ref().and_then(|c| crate::inventory::list(mem, c)));
             self.install_list(list, &mut next, &mut changed);
             if next.page == Page::Camp {
-                if let Some((row, count)) = crate::menu::panel_cursor(mem) {
+                let selection = camp.as_ref().and_then(|c| c.fusion.as_ref());
+                if selection.is_some_and(|s| s.message) {
+                    // The failed attempt leaves the rows drawn underneath,
+                    // but Mido now owns input, including auto and next.
+                    next.page = Page::Hidden;
+                } else if let Some((row, count)) = crate::menu::panel_cursor(mem) {
+                    if let Some(s) = selection {
+                        next.mode = s.mode();
+                    }
                     next.page = Page::Units;
                     next.row = row;
                     next.count = count;
@@ -338,6 +346,21 @@ impl Game {
                 next.count = count;
                 next.ready = true;
                 next.mode = 26;
+            }
+        }
+        // L/R temporarily routes input to Status without closing the unit grid.
+        if next.page == Page::Units
+            && mem
+                .plain_read32(0x57f268)
+                .and_then(|p| p.checked_add(0x40))
+                .and_then(|p| mem.plain_read32(p))
+                .is_some_and(|bits| bits >> 24 == 1)
+        {
+            if let Some(mut list) = crate::status::party(mem) {
+                if matches!(list.mode, crate::status::DEMON | crate::status::HERO) {
+                    list.mode = crate::database::SKILLS;
+                }
+                self.install_list(Some(list), &mut next, &mut changed);
             }
         }
         if matches!(next.page, Page::Units | Page::Battle) {
@@ -430,7 +453,12 @@ impl Game {
             || modal_changed
             || (matches!(
                 next.page,
-                Page::Camp | Page::Battle | Page::List | Page::Whisper | Page::Dialogue
+                Page::Camp
+                    | Page::Units
+                    | Page::Battle
+                    | Page::List
+                    | Page::Whisper
+                    | Page::Dialogue
             ) && old.mode != next.mode)
         {
             next.epoch += 1

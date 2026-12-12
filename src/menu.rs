@@ -111,6 +111,7 @@ pub struct Camp {
     pub open: bool,
     pub equipment: Vec<crate::inventory::Entry>,
     pub pairs: Vec<crate::fusion::Pair>,
+    pub fusion: Option<crate::fusion::Selection>,
 }
 
 pub(crate) fn bit(m: &Memory, base: u32, index: u16) -> bool {
@@ -161,6 +162,11 @@ pub fn camp(m: &Memory) -> Option<Camp> {
             crate::inventory::equipment(m).unwrap_or_default()
         } else {
             vec![]
+        },
+        fusion: if state == 32 && group == 10 {
+            crate::fusion::selection(m)
+        } else {
+            None
         },
         pairs: if matches!(group, 8 | 10) {
             crate::fusion::recommendations(m)

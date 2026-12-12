@@ -166,7 +166,28 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
         };
     }
     if view.choice.is_none() && view.page == Page::Units {
-        if (604.0..1252.0).contains(&x) {
+        if matches!(
+            view.mode,
+            crate::fusion::FIRST..=crate::fusion::COMPACT_SECOND
+        ) {
+            let (l, t, w, h, cap) = crate::fusion::grid(view.mode, view.count);
+            if (l as f32..(l + 4 * w) as f32).contains(&x) && (t as f32..578.0).contains(&y) {
+                let col = (x as i32 - l) / w;
+                let row = (y as i32 - t) / h;
+                let index = (row * 4 + col) as u8
+                    + if row == 0 || cap == 28 {
+                        0
+                    } else {
+                        view.row.saturating_sub(4) / 8 * 8
+                    };
+                return (index < view.count).then_some(Intent::Row(index));
+            }
+            if (578.0..615.0).contains(&y) && (616.0..1256.0).contains(&x) {
+                return Some(Intent::Shortcut(
+                    crate::fusion::SHORTCUTS[(x as usize - l as usize) / w as usize].0,
+                ));
+            }
+        } else if (604.0..1252.0).contains(&x) {
             let col = ((x - 604.) / 162.) as u8;
             let offset = view.row.saturating_sub(4) / 8 * 8;
             let index = match y {
@@ -360,6 +381,35 @@ impl Navigation {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn fusion_zoom_and_tab_actions_follow_the_visible_grid() {
+        let mut view = View {
+            page: Page::Units,
+            mode: crate::fusion::SECOND,
+            count: 28,
+            row: 17,
+            ready: true,
+            ..View::default()
+        };
+        assert!(matches!(
+            hit_test(view, (805., 472.)),
+            Some(Intent::Row(13))
+        ));
+        assert!(matches!(hit_test(view, (805., 431.)), Some(Intent::Row(1))));
+        view.mode = crate::fusion::COMPACT_SECOND;
+        assert!(matches!(
+            hit_test(view, (1192., 556.)),
+            Some(Intent::Row(27))
+        ));
+        assert!(matches!(
+            hit_test(view, (967., 600.)),
+            Some(Intent::Shortcut(Pad::Y))
+        ));
+        assert!(matches!(
+            hit_test(view, (1178., 600.)),
+            Some(Intent::Shortcut(Pad::X))
+        ));
+    }
     #[test]
     fn quantity_clicks_cannot_sell_the_selected_row() {
         let v = View {

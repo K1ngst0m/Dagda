@@ -5,6 +5,7 @@ mod assets;
 mod battle;
 mod database;
 mod field;
+mod fusion;
 mod hints;
 mod inventory;
 pub mod layout;
@@ -794,6 +795,14 @@ impl Ui {
                 }
             }
             Page::List if game.choices.is_none() => self.inventory(game, hover),
+            Page::Units
+                if matches!(
+                    game.view.mode,
+                    crate::fusion::FIRST..=crate::fusion::COMPACT_SECOND
+                ) =>
+            {
+                self.fusion(game, hover)
+            }
             Page::Units => self.camp(game, hover),
             Page::Audio | Page::Difficulty => self.settings(game, hover),
             Page::Battle => self.battle(game, hover),

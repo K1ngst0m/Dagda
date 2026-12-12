@@ -332,3 +332,77 @@ pub fn book(m: &Memory, register: bool) -> Option<List> {
         ..Default::default()
     })
 }
+
+// Basic fusion uses the shared party cursor. The party controller builds
+// a per-slot table of prospective offspring after the first selection.
+#[derive(Debug, serde::Serialize, PartialEq, Eq)]
+pub struct Selection {
+    pub first: Option<u16>,
+    pub result: Option<(String, u16)>,
+    pub message: bool,
+    pub compact: bool,
+}
+pub const FIRST: u8 = 130;
+pub const SECOND: u8 = 131;
+pub const COMPACT_FIRST: u8 = 132;
+pub const COMPACT_SECOND: u8 = 133;
+pub fn grid(mode: u8, count: u8) -> (i32, i32, i32, i32, u8) {
+    if matches!(mode, COMPACT_FIRST | COMPACT_SECOND) {
+        (
+            616,
+            578 - i32::from(count.min(28).div_ceil(4)) * 39,
+            160,
+            39,
+            28,
+        )
+    } else {
+        (616, 578 - 3 * 59, 160, 59, 12)
+    }
+}
+use zakuro_core::services::hid::PadState as Pad;
+pub const SHORTCUTS: [(Pad, &str); 4] = [
+    (Pad::L, "Profile"),
+    (Pad::R, "Skill"),
+    (Pad::Y, "Zoom"),
+    (Pad::X, "Sort"),
+];
+impl Selection {
+    pub fn mode(&self) -> u8 {
+        match (self.compact, self.first.is_some()) {
+            (false, false) => FIRST,
+            (false, true) => SECOND,
+            (true, false) => COMPACT_FIRST,
+            (true, true) => COMPACT_SECOND,
+        }
+    }
+}
+
+pub fn selection(m: &Memory) -> Option<Selection> {
+    let fusion = m.plain_read32(0x57f290)?;
+    let p = m.plain_read32(0x57f268)?;
+    if m.plain_read32(fusion.checked_add(0x400)?)? != 30 {
+        return None;
+    }
+    let phase = m.plain_read32(p.checked_add(0x1c)?)?;
+    if !matches!(phase, 8 | 13) {
+        return None;
+    }
+    let first = u16::try_from(m.plain_read32(p.checked_add(0xe7c)?)?).ok();
+    let result = first.and_then(|_| {
+        let (row, _) = crate::menu::panel_cursor(m)?;
+        let pos = u32::from(row) * 2;
+        let data = m.plain_read32(p.checked_add(0x103c + (pos & !3))?)?;
+        let id = (data >> (8 * (pos & 2))) as u16;
+        if id == 0 || id == 0xffff {
+            return None;
+        }
+        let level = (m.plain_read32(crate::battle::demon_record(m, id)? + 4)? >> 16) as u16;
+        Some((demon_name(m, id)?, level))
+    });
+    Some(Selection {
+        first,
+        result,
+        message: phase == 13,
+        compact: m.plain_read32(p.checked_add(0x40)?)? & 0xff0000 != 0,
+    })
+}
