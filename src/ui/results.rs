@@ -8,9 +8,37 @@ impl Ui {
                 self.label(752, 327, 28., LIGHT, true, "App Points", 268);
                 self.center(1010, 327, 129, 31., AQUA, &total.to_string());
             }
-            Summary::Stock { entries, partners } => {
-                // The game uses the left side for the acquired items. Keep
-                // both reserve groups to their right, below the main partner.
+            Summary::Stock {
+                entries,
+                partners,
+                rewards,
+            } => {
+                // The original second column sits under the reserve gauges.
+                // Reflow both item columns into the left half of the strip.
+                if !rewards.is_empty() {
+                    self.rect(0, 510, 1280, 210, 0x01060b);
+                    self.panel(18, 518, 574, 190);
+                    self.label(38, 554, 26., AQUA, true, "Obtained", 528);
+                    let cols = if rewards.len() <= 3 { 1 } else { 2 };
+                    let w = 552 / cols;
+                    for (i, item) in rewards.iter().enumerate() {
+                        let left = 31 + (i as i32 % cols) * w;
+                        let top = 564 + (i as i32 / cols) * 45;
+                        self.rect(left, top, w - 8, 1, RULE);
+                        if let Some(icon) = item.icon {
+                            self.element(icon, left + 6, top + 7, 29);
+                        }
+                        self.label(left + 42, top + 30, 23., LIGHT, true, &item.name, w - 110);
+                        self.center(
+                            left + w - 70,
+                            top + 30,
+                            62,
+                            21.,
+                            AQUA,
+                            &format!("×{}", item.count),
+                        );
+                    }
+                }
                 let rows = (entries.len().div_ceil(4) + partners.len().div_ceil(4)) as i32;
                 let h = (176 / rows.max(1)).min(68);
                 let mut y = 700 - rows * h;

@@ -14,10 +14,44 @@ pub struct Gain {
     pub progress: u32,
 }
 #[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct Reward {
+    pub name: String,
+    pub icon: Option<u8>,
+    pub count: u32,
+}
+fn rewards(m: &Memory, p: u32, phase: u32) -> Option<Vec<Reward>> {
+    // The result task keeps six IDs followed by six quantities. During
+    // phase 3 its counter gates when each item first becomes visible.
+    let n = if phase == 3 {
+        m.plain_read32(p + 0x437c)?.min(6)
+    } else {
+        6
+    };
+    let raw = words::<48>(m, p + 0x43f0)?;
+    let mut rewards = Vec::new();
+    for i in 0..n as usize {
+        let id = word(&raw, 4 * i);
+        if id == 0 {
+            continue;
+        }
+        let item = crate::inventory::item(m, id.try_into().ok()?)?;
+        if item.name.is_empty() {
+            return None;
+        }
+        rewards.push(Reward {
+            name: item.name,
+            icon: item.icon,
+            count: word(&raw, 24 + 4 * i),
+        });
+    }
+    Some(rewards)
+}
+#[derive(Debug, PartialEq, Eq, Serialize)]
 pub enum Summary {
     Stock {
         entries: Vec<Gain>,
         partners: Vec<Gain>,
+        rewards: Vec<Reward>,
     },
     Points(u32),
     Level {
@@ -108,6 +142,7 @@ impl Summary {
                 }
                 let partners = reserve_partners(m, root, p).unwrap_or_default();
                 (!stock.is_empty() || !partners.is_empty()).then_some(Self::Stock {
+                    rewards: rewards(m, p, phase)?,
                     entries: stock,
                     partners,
                 })

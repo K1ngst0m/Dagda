@@ -42,6 +42,31 @@ fn bank(m: &Memory, id: u16) -> Option<(u32, u32)> {
     }
     None
 }
+// uiDrawItemCategoryIcon indexes icon.ttd through requestKindToId.
+// Placement order differs from atlas order for both orbs and equipment.
+fn category_icon(kind: u32, record: &[u8; 76]) -> Option<u8> {
+    const ICONS: [u8; 16] = [0, 1, 2, 3, 4, 5, 6, 7, 9, 14, 15, 16, 17, 18, 19, 30];
+    match kind {
+        0 if record[0x23] == 0 => Some(28),
+        0 => ICONS.get(record[0x23] as usize).copied(),
+        1 | 12 => ICONS.get(record[0x40] as usize).copied(),
+        2..=8 => Some([20, 21, 23, 24, 25, 26, 22][kind as usize - 2]),
+        9 | 10 => Some(27),
+        _ => None,
+    }
+}
+
+#[test]
+fn use_item_icon_kind_for_drops_and_shop_rows() {
+    let mut item = [0; 76];
+    item[0x40] = 3;
+    assert_eq!(category_icon(12, &item), Some(3));
+    item[0x40] = 10;
+    assert_eq!(category_icon(1, &item), Some(15));
+    item[0x40] = 255;
+    assert_eq!(category_icon(1, &item), None);
+    assert_eq!(category_icon(8, &item), Some(22));
+}
 pub fn item(m: &Memory, id: u16) -> Option<Entry> {
     let (kind, offset) = bank(m, id)?;
     let storage = [
@@ -54,15 +79,7 @@ pub fn item(m: &Memory, id: u16) -> Option<Entry> {
     let p = item_record(m, kind, id)?;
     let name = text(&words::<32>(m, p)?);
     let r = words::<76>(m, p)?;
-    let icon = match kind {
-        2..=8 => Some([20, 21, 22, 23, 24, 25, 26][kind as usize - 2]),
-        1 | 12 => match r[63] {
-            1 => Some(15),
-            12 => Some(half(&r, 50).saturating_sub(17).min(3) as u8),
-            _ => None,
-        },
-        _ => None,
-    };
+    let icon = category_icon(kind, &r);
     let detail = if (2..=8).contains(&kind) {
         if matches!(kind, 2 | 3 | 8) {
             format!("Pwr {}    ×{}", half(&r, 36), qty)
