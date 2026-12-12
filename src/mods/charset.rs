@@ -1,10 +1,13 @@
-//! Per-profile text codec and in-place A4 glyph replacement. The USA game
+//! Per-profile text codec and A4 font generation. The USA game
 //! indexes a fixed Shift-JIS glyph table. Reserve a range explicitly in
 //! the manifest and keep the codepoints stable across every text asset.
 use crate::{data::half, game::word, Result};
 use ab_glyph::{Font, FontArc, PxScale};
 use serde::Deserialize;
 use std::{cell::RefCell, collections::BTreeMap};
+
+const LEVEL_ONE: usize = 2965;
+const LEVEL_TWO: usize = 3390;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -34,16 +37,28 @@ impl Codec {
         if alphabet.is_empty() {
             return Err("Empty font alphabet".into());
         }
-        // First-level Kanji in the four TsukuMin CMAPs, 0x889F..0x9872.
+        // JIS X 0208 rows 16–47 and 48–84. Skip the unassigned
+        // positions after 0x9872 and the trail byte 0x7F in each row.
         for (position, ch) in alphabet.chars().enumerate() {
-            if position >= 2965 || ch.is_control() || ch.is_ascii() || ch.is_whitespace() {
+            if position >= LEVEL_ONE + LEVEL_TWO
+                || ch.is_control()
+                || ch.is_ascii()
+                || ch.is_whitespace()
+            {
                 return Err(
                     format!("Invalid character {ch:?} at alphabet index {position}").into(),
                 );
             }
-            let index = position as u16 + 94;
+            let (base, n) = if position < LEVEL_ONE {
+                (0x88, position)
+            } else {
+                (0x98, position - LEVEL_ONE)
+            };
+            let index = n as u16 + 94;
             let trail = index % 188;
-            let cp = ((0x88 + index / 188) << 8) | (0x40 + trail + u16::from(trail >= 63));
+            let lead = base + index / 188;
+            let lead = if lead >= 0xa0 { lead + 0x40 } else { lead };
+            let cp = (lead << 8) | (0x40 + trail + u16::from(trail >= 63));
             let bytes = cp.to_be_bytes();
             let (s, bad) = encoding_rs::SHIFT_JIS.decode_without_bom_handling(&bytes);
             let alias = s.chars().next().ok_or("Missing codepoint")?;
@@ -58,10 +73,115 @@ impl Codec {
         Ok(out)
     }
 
+    // Only the unmodified game's four TsukuMin files use this path. Keep
+    // the existing glyph IDs and CMAPs, then append ranges for level two.
+    fn expand(&self, src: &[u8]) -> Result<Vec<u8>> {
+        let extra = self.slots.len() - LEVEL_ONE;
+        let c = word(src, 40) as usize;
+        let m = word(src, 44) as usize;
+        let pages = half(src, 68) as usize;
+        let sheet = word(src, 64) as usize;
+        let per_page = half(src, 72) as usize * half(src, 74) as usize;
+        const ORIGINAL: usize = 3720;
+        if word(src, 36) != 60
+            || word(src, 80) != 128
+            || per_page == 0
+            || c != 136 + pages * sheet
+            || m != c + 16 + ORIGINAL * 3
+            || m >= src.len()
+            || half(src, c) != 0
+            || half(src, c + 2) as usize != ORIGINAL - 1
+            || word(src, c + 4) != 0
+            || &src[c - 8..c - 4] != b"CWDH"
+        {
+            return Err("Unsupported TsukuMin layout".into());
+        }
+        let count = ORIGINAL + extra;
+        let new_pages = count.div_ceil(per_page);
+        if new_pages < pages || new_pages > u16::MAX as usize {
+            return Err("Invalid TsukuMin pages".into());
+        }
+        let pixels = (new_pages - pages) * sheet;
+        let metrics = (extra * 3).next_multiple_of(4);
+        let delta = pixels + metrics;
+        if delta > 2 * 1024 * 1024 {
+            return Err("Oversized TsukuMin extension".into());
+        }
+        let mut out = src[..c - 8].to_vec();
+        out.resize(c - 8 + pixels, 0);
+        out.extend_from_slice(&src[c - 8..m - 8]);
+        out.resize(m - 8 + delta, 0);
+        out.extend_from_slice(&src[m - 8..]);
+        fn put(data: &mut [u8], at: usize, v: usize) {
+            data[at..at + 4].copy_from_slice(&(v as u32).to_le_bytes());
+        }
+        put(&mut out, 40, c + pixels);
+        put(&mut out, 44, m + delta);
+        put(&mut out, 56, word(src, 56) as usize + pixels);
+        out[68..70].copy_from_slice(&(new_pages as u16).to_le_bytes());
+        put(
+            &mut out,
+            c + pixels - 4,
+            word(src, c - 4) as usize + metrics,
+        );
+        out[c + pixels + 2..c + pixels + 4].copy_from_slice(&((count - 1) as u16).to_le_bytes());
+        let mut current = m;
+        loop {
+            if current + 14 > src.len() {
+                return Err("Invalid TsukuMin CMAP chain".into());
+            }
+            let next = word(src, current + 8) as usize;
+            if next == 0 {
+                break;
+            }
+            if next < current + 14 {
+                return Err("Invalid TsukuMin CMAP link".into());
+            }
+            put(&mut out, current + delta + 8, next + delta);
+            current = next;
+        }
+        let mut link = current + delta + 8;
+        let mut blocks = word(src, 16) as usize;
+        let mut keys = self
+            .slots
+            .keys()
+            .skip(LEVEL_ONE)
+            .copied()
+            .enumerate()
+            .peekable();
+        while let Some((i, start)) = keys.next() {
+            let mut end = start;
+            while keys.next_if(|&(_, cp)| cp == end + 1).is_some() {
+                end += 1;
+            }
+            let at = out.len();
+            put(&mut out, link, at + 8);
+            out.extend_from_slice(b"CMAP");
+            out.resize(at + 24, 0);
+            put(&mut out, at + 4, 24);
+            out[at + 8..at + 10].copy_from_slice(&start.to_le_bytes());
+            out[at + 10..at + 12].copy_from_slice(&end.to_le_bytes());
+            out[at + 20..at + 22].copy_from_slice(&((ORIGINAL + i) as u16).to_le_bytes());
+            link = at + 16;
+            blocks += 1;
+        }
+        let size = out.len();
+        put(&mut out, 12, size);
+        put(&mut out, 16, blocks);
+        Ok(out)
+    }
+
     pub fn rasterize(&self, font: &FontArc, src: &[u8]) -> Result<Vec<u8>> {
         if src.len() < 84 || !src.starts_with(b"CFNT") || &src[20..24] != b"FINF" || src[35] != 2 {
             return Err("Expected the USA TsukuMin Shift-JIS font".into());
         }
+        let extended;
+        let src = if self.slots.len() > LEVEL_ONE {
+            extended = self.expand(src)?;
+            &extended[..]
+        } else {
+            src
+        };
         let t = src
             .get(word(src, 36) as usize..)
             .and_then(|s| s.get(..24))
@@ -194,5 +314,26 @@ mod tests {
         assert_eq!(encode('A'), 'A');
         Codec::default().install();
         assert_eq!(encode('载'), '载');
+    }
+
+    #[test]
+    fn extended_alphabet_roundtrips_both_kanji_levels() {
+        let letters = (0x4e00..)
+            .filter_map(char::from_u32)
+            .take(6355)
+            .collect::<String>();
+        assert!(Codec::new(&(letters.clone() + "완")).is_err());
+        let codec = Codec::new(&letters).unwrap();
+        let keys = codec.slots.keys().copied().collect::<Vec<_>>();
+        assert_eq!(&keys[2964..2966], &[0x9872, 0x989f]);
+        assert_eq!(keys.last(), Some(&0xeaa4));
+        assert!(keys.windows(2).any(|p| p == [0x9ffc, 0xe040]));
+        for (&key, &ch) in &codec.slots {
+            let alias = codec.encode[&ch];
+            let text = alias.to_string();
+            let (bytes, _, bad) = encoding_rs::SHIFT_JIS.encode(&text);
+            assert!(!bad);
+            assert_eq!(bytes.as_ref(), key.to_be_bytes());
+        }
     }
 }
