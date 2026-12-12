@@ -2,21 +2,30 @@
 //! narration can forbid auto-play and some transitions hide all prompts.
 use crate::game::words;
 use zakuro_core::{memory::Memory, services::hid::PadState as Pad};
-pub const COMMANDS: [(Pad, &str); 4] = [
+pub const COMMANDS: [(Pad, &str); 6] = [
     (Pad::L, "Auto"),
     (Pad::R, "Hide text"),
     (Pad::X, "FFWD"),
     (Pad::A, "Next"),
+    (Pad::R, "Info"),
+    (Pad::R, "Note"),
 ];
 pub const WIDTH: i32 = 157;
+pub fn top(mask: u8) -> i32 {
+    // Quest updates use the entire top line for the request title.
+    if mask & 0x30 != 0 {
+        656
+    } else {
+        6
+    }
+}
 pub fn left(mask: u8) -> i32 {
     (if mask == 12 { 780 } else { 1260 }) - WIDTH * mask.count_ones() as i32
 }
 pub fn actions(mask: u8) -> impl Iterator<Item = (Pad, &'static str)> {
-    COMMANDS
+    [0, 1, 2, 4, 5, 3]
         .into_iter()
-        .enumerate()
-        .filter_map(move |(i, c)| (mask & (1 << i) != 0).then_some(c))
+        .filter_map(move |i| (mask & (1 << i) != 0).then_some(COMMANDS[i]))
 }
 pub fn read(m: &Memory) -> Option<u8> {
     let root = m.plain_read32(0x57f0c8)?;
@@ -26,7 +35,19 @@ pub fn read(m: &Memory) -> Option<u8> {
     decode(&words::<60>(m, root.checked_add(0x5ac)?)?)
 }
 fn decode(b: &[u8; 60]) -> Option<u8> {
-    if b[52] != 1 || b[55] != 0 || b[12..16] != [3, 0, 0x42, 0] || b[20..24] != [1, 0, 0x25, 0] {
+    if b[52] != 1 || b[55] != 0 {
+        return None;
+    }
+    // The quest screen groups both shoulder buttons into one action
+    // and both face buttons into Next. Either shoulder toggles the page.
+    if b[16..20] == [20, 0, 0x25, 0] {
+        return match b[..4] {
+            [21, 0, 0x2e, 0] => Some(8 | 16),
+            [21, 0, 0x2f, 0] => Some(8 | 32),
+            _ => None,
+        };
+    }
+    if b[12..16] != [3, 0, 0x42, 0] || b[20..24] != [1, 0, 0x25, 0] {
         return None;
     }
     let mut mask = 12;
@@ -41,6 +62,21 @@ fn decode(b: &[u8; 60]) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn quest_buttons_follow_the_current_page() {
+        let mut b = [0; 60];
+        b[52] = 1;
+        b[..4].copy_from_slice(&[21, 0, 46, 0]);
+        b[16..20].copy_from_slice(&[20, 0, 37, 0]);
+        assert_eq!(
+            actions(decode(&b).unwrap()).collect::<Vec<_>>(),
+            [(Pad::R, "Info"), (Pad::A, "Next")]
+        );
+        b[2] = 47;
+        assert_eq!(actions(decode(&b).unwrap()).next(), Some((Pad::R, "Note")));
+        b[16] = 2;
+        assert_eq!(decode(&b), None);
+    }
     #[test]
     fn narration_does_not_offer_auto() {
         let mut b = [0; 60];

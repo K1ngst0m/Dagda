@@ -30,7 +30,14 @@ pub fn teach_geometry(right: bool) -> (i32, i32, i32, i32) {
 pub fn geometry(view: View) -> (i32, i32, i32, i32) {
     if view.choice.is_some() {
         let gap = (432 / (view.count as i32).max(1)).min(64);
-        (824, 316 - gap * view.count as i32 / 2, 394, gap)
+        // Leave the speaker's face above, and the subtitle box below.
+        let h = gap * i32::from(view.count);
+        let top = if view.page == Page::Hidden {
+            502 - h
+        } else {
+            316 - h / 2
+        };
+        (824, top, 394, gap)
     } else if view.page == Page::List && view.mode == crate::results::REPLACE {
         (817, 134, 420, 33)
     } else if view.page == Page::List
@@ -116,7 +123,8 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
     if view.page == Page::Dialogue && view.choice.is_none() {
         use crate::dialogue::*;
         let pos = x - left(view.mode) as f32;
-        if (6.0..55.0).contains(&y) && pos >= 0. && pos < WIDTH as f32 * view.count as f32 {
+        let y = y - top(view.mode) as f32;
+        if (0.0..49.0).contains(&y) && pos >= 0. && pos < WIDTH as f32 * view.count as f32 {
             return Some(Intent::Row((pos / WIDTH as f32) as u8));
         }
         return None;
@@ -409,6 +417,23 @@ impl Navigation {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn quest_and_story_actions_follow_their_visible_bounds() {
+        let mut v = View {
+            page: Page::Dialogue,
+            mode: 24,
+            count: 2,
+            ready: true,
+            ..Default::default()
+        };
+        assert!(hit_test(v, (988., 26.)).is_none());
+        assert!(matches!(hit_test(v, (988., 685.)), Some(Intent::Row(0))));
+        v.page = Page::Hidden;
+        v.choice = Some(0);
+        assert!(hit_test(v, (980., 255.)).is_none());
+        assert!(matches!(hit_test(v, (980., 401.)), Some(Intent::Row(0))));
+        assert!(matches!(hit_test(v, (980., 465.)), Some(Intent::Row(1))));
+    }
     #[test]
     fn battle_shortcuts_respect_auto_and_analyze_availability() {
         let mut view = View {
