@@ -310,11 +310,12 @@ pub fn actions(mode: u8) -> &'static [(Pad, &'static str)] {
     match mode {
         ILLUSTRATED => &[
             (Pad::L, "Image"),
-            (Pad::UP, "Prev"),
-            (Pad::DOWN, "Next"),
+            (Pad::Y, "Down"),
+            (Pad::X, "Up"),
             (Pad::B, "Back"),
         ],
-        READING | LOG => &[(Pad::UP, "Prev"), (Pad::DOWN, "Next"), (Pad::B, "Back")],
+        READING => &[(Pad::Y, "Down"), (Pad::X, "Up"), (Pad::B, "Back")],
+        LOG => &[(Pad::UP, "Prev"), (Pad::DOWN, "Next"), (Pad::B, "Back")],
         PARTNER_SKILLS => &[
             (Pad::LEFT, "Prev"),
             (Pad::RIGHT, "Next"),

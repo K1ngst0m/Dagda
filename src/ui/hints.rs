@@ -73,7 +73,7 @@ impl Ui {
         use crate::dialogue::*;
         let origin = left(mode);
         let y = top(mode);
-        self.panel(origin - 9, y, mode.count_ones() as i32 * WIDTH + 16, 49);
+        self.panel(origin - 9, y, actions(mode).count() as i32 * WIDTH + 16, 49);
         for (i, (key, name)) in actions(mode).enumerate() {
             let x = origin + i as i32 * WIDTH;
             if i != 0 {

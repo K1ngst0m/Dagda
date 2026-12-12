@@ -11,6 +11,9 @@ pub const COMMANDS: [(Pad, &str); 7] = [
     (Pad::R, "Note"),
     (Pad::X, "Skip"),
 ];
+// Automatic tutorials have no row cursor. Y/X scroll the illustrated
+// text, while the guest maps both A and B to advance.
+pub const TUTORIAL: u8 = 0x80;
 pub const WIDTH: i32 = 157;
 pub fn top(mask: u8) -> i32 {
     // Quest updates use the entire top line for the request title.
@@ -21,12 +24,18 @@ pub fn top(mask: u8) -> i32 {
     }
 }
 pub fn left(mask: u8) -> i32 {
-    (if mask == 12 { 780 } else { 1260 }) - WIDTH * mask.count_ones() as i32
+    (if mask == 12 { 780 } else { 1260 }) - WIDTH * actions(mask).count() as i32
 }
 pub fn actions(mask: u8) -> impl Iterator<Item = (Pad, &'static str)> {
-    [0, 1, 2, 4, 5, 3, 6]
-        .into_iter()
-        .filter_map(move |i| (mask & (1 << i) != 0).then_some(COMMANDS[i]))
+    let tutorial = mask == TUTORIAL;
+    const SCROLL: [(Pad, &str); 3] = [(Pad::Y, "Down"), (Pad::X, "Up"), (Pad::A, "Next")];
+    [0, 1, 2, 4, 5, 3, 6].into_iter().filter_map(move |i| {
+        if tutorial {
+            SCROLL.get(i).copied()
+        } else {
+            (mask & (1 << i) != 0).then_some(COMMANDS[i])
+        }
+    })
 }
 pub fn read(m: &Memory) -> Option<u8> {
     let root = m.plain_read32(0x57f0c8)?;
@@ -38,6 +47,9 @@ pub fn read(m: &Memory) -> Option<u8> {
 fn decode(b: &[u8; 60]) -> Option<u8> {
     if b[52] != 1 || b[55] != 0 {
         return None;
+    }
+    if b[8..20] == [4, 0, 0x56, 0, 3, 0, 0x55, 0, 20, 0, 0x25, 0] {
+        return Some(TUTORIAL);
     }
     if b[12..16] == [3, 0, 0x24, 0] && b[20..24] == [18, 0, 0x51, 0] {
         return Some(64);
@@ -66,6 +78,20 @@ fn decode(b: &[u8; 60]) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn automatic_tutorial_uses_the_scrolling_keys_and_next() {
+        let mut b = [0; 60];
+        b[52] = 1;
+        b[8..20].copy_from_slice(&[4, 0, 0x56, 0, 3, 0, 0x55, 0, 20, 0, 0x25, 0]);
+        let mask = decode(&b).unwrap();
+        assert_eq!(
+            actions(mask).collect::<Vec<_>>(),
+            [(Pad::Y, "Down"), (Pad::X, "Up"), (Pad::A, "Next")]
+        );
+        assert_eq!(left(mask), 1260 - 3 * WIDTH);
+        b[16] = 2;
+        assert_eq!(decode(&b), None);
+    }
     #[test]
     fn quest_buttons_follow_the_current_page() {
         let mut b = [0; 60];

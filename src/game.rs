@@ -456,7 +456,7 @@ impl Game {
                 next.page = Page::Dialogue;
                 next.mode = mask;
                 next.ready = true;
-                next.count = mask.count_ones() as u8;
+                next.count = crate::dialogue::actions(mask).count() as u8;
             }
         }
         if let Some(dialog) = &choices {
