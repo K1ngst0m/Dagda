@@ -40,7 +40,7 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
         let gap = (432 / (view.count as i32).max(1)).min(64);
         // Leave the speaker's face above, and the subtitle box below.
         let h = gap * i32::from(view.count);
-        let top = if view.page == Page::Hidden {
+        let top = if view.page == Page::Hidden || (view.page == Page::Battle && view.mode == 29) {
             502 - h
         } else {
             316 - h / 2
@@ -113,19 +113,26 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
     let (x, y) = point;
     if matches!(view.page, Page::Battle | Page::Units)
         && view.mode < crate::fusion::FIRST
-        && view.choice.is_none()
+        && (view.choice.is_none() || view.page == Page::Battle && view.mode == 29)
     {
         for (l, t, key, _) in crate::actions::actions(view) {
             if (l as f32..(l + crate::actions::KEY_WIDTH) as f32).contains(&x)
                 && (t as f32..(t + 47) as f32).contains(&y)
             {
-                return Some(Intent::Shortcut(key));
+                return Some(if key == Pad::A {
+                    Intent::Confirm
+                } else {
+                    Intent::Shortcut(key)
+                });
             }
+        }
+        if view.mode == 29 && view.choice.is_none() {
+            return None;
         }
         if view.count == 0 {
             return None;
         }
-        if (632.0..707.0).contains(&y) && (860.0..1250.0).contains(&x) {
+        if view.choice.is_none() && (632.0..707.0).contains(&y) && (860.0..1250.0).contains(&x) {
             if matches!(view.page, Page::Battle) && matches!(view.mode, 6 | 19) {
                 return None;
             }
@@ -475,6 +482,31 @@ mod tests {
         assert!(hit_test(v, (980., 255.)).is_none());
         assert!(matches!(hit_test(v, (980., 401.)), Some(Intent::Row(0))));
         assert!(matches!(hit_test(v, (980., 465.)), Some(Intent::Row(1))));
+    }
+    #[test]
+    fn scout_advances_and_selects_without_covering_the_speaker() {
+        let mut v = View {
+            page: Page::Battle,
+            mode: 29,
+            ready: true,
+            shortcuts: 0x3c00,
+            ..Default::default()
+        };
+        assert!(matches!(hit_test(v, (1170., 30.)), Some(Intent::Confirm)));
+        assert!(matches!(
+            hit_test(v, (710., 30.)),
+            Some(Intent::Shortcut(Pad::L))
+        ));
+        assert!(hit_test(v, (1170., 680.)).is_none());
+        v.choice = Some(0);
+        v.count = 2;
+        v.shortcuts = 1 << 11 | 1 << 9;
+        assert!(hit_test(v, (710., 30.)).is_none());
+        assert!(matches!(
+            hit_test(v, (1060., 30.)),
+            Some(Intent::Shortcut(Pad::R))
+        ));
+        assert!(matches!(hit_test(v, (1050., 460.)), Some(Intent::Row(1))));
     }
     #[test]
     fn battle_shortcuts_respect_auto_and_analyze_availability() {

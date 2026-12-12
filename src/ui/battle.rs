@@ -55,7 +55,7 @@ impl Ui {
         let Some(b) = game.battle.as_ref() else {
             return;
         };
-        if game.choices.is_some() {
+        if game.choices.is_some() && b.mode != 29 {
             return;
         }
         let active = !b.rows.is_empty();

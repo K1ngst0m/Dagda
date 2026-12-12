@@ -20,7 +20,7 @@ fn decode(slots: &[u8; 60]) -> u16 {
     }
     mask
 }
-const COMMANDS: [(usize, u32, Pad, &str); 10] = [
+const COMMANDS: [(usize, u32, Pad, &str); 14] = [
     (1, 0x50006, Pad::R, "Auto"),
     (2, 0x40004, Pad::Y, "Analyze"),
     (3, 0x30003, Pad::X, "Effects"),
@@ -31,6 +31,10 @@ const COMMANDS: [(usize, u32, Pad, &str); 10] = [
     (2, 0x70004, Pad::Y, "Zoom"),
     (3, 0xb0003, Pad::X, "Sort"),
     (5, 0x10001, Pad::A, "OK"),
+    (0, 0x50005, Pad::L, "Auto"),
+    (1, 0x3b0006, Pad::R, "Hide text"),
+    (3, 0x420003, Pad::X, "FFWD"),
+    (5, 0x250001, Pad::A, "Next"),
 ];
 pub const KEY_WIDTH: i32 = 150;
 pub fn enabled(v: View, key: Pad) -> bool {
@@ -41,7 +45,17 @@ pub fn enabled(v: View, key: Pad) -> bool {
 }
 pub fn actions(v: View) -> impl Iterator<Item = (i32, i32, Pad, &'static str)> {
     let units = v.page == Page::Units;
-    let base = if units {
+    let talking = v.page == Page::Battle && v.mode == 29;
+    const TALK: &[usize] = &[10, 11, 12, 13, 9];
+    const NORMAL: &[usize] = &[0, 1, 2, 3, 6, 4, 7, 8, 5, 9];
+    let indices = if talking { TALK } else { NORMAL };
+    let base = if talking {
+        1258 - KEY_WIDTH
+            * indices
+                .iter()
+                .filter(|&&i| v.shortcuts & (1 << i) != 0)
+                .count() as i32
+    } else if units {
         612
     } else {
         match v.mode {
@@ -50,7 +64,9 @@ pub fn actions(v: View) -> impl Iterator<Item = (i32, i32, Pad, &'static str)> {
             _ => 25,
         }
     };
-    let y = if units {
+    let y = if talking {
+        7
+    } else if units {
         568
     } else if matches!(v.mode, 2 | 6) {
         660
@@ -59,12 +75,13 @@ pub fn actions(v: View) -> impl Iterator<Item = (i32, i32, Pad, &'static str)> {
     } else {
         559
     };
-    [0usize, 1, 2, 3, 6, 4, 7, 8, 5, 9]
-        .into_iter()
+    indices
+        .iter()
+        .copied()
         .filter_map(move |i| {
             let (_, _, key, label) = COMMANDS[i];
-            let inline =
-                key != Pad::A && (key != Pad::B || (!units && (v.count == 0 || v.mode == 6)));
+            let inline = talking
+                || key != Pad::A && (key != Pad::B || (!units && (v.count == 0 || v.mode == 6)));
             (v.shortcuts & (1 << i) != 0 && inline).then_some((key, label))
         })
         .enumerate()
