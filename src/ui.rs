@@ -47,7 +47,14 @@ fn font(data: &Path, bold: bool) -> Result<FontArc> {
         .unwrap_or_else(|| "C:/Windows".into());
     let bundled = std::env::current_exe()
         .ok()
-        .and_then(|p| p.parent().map(|d| d.join("fonts")))
+        .and_then(|p| {
+            let dir = p.parent()?;
+            if cfg!(target_os = "macos") && dir.ends_with("MacOS") {
+                Some(dir.parent()?.join("Resources/fonts"))
+            } else {
+                Some(dir.join("fonts"))
+            }
+        })
         .unwrap_or_default();
     let paths = [
         data.join(format!("fonts/{weight}.ttf")),

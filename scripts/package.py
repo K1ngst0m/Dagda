@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import plistlib
 from pathlib import Path
 import shutil
 import subprocess
@@ -31,38 +32,108 @@ def notices(folder, target):
 
 def digest(file):
     with file.open("rb") as stream:
-        sha = hashlib.file_digest(stream, "sha256").hexdigest()
+        h = hashlib.sha256()
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            h.update(chunk)
+        sha = h.hexdigest()
     file.with_name(file.name + ".sha256").write_text(f"{sha}  {file.name}\n")
     print(file, sha)
 
+def macos_minimum(path, dylib, otool="otool"):
+    """Require arm64 code whose runtime dependencies ship with the OS."""
+    info = subprocess.check_output([otool, "-arch", "arm64", "-l", path], text=True)
+    versions = []
+    for command in info.split("Load command ")[1:]:
+        fields = dict(line.strip().split(None, 1) for line in command.splitlines()
+                      if len(line.strip().split(None, 1)) == 2)
+        if fields.get("cmd") in ("LC_LOAD_DYLIB", "LC_LOAD_WEAK_DYLIB", "LC_REEXPORT_DYLIB"):
+            name = fields["name"].split(" (offset")[0]
+            if not name.startswith(("/System/Library/", "/usr/lib/")):
+                raise ValueError(f"{path} depends on unbundled library {name}")
+        if fields.get("cmd") == "LC_BUILD_VERSION" and fields.get("platform") in ("1", "macos", "MACOS"):
+            versions.append(tuple(map(int, fields["minos"].split("."))))
+    kind = "LC_ID_DYLIB" if dylib else "LC_MAIN"
+    if not versions or kind not in info:
+        raise ValueError(f"Expected an arm64 macOS {'dylib' if dylib else 'executable'} at {path}")
+    return max(versions)
+
+
+def macos_bundle(tree, binary, driver, license_file, otool="otool"):
+    minimum = max(macos_minimum(binary, False, otool), macos_minimum(driver, True, otool))
+    app = tree / "SMT4A.app"
+    contents = app / "Contents"
+    exe = contents / "MacOS/smt4a"
+    lib = contents / "Frameworks/libMoltenVK.dylib"
+    for src, dest in ((binary, exe), (driver, lib)):
+        dest.parent.mkdir(parents=True)
+        shutil.copyfile(src, dest)
+        dest.chmod(0o755)
+    shutil.copyfile(license_file, tree / "LICENSE-MoltenVK")
+    with (contents / "Info.plist").open("wb") as out:
+        plistlib.dump({
+            "CFBundleName": "SMT IV Apocalypse",
+            "CFBundleIdentifier": "io.github.k1ngst0m.smt4a-recomp",
+            "CFBundleExecutable": exe.name,
+            "CFBundlePackageType": "APPL",
+            "CFBundleShortVersionString": "0.1.0",
+            "CFBundleVersion": "1",
+            "LSMinimumSystemVersion": ".".join(map(str, minimum)),
+            "NSHighResolutionCapable": True,
+            "LSApplicationCategoryType": "public.app-category.role-playing-games",
+        }, out)
+    return app
+
+
+def sign_macos(app, tmp):
+    entitlements = tmp / "jit.plist"
+    with entitlements.open("wb") as out:
+        plistlib.dump({"com.apple.security.cs.allow-jit": True}, out)
+    sign = ["codesign", "--force", "--sign", "-", "--timestamp=none"]
+    subprocess.run([*sign, app / "Contents/Frameworks/libMoltenVK.dylib"], check=True)
+    subprocess.run([*sign, "--entitlements", entitlements, app], check=True)
+    subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
+
+
 def package():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("platform", choices=("windows", "linux"))
+    p.add_argument("platform", choices=("windows", "linux", "macos"))
     p.add_argument("binary", type=Path)
     p.add_argument("--fonts", type=Path, help="Directory containing DejaVuSans.ttf and DejaVuSans-Bold.ttf")
     p.add_argument("--font-license", type=Path)
+    p.add_argument("--moltenvk", type=Path, help="Apple Silicon libMoltenVK.dylib")
+    p.add_argument("--moltenvk-license", type=Path)
     p.add_argument("--appimage", action="store_true")
     p.add_argument("--mod-guide", type=Path, help="Include the mod author guide in the archive")
     args = p.parse_args()
     win = args.platform == "windows"
-    if args.appimage and win:
+    mac = args.platform == "macos"
+    if mac and not (args.moltenvk and args.moltenvk_license):
+        p.error("Provide MoltenVK and its license together for macOS")
+    if args.appimage and (win or mac):
         p.error("AppImage is a Linux distribution format")
     if bool(args.fonts) != bool(args.font_license):
         p.error("Provide the font directory and its license together")
     with args.binary.open("rb") as stream:
-        if not stream.read(4).startswith(b"MZ" if win else b"\x7fELF"):
+        if not mac and not stream.read(4).startswith(b"MZ" if win else b"\x7fELF"):
             p.error("Binary and platform disagree")
-    target = "x86_64-pc-windows-gnu" if win else "x86_64-unknown-linux-gnu"
-    stem = "SMT4A-0.1.0-preview-" + ("Windows" if win else "Linux") + "-x64"
+    target, suffix = {
+        "macos": ("aarch64-apple-darwin", "macOS-arm64"),
+        "linux": ("x86_64-unknown-linux-gnu", "Linux-x64"),
+        "windows": ("x86_64-pc-windows-gnu", "Windows-x64"),
+    }[args.platform]
+    stem = f"SMT4A-0.1.0-preview-{suffix}"
     DIST.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=DIST) as tmp:
         tree = Path(tmp) / stem
         tree.mkdir()
-        exe = tree / ("smt4a.exe" if win else "smt4a")
-        shutil.copy2(args.binary, exe)
-        strip = shutil.which("x86_64-w64-mingw32-strip" if win else "strip")
-        if strip:
-            subprocess.run([strip, "--strip-debug", exe], check=True)
+        if mac:
+            exe = macos_bundle(tree, args.binary, args.moltenvk, args.moltenvk_license)
+        else:
+            exe = tree / ("smt4a.exe" if win else "smt4a")
+            shutil.copy2(args.binary, exe)
+            strip = shutil.which("x86_64-w64-mingw32-strip" if win else "strip")
+            if strip:
+                subprocess.run([strip, "--strip-debug", exe], check=True)
         for doc in ("LICENSE","README.md","vendor/LICENSE-zakuro","vendor/LICENSE-uprising"):
             shutil.copy(ROOT / doc, tree)
         if args.mod_guide:
@@ -75,8 +146,8 @@ def package():
             out.parent.mkdir(exist_ok=True,parents=True)
             shutil.copy(source, out)
         if args.fonts:
-            dest=tree / "fonts"
-            dest.mkdir()
+            dest = exe / "Contents/Resources/fonts" if mac else tree / "fonts"
+            dest.mkdir(parents=True)
             shutil.copy(args.fonts/"DejaVuSans.ttf",dest/"Regular.ttf")
             shutil.copy(args.fonts/"DejaVuSans-Bold.ttf",dest/"Bold.ttf")
             shutil.copy(args.font_license,dest/"LICENSE")
@@ -85,7 +156,9 @@ def package():
             manifest["start"]["program"]=[program]
             (tree/"recomplauncher.json").write_text(json.dumps(manifest,indent=2)+"\n")
         write_manifest(exe.name)
-        if win:
+        if mac:
+            sign_macos(exe, Path(tmp))
+        if win or mac:
             file=DIST/(stem+".zip")
             with zipfile.ZipFile(file,"w",compression=zipfile.ZIP_DEFLATED) as z:
                 for child in sorted(tree.rglob("*")):

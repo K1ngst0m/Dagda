@@ -12,7 +12,7 @@
       "check": {"ids":["000400000019A200"]}
     }
   ],
-  "start": {"program":["smt4a.exe","smt4a","SMT4A-x86_64.AppImage"],"args":["--game","{input:game}"]},
+  "start": {"program":["smt4a.exe","smt4a","SMT4A-x86_64.AppImage","SMT4A.app"],"args":["--game","{input:game}"]},
   "saves": ["{data}/user"],
   "folders": {
     "saves": [{"path":"{data}/user"}],
