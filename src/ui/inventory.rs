@@ -355,40 +355,42 @@ impl Ui {
                     if sel { AQUA } else { LIGHT },
                     true,
                     &e.name,
-                    w - 163,
+                    w - 126,
                 );
                 self.label(
-                    left + w - 124,
+                    left + w - 91,
                     top + 27,
                     19.,
-                    if e.detail.contains("NEW") {
+                    if matches!(e.detail.as_str(), "NEW" | "Thanks") {
                         0xe4f451
                     } else {
                         PALE
                     },
                     true,
                     &e.detail,
-                    118,
+                    86,
                 );
             }
-            self.panel(1048, 608, 212, 101);
-            self.center(1050, 637, 207, 21., AQUA, &list.heading);
+            self.panel(902, 608, 358, 101);
+            self.center(912, 635, 241, 22., AQUA, &list.heading);
             self.center(
-                1050,
-                665,
-                207,
-                19.,
+                1153,
+                635,
+                94,
+                20.,
                 LIGHT,
-                &format!(
-                    "{} / {}    {}  {}  {}",
-                    list.start + u16::from(list.row) + 1,
-                    list.total,
-                    self.binding(Pad::L),
-                    self.strings.get("Note").map_or("Note", String::as_str),
-                    self.binding(Pad::R)
-                ),
+                &format!("{} / {}", list.start + u16::from(list.row) + 1, list.total),
             );
-            self.hint(1070, 693, 165, Pad::B, "Back", true);
+            for (x, y, w, key, label) in crate::journal::buttons(game.view.shortcuts) {
+                match key {
+                    Pad::L => {
+                        self.center(x, y, 70, 21., AQUA, &self.binding(key));
+                        self.center(x + 70, y, 165, 22., LIGHT, label);
+                    }
+                    Pad::R => self.center(x + w - 70, y, 70, 21., AQUA, &self.binding(key)),
+                    _ => self.hint(x, y, w, key, label, game.view.ready),
+                }
+            }
             return;
         }
         if !list.secondary.is_empty() {

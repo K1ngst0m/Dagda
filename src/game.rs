@@ -325,6 +325,9 @@ impl Game {
             let list = crate::inventory::sort_menu(mem)
                 .or_else(|| camp.as_ref().and_then(|c| crate::inventory::list(mem, c)));
             self.install_list(list, &mut next, &mut changed);
+            if next.page == Page::List && next.mode == crate::journal::MODE {
+                next.shortcuts = crate::journal::shortcuts(mem).unwrap_or_default();
+            }
             if next.page == Page::Camp {
                 let selection = camp.as_ref().and_then(|c| c.fusion.as_ref());
                 if selection.is_some_and(|s| s.message) {
@@ -595,7 +598,7 @@ impl Game {
                             .as_ref()
                             .is_some_and(|l| l.main_partner != Some(self.view.row))
                 }
-                crate::database::PARTNER_SKILLS => return false,
+                crate::database::PARTNER_SKILLS | crate::journal::MODE => return false,
                 _ => {}
             }
         }

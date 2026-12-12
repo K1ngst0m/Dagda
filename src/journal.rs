@@ -4,7 +4,7 @@ use crate::{
     game::{word, words},
     inventory::{Entry, List},
 };
-use zakuro_core::memory::Memory;
+use zakuro_core::{memory::Memory, services::hid::PadState as Pad};
 pub const MODE: u8 = 100;
 fn name(m: &Memory, id: u16) -> Option<String> {
     for slot in [0x1b, 0x1c] {
@@ -34,7 +34,8 @@ pub fn read(m: &Memory) -> Option<List> {
     if total > max || selected >= total {
         return None;
     }
-    let start = selected.saturating_sub(1).min(total.saturating_sub(4));
+    // Keep all four click targets stable while the pad moves to a row.
+    let start = selected / 4 * 4;
     let mut entries = vec![];
     let base = m.plain_read32(0x57f69c)?.checked_add(0x57f8)?;
     for i in start..total.min(start + 4) {
@@ -45,17 +46,10 @@ pub fn read(m: &Memory) -> Option<List> {
         } else {
             0
         };
-        let detail = if flags & 8 != 0 {
-            "Done"
-        } else if flags & 2 != 0 {
-            "NEW   Active"
-        } else {
-            "Active"
-        };
         entries.push(Entry {
             id,
             name,
-            detail: detail.into(),
+            detail: status(flags).into(),
             icon: None,
         });
     }
@@ -71,7 +65,69 @@ pub fn read(m: &Memory) -> Option<List> {
         start: start as u16,
         total: total as u16,
         row: (selected - start) as u8,
-        ready: word(&q, 4) == 2 || !main,
+        ready: word(&q, 4) == 2,
         ..Default::default()
     })
+}
+
+// A thank-you letter has separate received and read bits. The active
+// bit (2) remains set after the player has visited an open quest.
+fn status(flags: u32) -> &'static str {
+    if flags & 0x18_0000 == 0x08_0000 {
+        "Thanks"
+    } else if flags & 8 != 0 {
+        "Done"
+    } else if flags & 0x20 != 0 {
+        "NEW"
+    } else {
+        "Active"
+    }
+}
+
+pub fn shortcuts(m: &Memory) -> Option<u16> {
+    let p = m.plain_read32(0x57f0c8)?;
+    let slots = words::<60>(m, p.checked_add(0x5ac)?)?;
+    if slots[52] != 1 || slots[55] != 0 {
+        return None;
+    }
+    let page = match word(&slots, 0) {
+        0x300015 => 1,
+        0x2e0015 => 2,
+        0x540015 => 3,
+        0x2f0015 => 4,
+        _ => 0,
+    };
+    Some(
+        page | (u16::from(word(&slots, 12) == 0xb0003) << 3)
+            | (u16::from(word(&slots, 16) == 0x20002) << 4),
+    )
+}
+
+pub fn buttons(mask: u16) -> impl Iterator<Item = (i32, i32, i32, Pad, &'static str)> {
+    let label = ["", "Brief", "Info", "Thanks", "Note"]
+        .get(usize::from(mask & 7))
+        .copied()
+        .unwrap_or("");
+    [
+        (!label.is_empty()).then_some((925, 665, 140, Pad::L, label)),
+        (!label.is_empty()).then_some((1090, 665, 140, Pad::R, label)),
+        (mask & 8 != 0).then_some((925, 695, 140, Pad::X, "Sort")),
+        (mask & 16 != 0).then_some((1090, 695, 140, Pad::B, "Back")),
+    ]
+    .into_iter()
+    .flatten()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn quest_and_message_read_states_are_independent() {
+        assert_eq!(status(0x23), "NEW");
+        assert_eq!(status(3), "Active");
+        assert_eq!(status(0x28_001d), "Thanks");
+        assert_eq!(status(0x38_001d), "Done");
+        assert_eq!(status(0x51d), "Done");
+        assert_eq!(buttons(16).map(|b| b.3).collect::<Vec<_>>(), [Pad::B]);
+    }
 }

@@ -94,7 +94,7 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
             79,
         )
     } else if view.page == Page::List && view.mode == crate::journal::MODE {
-        (36, 619, 498, 40)
+        (36, 619, 420, 40)
     } else if view.page == Page::List && view.mode == 108 {
         (100, 167, 270, 297)
     } else if view.page == Page::Camp {
@@ -273,8 +273,18 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
             let i = (((x - l as f32) / w as f32) as u8) * 2 + ((y - t as f32) / h as f32) as u8;
             return (i < view.count).then_some(Intent::Row(i));
         }
-        return ((1046.0..1250.0).contains(&x) && (614.0..708.0).contains(&y))
-            .then_some(Intent::Back);
+        return crate::journal::buttons(view.shortcuts)
+            .find(|&(left, top, width, _, _)| {
+                (left as f32..(left + width) as f32).contains(&x)
+                    && ((top - 23) as f32..(top + 7) as f32).contains(&y)
+            })
+            .map(|(_, _, _, key, _)| {
+                if key == Pad::B {
+                    Intent::Back
+                } else {
+                    Intent::Shortcut(key)
+                }
+            });
     }
     if view.choice.is_none() && view.page == Page::List && crate::database::is_page(view.mode) {
         let actions = crate::database::actions(view.mode);
@@ -703,6 +713,28 @@ mod tests {
             Some(Intent::Shortcut(Pad::R))
         ));
         assert!(matches!(hit_test(v, (1050., 460.)), Some(Intent::Row(1))));
+    }
+    #[test]
+    fn journal_obeys_live_tab_and_sort_permissions() {
+        let mut v = View {
+            page: Page::List,
+            mode: crate::journal::MODE,
+            shortcuts: 27,
+            count: 4,
+            ready: true,
+            ..Default::default()
+        };
+        for (x, y, key) in [
+            (960., 663., Pad::L),
+            (1180., 663., Pad::R),
+            (980., 690., Pad::X),
+        ] {
+            assert!(matches!(hit_test(v,(x,y)),Some(Intent::Shortcut(k)) if k==key));
+            assert!(hit_test(View { shortcuts: 16, ..v }, (x, y)).is_none());
+        }
+        v.shortcuts = 16;
+        assert!(matches!(hit_test(v, (1180., 690.)), Some(Intent::Back)));
+        assert!(matches!(hit_test(v, (720., 684.)), Some(Intent::Row(3))));
     }
     #[test]
     fn battle_shortcuts_respect_auto_and_analyze_availability() {
