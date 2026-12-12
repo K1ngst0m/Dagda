@@ -63,42 +63,55 @@ impl Ui {
             self.active = false;
             return;
         }
-        let mut y = 26;
-        for (i, unit) in b.party.iter().enumerate() {
-            if let Some(u) = unit {
-                self.vitals(23, y, u, active && b.actor as usize == i);
-                self.impact(u, y, b.impacts[i]);
-                y += 86;
-            }
+        for (x, y, key, label) in crate::battle::actions(game.view) {
+            let w = crate::battle::KEY_WIDTH;
+            self.shade(x, y, w - 1, 47, BG, 222);
+            self.rect(x, y, w - 1, 1, RULE);
+            self.hint(x + 4, y + 32, w - 9, key, label, true);
         }
-        if let Some(u) = &b.partner {
-            self.shade(23, y, 271, 59, BG, 209);
-            self.label(35, y + 23, 18., AQUA, true, "Partner", 104);
-            self.label(142, y + 23, 21., LIGHT, true, &u.name, 144);
-            let hp = self.motion.value(u.id, 0, u.hp).min(u.max_hp as f32);
-            self.shade(40, y + 37, 172, 8, BG, 240);
-            self.rect(
-                40,
-                y + 37,
-                (172. * hp / u.max_hp.max(1) as f32).round() as i32,
-                8,
-                0xfbbe62,
-            );
-            self.label(
-                231,
-                y + 48,
-                19.,
-                if u.hp == 0 { 0xff564f } else { LIGHT },
-                true,
-                &if u.hp == 0 {
-                    "KO".into()
-                } else {
-                    u.hp.to_string()
-                },
-                56,
-            );
-            if b.impacts[4] != 0 {
-                self.impact(u, y, b.impacts[4]);
+        // Effects and Analyze use the full scene for statistics. Leave
+        // the party's original stats and the enemy portrait unobscured.
+        if b.mode == 2 {
+            return;
+        }
+        if b.mode != 6 {
+            let mut y = 26;
+            for (i, unit) in b.party.iter().enumerate() {
+                if let Some(u) = unit {
+                    self.vitals(23, y, u, active && b.actor as usize == i);
+                    self.impact(u, y, b.impacts[i]);
+                    y += 86;
+                }
+            }
+            if let Some(u) = &b.partner {
+                self.shade(23, y, 271, 59, BG, 209);
+                self.label(35, y + 23, 18., AQUA, true, "Partner", 104);
+                self.label(142, y + 23, 21., LIGHT, true, &u.name, 144);
+                let hp = self.motion.value(u.id, 0, u.hp).min(u.max_hp as f32);
+                self.shade(40, y + 37, 172, 8, BG, 240);
+                self.rect(
+                    40,
+                    y + 37,
+                    (172. * hp / u.max_hp.max(1) as f32).round() as i32,
+                    8,
+                    0xfbbe62,
+                );
+                self.label(
+                    231,
+                    y + 48,
+                    19.,
+                    if u.hp == 0 { 0xff564f } else { LIGHT },
+                    true,
+                    &if u.hp == 0 {
+                        "KO".into()
+                    } else {
+                        u.hp.to_string()
+                    },
+                    56,
+                );
+                if b.impacts[4] != 0 {
+                    self.impact(u, y, b.impacts[4]);
+                }
             }
         }
         if !active {
@@ -107,6 +120,8 @@ impl Ui {
         let (x, t, w, h) = crate::controls::geometry(game.view);
         let heading = match b.mode {
             1 => "COMMAND",
+            4 => "STATUS",
+            6 => "ANALYZE",
             19 | 22 | 34 | 45 => "TARGET",
             10 => "ITEM",
             12 => "TALK",
@@ -115,7 +130,17 @@ impl Ui {
         self.panel(x - 9, t - 41, w + 18, h * b.rows.len() as i32 + 47);
         self.rect(x - 9, t - 41, w + 18, 2, CYAN);
         self.label(x + 10, t - 12, 19., CYAN, true, heading, 115);
-        if let Some(name) = b.skill.as_deref().or_else(|| {
+        if b.mode == 6 {
+            self.label(
+                x + 151,
+                t - 12,
+                21.,
+                AQUA,
+                true,
+                &format!("{} / {}", b.row + 1, b.rows.len()),
+                130,
+            );
+        } else if let Some(name) = b.skill.as_deref().or_else(|| {
             b.party
                 .get(b.actor as usize)
                 .and_then(|u| u.as_ref())
@@ -135,14 +160,19 @@ impl Ui {
                 self.rect(x - 6, y, 3, h - 3, LIGHT);
             }
             let cost = current && b.cost > 0;
+            let icon = b.icons.get(i).copied().flatten();
+            if let Some(code) = icon {
+                self.element(code, x + 32, y + (h - 28) / 2, 25);
+            }
+            let inset = if icon.is_some() { 65 } else { 39 };
             self.label(
-                x + 39,
+                x + inset,
                 y + h / 2 + 6,
                 24.,
                 if current { CYAN } else { LIGHT },
                 true,
                 line,
-                w - if cost { 129 } else { 48 },
+                w - inset - if cost { 90 } else { 9 },
             );
             if cost {
                 self.label(
@@ -156,7 +186,9 @@ impl Ui {
                 );
             }
         }
-        if b.mode != 19 {
+        if b.mode == 6 {
+            self.floating_help(641, t + h * b.rows.len() as i32 + 14, 410, &game.help);
+        } else if b.mode != 19 {
             self.help(&game.help);
             self.footer(true, true);
         }

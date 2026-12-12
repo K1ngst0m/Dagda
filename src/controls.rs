@@ -71,7 +71,9 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
         (640 - w * count / 2, 509, w, 111)
     } else if view.page == Page::Battle {
         let h = 46.min(500 / (view.count as i32).max(1));
-        if view.mode == 19 {
+        if view.mode == 6 {
+            (644, 136, 318, 36)
+        } else if view.mode == 19 {
             (330, 69, 335, h)
         } else {
             (925, 615 - h * view.count as i32, 317, h)
@@ -85,6 +87,18 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
         return None;
     }
     let (x, y) = point;
+    if view.page == Page::Battle && view.choice.is_none() {
+        for (l, t, key, _) in crate::battle::actions(view) {
+            if (l as f32..(l + crate::battle::KEY_WIDTH) as f32).contains(&x)
+                && (t as f32..(t + 47) as f32).contains(&y)
+            {
+                return Some(Intent::Shortcut(key));
+            }
+        }
+        if view.count == 0 {
+            return None;
+        }
+    }
     if view.page == Page::Dialogue && view.choice.is_none() {
         use crate::dialogue::*;
         let pos = x - left(view.mode) as f32;
@@ -235,7 +249,7 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
     }
     if view.choice.is_none()
         && view.page != Page::Difficulty
-        && !(view.page == Page::Battle && view.mode == 19)
+        && !(view.page == Page::Battle && matches!(view.mode, 6 | 19))
         && (632.0..707.0).contains(&y)
         && (860.0..1250.0).contains(&x)
     {
@@ -350,7 +364,7 @@ impl Navigation {
                             && ((v.page == Page::List && v.mode == 108)
                                 || v.page == Page::Camp
                                 || (v.page == Page::Battle
-                                    && matches!(v.mode, 1 | 19 | 22 | 34 | 45))),
+                                    && matches!(v.mode, 1 | 6 | 19 | 22 | 34 | 45))),
                         forward,
                     ) {
                         (true, true) => Pad::RIGHT,
@@ -381,6 +395,40 @@ impl Navigation {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn battle_shortcuts_respect_auto_and_analyze_availability() {
+        let mut view = View {
+            page: Page::Battle,
+            mode: 30,
+            ready: true,
+            battle_keys: 1,
+            ..Default::default()
+        };
+        assert!(matches!(
+            hit_test(view, (105., 483.)),
+            Some(Intent::Shortcut(Pad::R))
+        ));
+        view.battle_keys = 32;
+        assert!(matches!(
+            hit_test(view, (105., 483.)),
+            Some(Intent::Shortcut(Pad::B))
+        ));
+        assert!(hit_test(view, (1090., 664.)).is_none());
+        view.mode = 8;
+        view.count = 6;
+        view.battle_keys = 7;
+        assert!(matches!(
+            hit_test(view, (205., 578.)),
+            Some(Intent::Shortcut(Pad::Y))
+        ));
+        view.battle_keys = 5;
+        assert!(matches!(
+            hit_test(view, (205., 578.)),
+            Some(Intent::Shortcut(Pad::X))
+        ));
+        view.choice = Some(0);
+        assert!(hit_test(view, (205., 578.)).is_none());
+    }
     #[test]
     fn fusion_zoom_and_tab_actions_follow_the_visible_grid() {
         let mut view = View {

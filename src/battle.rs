@@ -4,7 +4,111 @@ use crate::{
     game::{word, words},
 };
 use serde::Serialize;
-use zakuro_core::memory::Memory;
+use zakuro_core::{memory::Memory, services::hid::PadState as Pad};
+
+// The help controller publishes the actual available actions. Auto is
+// available before the first turn, even when there is no command cursor.
+pub fn shortcuts(m: &Memory) -> Option<u8> {
+    let help = m.plain_read32(0x57f0c8)?;
+    let slots = words::<60>(m, help.checked_add(0x5ac)?)?;
+    Some(decode(&slots))
+}
+fn decode(slots: &[u8; 60]) -> u8 {
+    if slots[52] != 1 || slots[55] != 0 {
+        return 0;
+    }
+    let mut mask = 0;
+    for (i, &(slot, code, _, _)) in COMMANDS.iter().enumerate() {
+        if word(slots, slot * 4) == code {
+            mask |= 1 << i;
+        }
+    }
+    mask
+}
+const COMMANDS: [(usize, u32, Pad, &str); 6] = [
+    (1, 0x50006, Pad::R, "Auto"),
+    (2, 0x40004, Pad::Y, "Analyze"),
+    (3, 0x30003, Pad::X, "Effects"),
+    (0, 0x190005, Pad::L, "Profile"),
+    (1, 0x150006, Pad::R, "Skill"),
+    (4, 0x20002, Pad::B, "Back"),
+];
+pub const KEY_WIDTH: i32 = 150;
+pub fn actions(v: crate::game::View) -> impl Iterator<Item = (i32, i32, Pad, &'static str)> {
+    let base = match v.mode {
+        6 => 415,
+        2 => 485,
+        _ => 25,
+    };
+    let y = if matches!(v.mode, 2 | 6) {
+        660
+    } else if v.count == 0 {
+        463
+    } else {
+        559
+    };
+    COMMANDS
+        .into_iter()
+        .enumerate()
+        .filter(move |(i, (_, _, key, _))| {
+            v.battle_keys & (1 << i) != 0 && (*key != Pad::B || v.count == 0 || v.mode == 6)
+        })
+        .enumerate()
+        .map(move |(i, (_, (_, _, k, label)))| (base + i as i32 * KEY_WIDTH, y, k, label))
+}
+
+// The enemy's skill and profile records are populated even when they
+// are hidden. Mirror the status controller's collection test (0x26264c),
+// including variants sharing a compendium entry.
+fn known_enemy(m: &Memory, id: u16) -> Option<bool> {
+    if id == 0 || id > 0x500 {
+        return Some(false);
+    }
+    let r = crate::inventory::find(m, 0, 1, 0, id)?;
+    if m.plain_read32(r + 0x14)? & 0x10000 == 0 {
+        return Some(false);
+    }
+    let save = m.plain_read32(0x57f69c)?;
+    let related = words::<8>(m, r + 0x80)?;
+    let ids = [id, half(&related, 0), half(&related, 2), half(&related, 4)];
+    for n in ids {
+        if (1..=0x500).contains(&n)
+            && m.plain_read32(save.checked_add(0x5f20 + u32::from(n) * 80)?)? & 0x20000 != 0
+        {
+            return Some(true);
+        }
+    }
+    Some(false)
+}
+pub fn analysis_tab(m: &Memory) -> Option<crate::inventory::List> {
+    let status = m.plain_read32(0x588fe8)?;
+    let key = m.plain_read32(status.checked_add(0x598)?)?;
+    let tab = (key >> 16) as u16;
+    if !matches!(tab, 3 | 5) {
+        return None;
+    }
+    let state = m.plain_read32(0x588fd4)?;
+    let field = m.plain_read32(state.checked_add(0x2014)?)? >> 24;
+    let id = m.plain_read32(state.checked_add(0x1390)?)? as u16;
+    if matches!(field, 14 | 16) || (field == 7 && !known_enemy(m, id).unwrap_or(false)) {
+        use crate::database::{grid, PROFILE, SKILLS};
+        let mut list = if tab == 5 {
+            grid(PROFILE, "Profile", 1, 0, 0)
+        } else {
+            let total = m.plain_read32(status.checked_add(0x608)?)?.clamp(1, 8);
+            let row = m.plain_read32(status.checked_add(0x60c)?)?.min(total - 1);
+            grid(SKILLS, "Skills", total, 0, row)
+        };
+        list.entries = (0..list.total)
+            .map(|_| crate::inventory::Entry {
+                name: "???".into(),
+                ..Default::default()
+            })
+            .collect();
+        return Some(list);
+    }
+    crate::database::status_tab(m, status, tab)
+}
 
 #[derive(Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Unit {
@@ -107,6 +211,7 @@ pub struct Battle {
     pub partner: Option<Unit>,
     pub impacts: [i32; 5],
     pub rows: Vec<String>,
+    pub icons: Vec<Option<u8>>,
     pub row: u8,
     pub cost: u32,
     pub skill: Option<String>,
@@ -179,9 +284,15 @@ impl Battle {
         // The target party cursor lies beyond the fourth list, at +0x424.
         let cmd = words::<{ 0x3dc + 0x48 + 4 }>(m, ptr.checked_add(0x3800)?)?;
         let slots = words::<12>(m, ptr.checked_add(0x4210)?)?;
-        let actor = word(&cmd, 0x90) as usize;
+        // During an ambush the actor is -1 until our first opportunity
+        // to act. Slots and damage effects are already valid at that point.
+        let actor = match word(&cmd, 0x90) {
+            u32::MAX => u8::MAX as usize,
+            n @ 0..=4 => n as usize,
+            _ => return None,
+        };
         let mode = u8::try_from(word(&cmd, 0x7c)).ok()?;
-        if actor > 4 || mode > 80 {
+        if mode > 80 {
             return None;
         }
         let party = std::array::from_fn(|i| unit(m, root, half(&slots, i * 2) as i16));
@@ -194,7 +305,7 @@ impl Battle {
         b.read_effects(m, root);
         // The fifth actor is the partner. The command object keeps this
         // index throughout the subsequent enemy phase, with no input grid.
-        if actor == 4 {
+        if actor >= 4 {
             return Some(b);
         }
         let list = &cmd[0xbc + actor * 100..];
@@ -222,11 +333,28 @@ impl Battle {
                 };
                 b.rows = entries.iter().map(|s| s.to_string()).collect();
             }
+            4 => {
+                // The Enemy / Demon picker reuses the game's sort list.
+                if let Some(picker) = crate::inventory::sort_menu(m) {
+                    b.row = picker.row;
+                    b.rows = picker.entries.into_iter().map(|e| e.name).collect();
+                }
+            }
             8 => {
                 b.rows = skills();
                 b.row = selected as u8;
                 if b.rows.len() != skill_count as usize {
                     b.rows.clear()
+                } else if let Some(u) = &b.party[actor] {
+                    b.icons.push(Some(7));
+                    if b.rows.len() == u.skills.len() + 2 {
+                        b.icons.push(Some(9));
+                    }
+                    b.icons.extend(
+                        u.skills
+                            .iter()
+                            .map(|&id| crate::inventory::skill_icon(m, id)),
+                    );
                 }
                 b.cost = (m.plain_read32(ptr.checked_add(0x3c9c)?)? as i32)
                     .saturating_neg()
@@ -246,6 +374,7 @@ impl Battle {
                     let addr = ptr.checked_add(0x3ca8 + i * 2)?;
                     let id = half(&words::<4>(m, addr & !3)?, (addr & 2) as usize);
                     let row = crate::inventory::item(m, id)?;
+                    b.icons.push(row.icon);
                     b.rows.push(format!("{}     {}", row.name, row.detail));
                 }
             }
@@ -273,7 +402,9 @@ impl Battle {
                     })
                     .collect();
             }
-            19 => {
+            6 | 19 => {
+                // Analyze and attack targeting publish the same array of
+                // live opponents, including the one highlighted target.
                 let count = m.plain_read32(ptr.checked_add(0x4850)?)?;
                 let mut active = None;
                 if (1..=12).contains(&count) {
@@ -292,7 +423,7 @@ impl Battle {
                 } else {
                     b.rows.clear()
                 }
-                if word(list, 0x48) == 0 {
+                if mode == 19 && word(list, 0x48) == 0 {
                     b.skill = skills().get(selected as usize).cloned();
                 }
             }
@@ -322,6 +453,20 @@ impl Battle {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn action_slots_follow_ambush_auto_and_analyze() {
+        let mut b = [0u8; 60];
+        b[52] = 1;
+        b[4..8].copy_from_slice(&[6, 0, 5, 0]);
+        assert_eq!(super::decode(&b), 1);
+        b[4..8].fill(0);
+        b[16..20].copy_from_slice(&[2, 0, 2, 0]);
+        assert_eq!(super::decode(&b), 32);
+        b[..8].copy_from_slice(&[5, 0, 25, 0, 6, 0, 21, 0]);
+        assert_eq!(super::decode(&b), 56);
+        b[55] = 1;
+        assert_eq!(super::decode(&b), 0);
+    }
     #[test]
     fn signed_display_values_include_overkill_and_overheal() {
         assert_eq!(super::impact(44, 0, 52), -52);

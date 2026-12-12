@@ -255,7 +255,7 @@ pub fn list(m: &Memory, camp: &crate::menu::Camp) -> Option<List> {
 fn keyed(m: &Memory, slot: u32, id: u16) -> Option<u32> {
     find(m, slot, 0, 32, id)
 }
-fn find(m: &Memory, slot: u32, section: u32, at: u32, id: u16) -> Option<u32> {
+pub(crate) fn find(m: &Memory, slot: u32, section: u32, at: u32, id: u16) -> Option<u32> {
     let t = table(m, slot, section)?;
     if t.stride < at + 2 {
         return None;

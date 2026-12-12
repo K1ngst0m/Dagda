@@ -65,6 +65,7 @@ pub struct View {
     pub count: u8,
     pub choice: Option<u8>,
     pub ready: bool,
+    pub battle_keys: u8,
     pub mode: u8,
     pub epoch: u64,
     pub revision: u64,
@@ -261,7 +262,8 @@ impl Game {
                 next.row = b.row;
                 next.count = b.rows.len() as u8;
                 next.mode = b.mode;
-                next.ready = !b.rows.is_empty();
+                next.battle_keys = crate::battle::shortcuts(mem).unwrap_or_default();
+                next.ready = b.visible() && (!b.rows.is_empty() || next.battle_keys != 0);
             }
         } else if recent(self.seen_camp) && self.seen_camp >= self.seen_field {
             next.page = Page::Camp;
@@ -296,6 +298,10 @@ impl Game {
             }
             changed |= map != self.map;
             self.map = map;
+        }
+        if next.page == Page::Battle && next.mode == 6 {
+            let tab = crate::battle::analysis_tab(mem);
+            self.install_list(tab, &mut next, &mut changed);
         }
         if next.page == Page::Camp {
             let camp = crate::menu::camp(mem);
