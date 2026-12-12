@@ -16,6 +16,7 @@ mod mods;
 mod name;
 mod preferences;
 mod projection;
+mod region;
 mod results;
 mod saves;
 #[cfg(debug_assertions)]
@@ -316,7 +317,7 @@ fn run() -> Result<()> {
                 && observer.view.choice.is_none()
                 && replay.is_none()
             {
-                toggle = host.map_input(observer.map.as_ref().is_some_and(|m| m.open));
+                toggle = host.map_input(observer.map.as_ref());
             }
             input = host.input;
         }

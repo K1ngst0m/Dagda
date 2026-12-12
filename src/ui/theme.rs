@@ -2,6 +2,9 @@ use super::*;
 use tiny_skia::IntRect;
 impl Ui {
     pub fn prepare(&mut self, game: &Game, title: &zakuro_fs::Title) {
+        if let Some(m) = game.map.as_ref().filter(|m| m.world.is_some()) {
+            self.art.world(title, m.id);
+        }
         if let Some(c) = game.camp.as_ref().filter(|_| game.view.page == Page::Camp) {
             for p in &c.pairs {
                 for id in p.portraits {
@@ -43,11 +46,25 @@ impl Ui {
             return;
         };
         let [l, t, w, h] = crop;
+        let (flip_x, flip_y) = (
+            key == "map" && w & 0x8000 != 0,
+            key == "map" && h & 0x8000 != 0,
+        );
+        let w = if flip_x { w & 0x7fff } else { w };
+        let h = if flip_y { h & 0x7fff } else { h };
         let Some(mut piece) =
             IntRect::from_xywh(l, t, w as u32, h as u32).and_then(|r| sheet.clone_rect(r))
         else {
             return;
         };
+        if flip_y {
+            piece.pixels_mut().reverse();
+        }
+        if flip_x != flip_y {
+            for row in piece.pixels_mut().chunks_exact_mut(w as usize) {
+                row.reverse();
+            }
+        }
         if tint != 0xffffff {
             for c in piece.pixels_mut() {
                 let m = |v: u8, s: u32| (v as u32 * ((tint >> s) & 255) / 255) as u8;

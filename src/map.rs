@@ -123,6 +123,7 @@ pub struct Room {
 }
 #[derive(Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Marker {
+    pub index: u8,
     pub cat: u8,
     pub kind: u16,
     pub sprite: Option<(i32, i32, i32, i32)>,
@@ -131,6 +132,7 @@ pub struct Marker {
 }
 #[derive(Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Map {
+    pub world: Option<crate::region::Region>,
     pub open: bool,
     pub pan: (i32, i32),
     pub close: bool,
@@ -177,14 +179,29 @@ impl Map {
         let alt = flags & 255 != 0;
         let goal = flags & 0xff0000 != 0;
         let offset = if alt { 0x3c } else { 12 };
-        let id = word(&owner, offset);
+        let display = word(&owner, 40);
+        let is_region = (101..=103).contains(&display);
+        let offset = if is_region { 0x30 } else { offset };
+        let id = if is_region {
+            display
+        } else {
+            word(&owner, offset)
+        };
         let section = word(&owner, offset + 4);
         let cat = word(&owner, offset + 8) as u8;
+        let world = if is_region {
+            Some(crate::region::Region::read(m, id)?)
+        } else {
+            None
+        };
         let close =
             m.plain_read32(m.plain_read32(0x57f69c)?.checked_add(0x4c00)?)? >> 16 & 255 == 6;
         let floor = m.plain_read32(base + 0x64)? as i8;
         let home = m.plain_read32(base + 0x20510)? as i8;
-        if !(1..100).contains(&id) || section > 255 || (!alt && !goal && word(&owner, 40) != id) {
+        if (!is_region && !(1..100).contains(&id))
+            || section > 255
+            || (!alt && !goal && word(&owner, 40) != id)
+        {
             return None;
         }
         let heading = float(&owner, 24)?.rem_euclid(360);
@@ -200,7 +217,11 @@ impl Map {
         let mut explored = BTreeSet::new();
         let room_count = m.plain_read32(base + 0x84f4)?;
         let marker_count = m.plain_read32(base + 0x7b8c)?;
-        let cells = m.plain_read32(base + 0x204f8)?;
+        let cells = if is_region {
+            0
+        } else {
+            m.plain_read32(base + 0x204f8)?
+        };
         if room_count > 24 || marker_count > 256 || cells > 2048 {
             return None;
         }
@@ -241,8 +262,18 @@ impl Map {
             }
             markers.push(Marker {
                 cat: r[4],
+                index: r[5],
                 kind,
-                sprite: region(m, 11, kind),
+                // Keep the logical kind for tint, goal and name lookup. The live
+                // sprite can change when the player switches scale or layer.
+                sprite: region(
+                    m,
+                    11,
+                    match half(&r, 54) {
+                        n @ 7000..=7199 => n,
+                        _ => kind,
+                    },
+                ),
                 x,
                 y,
             });
@@ -256,7 +287,16 @@ impl Map {
             let data = words::<8>(m, addr + 12)?;
             explored.insert(((state >> 16) as u8, float(&data, 0)?, float(&data, 4)?));
         }
+        let (x, y) = if is_region && goal {
+            markers
+                .iter()
+                .find(|m| m.kind == 7122)
+                .map_or((x, y), |p| (p.x, p.y))
+        } else {
+            (x, y)
+        };
         Some(Self {
+            world,
             id,
             section,
             open: m.plain_read32(0x5f15fc + 0x20)? & 0xff00 != 0
@@ -279,6 +319,17 @@ impl Map {
         })
     }
     pub fn name(&self, m: &Memory) -> String {
+        if let Some(world) = &self.world {
+            if self.goal {
+                if let Some(m) = self.markers.iter().find(|p| p.kind == 7122) {
+                    let name = world.name(m.cat, m.index, m.kind);
+                    if !name.is_empty() {
+                        return name.to_owned();
+                    }
+                }
+            }
+            return place(m, self.id as u16, self.section as u16);
+        }
         let mut section = self.section;
         if !self.rooms.iter().any(|r| r.cat == self.cat) {
             if let (Some(room), Some(t)) = (

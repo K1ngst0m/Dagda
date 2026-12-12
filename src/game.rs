@@ -273,6 +273,7 @@ impl Game {
                 if self.map.as_ref().is_none_or(|last| {
                     last.id != info.id
                         || last.section != info.section
+                        || last.goal != info.goal
                         || last.floor != info.floor
                         || last.rooms != info.rooms
                 }) {

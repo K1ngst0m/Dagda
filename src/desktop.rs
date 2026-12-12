@@ -168,18 +168,28 @@ impl Desktop {
                 .find_map(|id| c.open(id).ok())
         });
     }
-    pub fn map_input(&mut self, open: bool) -> bool {
+    pub fn map_input(&mut self, map: Option<&crate::map::Map>) -> bool {
         if !self.clicked {
             return self.toggle_map;
         }
         let Some((x, y)) = self.pointer else {
             return self.toggle_map;
         };
-        if !open {
+        let Some(map) = map else {
+            return false;
+        };
+        if !map.open {
             return self.toggle_map || (988.0..1252.0).contains(&x) && (78.0..352.0).contains(&y);
+        }
+        if map.world.is_some() && (735.0..891.0).contains(&x) && (65.0..105.0).contains(&y) {
+            self.mouse_pulse = (Pad::R, 3);
+            self.input.buttons |= Pad::R;
         }
         if (192.0..1086.0).contains(&x) && (588.0..648.0).contains(&y) {
             let i = ((x - 192.0) / 149.0) as usize;
+            if i < 2 && map.world.is_some() {
+                return self.toggle_map;
+            }
             let key = [Pad::UP, Pad::DOWN, Pad::Y, Pad::X, Pad::A, Pad::B][i.min(5)];
             self.mouse_pulse = (key, 3);
             self.input.buttons |= key;

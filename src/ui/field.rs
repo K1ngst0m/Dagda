@@ -1,5 +1,6 @@
 use super::*;
 use crate::map::{Atlas, Map, Room};
+use zakuro_core::services::hid::PadState as Pad;
 
 #[derive(Clone, Copy)]
 struct Plane {
@@ -71,7 +72,33 @@ impl Ui {
             return;
         };
         let big = map.open;
-        let view = if big {
+        let view = if let Some(region) = map.world.as_ref().filter(|_| big) {
+            // Keep a discovered tile in reach even at the limits of stick
+            // travel. The original pan and recenter state remain untouched.
+            let (mut cx, mut cy) = (map.x - map.pan.0, map.y - map.pan.1);
+            if let Some((tx, ty)) = region
+                .visible
+                .iter()
+                .map(|(x, y)| (x + 32, y + 32))
+                .min_by_key(|(x, y)| {
+                    let dx = (x - cx).abs().saturating_sub(186).max(0);
+                    let dy = (y - cy).abs().saturating_sub(81).max(0);
+                    dx + dy
+                })
+            {
+                cx = cx.clamp(tx - 186, tx + 186);
+                cy = cy.clamp(ty - 81, ty + 81);
+            }
+            Plane {
+                l: 192,
+                t: 110,
+                w: 896,
+                h: 478,
+                cx,
+                cy,
+                zoom: 2.,
+            }
+        } else if big {
             let (x0, y0, x1, y1) = bounds(map);
             let same_floor = map.floor == map.home;
             let fit = (844. / (x1 - x0) as f32)
@@ -103,7 +130,7 @@ impl Ui {
                 h: 192,
                 cx: map.x,
                 cy: map.y,
-                zoom: 1.22,
+                zoom: if map.world.is_some() { 1. } else { 1.22 },
             }
         };
         let Plane { l, t, w, h, .. } = view;
@@ -133,10 +160,45 @@ impl Ui {
                 self.terrain(map, room, atlas, view);
             }
         }
-        let radius = if big { 10 } else { 7 };
+        if let Some(world) = &map.world {
+            if let Some(key) = assets::region_key(map.id) {
+                for &(tx, ty) in &world.visible {
+                    let (ax, ay) = view.screen(tx, ty);
+                    let (bx, by) = view.screen(tx + 64, ty + 64);
+                    let z = view.zoom as i32;
+                    let left = ax.max(l);
+                    let up = ay.max(t);
+                    let width = bx.min(l + w) - left;
+                    let height = by.min(t + h) - up;
+                    if width >= z && height >= z {
+                        self.art(
+                            key,
+                            [
+                                tx + (left - ax) / z,
+                                ty + (up - ay) / z,
+                                width / z,
+                                height / z,
+                            ],
+                            [left, up, width, height],
+                            0xffffff,
+                            1.,
+                        );
+                    }
+                }
+            }
+        }
+        let radius = if big { 11 } else { 8 };
         for marker in &map.markers {
             let (x, y) = view.screen(marker.x, marker.y);
-            let r = if marker.kind == 7018 { 3 } else { radius };
+            if map.goal && marker.kind == 7122 {
+                continue;
+            }
+            let r = match marker.kind {
+                7108 => 6,
+                7104 => 4,
+                7018 => radius + 1,
+                _ => radius,
+            };
             if !view.contains(x, y, r + 2) {
                 continue;
             }
@@ -145,17 +207,59 @@ impl Ui {
                 self.shade(x - r - 1, y - r - 1, size + 2, size + 2, BG, 218);
                 self.art(
                     "map",
-                    [u, v, w & 0x7fff, h & 0x7fff],
+                    [u, v, w, h],
                     [x - r, y - r, size, size],
-                    if marker.kind == 7018 {
-                        0xffd171
-                    } else if marker.cat == map.cat || map.floor != map.home {
-                        0xf1ffff
-                    } else {
-                        0x80b2bd
+                    match marker.kind {
+                        7001..=7005 => 0x39baff,
+                        7015 | 7108 => 0x54e294,
+                        7006..=7018 => 0xffce2a,
+                        7130 => 0xe9344f,
+                        _ => 0xffffff,
                     },
                     1.,
                 );
+            }
+        }
+        if let Some(region) = map.world.as_ref().filter(|r| r.names && big) {
+            let mut occupied = vec![];
+            for mark in &map.markers {
+                let (x, y) = view.screen(mark.x, mark.y);
+                let radius = if mark.kind == 7122 { 22 } else { 12 };
+                occupied.push((x - radius, y - radius, x + radius, y + radius));
+            }
+            for mark in &map.markers {
+                if mark.kind == 7122 {
+                    continue;
+                }
+                let name = region.name(mark.cat, mark.index, mark.kind);
+                let (x, y) = view.screen(mark.x, mark.y);
+                if !view.contains(x, y, 12) || name.is_empty() {
+                    continue;
+                }
+                let width = (name.chars().count() as i32 * 13 + 18).clamp(68, 224);
+                let left = x - width / 2;
+                let Some((left, top)) = [
+                    (left, y - 45),
+                    (left, y + 16),
+                    (x + 16, y - 14),
+                    (x - width - 16, y - 14),
+                    (left, y - 54),
+                    (left, y + 25),
+                ]
+                .into_iter()
+                .map(|(lx, ty)| (lx.clamp(l, l + w - width), ty))
+                .find(|&(x, y)| {
+                    y >= t
+                        && y + 29 <= t + h
+                        && !occupied
+                            .iter()
+                            .any(|&(a, b, c, d)| x < c && x + width > a && y < d && y + 29 > b)
+                }) else {
+                    continue;
+                };
+                occupied.push((left, top, left + width, top + 29));
+                self.shade(left, top, width, 29, BG, 214);
+                self.center(left + 3, top + 21, width - 6, 21., LIGHT, name);
             }
         }
         let (x, y) = view.screen(map.x, map.y);
@@ -195,6 +299,7 @@ impl Ui {
                 AQUA,
                 true,
                 &match map.floor {
+                    _ if map.world.is_some() => "Tokyo".into(),
                     0 => "Ground".into(),
                     n if n < 0 => format!("B{}F", -(n as i16)),
                     n => format!("{}F", n),
@@ -208,38 +313,58 @@ impl Ui {
                 0xffffff,
                 1.,
             );
-            for (i, (u, v, caption)) in [
-                (30, 286, "Up"),
-                (30, 406, "Down"),
-                (0, 286, "Y   Position"),
-                (0, 406, "X   Goal"),
-                (if map.close { 30 } else { 0 }, 256, "A   Zoom"),
-                (30, 376, "B   Close"),
+            if map.world.is_some() {
+                self.hint(l + w - 353, t - 16, 154, Pad::R, "Names", true);
+            }
+            for (i, (u, v, key, caption)) in [
+                (30, 286, Pad::UP, "Up"),
+                (30, 406, Pad::DOWN, "Down"),
+                (0, 286, Pad::Y, "Position"),
+                (0, 406, Pad::X, "Goal"),
+                (
+                    if map.close { 30 } else { 0 },
+                    256,
+                    Pad::A,
+                    if map.world.is_some() {
+                        "Switch"
+                    } else {
+                        "Zoom"
+                    },
+                ),
+                (30, 376, Pad::B, "Close"),
             ]
             .into_iter()
             .enumerate()
             {
+                if let Some(region) = map.world.as_ref().filter(|_| i < 2) {
+                    if i == 0 {
+                        self.label(l + 12, t + h + 36, 22., AQUA, true, "Layer", 100);
+                        for j in 0..3 {
+                            self.shade(
+                                l + 107 + 50 * j,
+                                t + h + 23,
+                                44,
+                                11,
+                                if region.layer == j as u8 { AQUA } else { MUTED },
+                                230,
+                            );
+                        }
+                    }
+                    continue;
+                }
                 let left = l + 149 * i as i32;
                 self.art(
                     "mapper",
                     [u, v, 30, 30],
-                    [left, t + h + 7, 43, 43],
+                    [left, t + h + 10, 37, 37],
                     0xffffff,
                     1.,
                 );
-                self.label(left + 47, t + h + 36, 20., LIGHT, true, caption, 100);
+                self.hint(left + 38, t + h + 36, 109, key, caption, true);
             }
         } else {
             self.label(l + 8, t + h + 24, 19., AQUA, true, "M    Map", 110);
-            self.label(
-                l + w - 119,
-                t + h + 24,
-                19.,
-                LIGHT,
-                true,
-                "Tab    Camp",
-                115,
-            );
+            self.hint(l + w - 119, t + h + 24, 114, Pad::Y, "Camp", true);
         }
     }
 }

@@ -98,6 +98,16 @@ impl Art {
             portraits: HashMap::new(),
         }
     }
+    pub fn world(&mut self, t: &Title, id: u32) {
+        let Some(key) = region_key(id) else { return };
+        if !self.sheets.contains_key(key) {
+            if let Some(img) =
+                read(t, &format!("tex/stex/mapnavi/{key}.stex")).and_then(|d| stex(&d))
+            {
+                self.sheets.insert(key, img);
+            }
+        }
+    }
     pub fn portrait(&mut self, t: &Title, id: u16) {
         if self.portraits.contains_key(&id) {
             return;
@@ -323,5 +333,14 @@ impl BitmapFont {
         }
         canvas.draw_pixmap(0, 0, line.as_ref(), &paint, tf, None);
         true
+    }
+}
+
+pub fn region_key(id: u32) -> Option<&'static str> {
+    match id {
+        101 => Some("big_map001"),
+        102 => Some("big_map002"),
+        103 => Some("big_map003"),
+        _ => None,
     }
 }
