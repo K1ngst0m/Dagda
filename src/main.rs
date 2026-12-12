@@ -422,6 +422,7 @@ fn play(options: &mut Options) -> Result<Option<(preferences::Restart, preferenc
                 }
             }
             nav.apply(&observer, &mut input, frame);
+            nav.title_services(&mut observer, &mut input);
             let field = observer.view.page == game::Page::Field && observer.view.choice.is_none();
             map_actions.update(field, toggle, &mut input.buttons);
         }

@@ -10,6 +10,7 @@ pub enum Intent {
 }
 #[derive(Default)]
 pub struct Navigation {
+    release_title: bool,
     target: Option<(u64, u8)>,
     pulse: Option<(u64, Pad, u64)>,
     next: u64,
@@ -111,6 +112,10 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
         return None;
     }
     let (x, y) = point;
+    if view.page == Page::Offline {
+        return ((508.0..772.0).contains(&x) && (413.0..472.0).contains(&y))
+            .then_some(Intent::Back);
+    }
     if matches!(view.page, Page::Battle | Page::Units)
         && view.mode < crate::fusion::FIRST
         && (view.choice.is_none() || view.page == Page::Battle && view.mode == 29)
@@ -365,6 +370,35 @@ impl Navigation {
         true
     }
 
+    // These two hardware workflows require a second cartridge or the
+    // handheld storefront. Keep their input local, including held buttons
+    // and the tail of a synthetic click. Console mode bypasses Navigation.
+    pub fn title_services(&mut self, game: &mut Game, input: &mut InputState) {
+        let v = game.view;
+        let held = input.buttons.intersects(Pad::A | Pad::B);
+        if self.release_title {
+            self.release_title = held;
+            *input = InputState::default();
+            return;
+        }
+        if v.page == Page::Offline {
+            if held {
+                game.title_notice = None;
+                self.release_title = true;
+            }
+            *input = InputState::default();
+        } else if v.page == Page::Title
+            && v.choice.is_none()
+            && matches!(v.row, 3 | 4)
+            && input.buttons.contains(Pad::A)
+        {
+            if v.ready {
+                game.title_notice = Some(v.row);
+            }
+            self.release_title = true;
+            *input = InputState::default();
+        }
+    }
     pub fn type_name(&mut self, game: &Game, s: &str) {
         let Some(name) = game.name.as_ref() else {
             return;
@@ -466,6 +500,49 @@ impl Navigation {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn title_services_capture_clicks_and_wait_for_release() {
+        for row in [3, 4] {
+            let mut nav = Navigation::default();
+            let mut g = Game::default();
+            g.view = View {
+                page: Page::Title,
+                row,
+                ready: true,
+                count: 5,
+                ..Default::default()
+            };
+            assert!(nav.command(&g, g.view, Intent::Row(row), 1));
+            for tick in 1..=5 {
+                let mut input = InputState::default();
+                nav.apply(&g, &mut input, tick);
+                nav.title_services(&mut g, &mut input);
+                assert!(input.buttons.is_empty());
+                assert_eq!(g.title_notice, Some(row));
+                g.view.page = Page::Offline;
+            }
+            assert!(hit_test(g.view, (123., 415.)).is_none());
+            assert!(matches!(hit_test(g.view, (613., 436.)), Some(Intent::Back)));
+            for _ in 0..8 {
+                let mut input = InputState {
+                    buttons: Pad::A,
+                    ..Default::default()
+                };
+                nav.title_services(&mut g, &mut input);
+                assert!(input.buttons.is_empty());
+                assert_eq!(g.title_notice, None);
+                g.view.page = Page::Title;
+            }
+            nav.title_services(&mut g, &mut InputState::default());
+            g.view.row = 1;
+            let mut load = InputState {
+                buttons: Pad::A,
+                ..Default::default()
+            };
+            nav.title_services(&mut g, &mut load);
+            assert!(load.buttons.contains(Pad::A));
+        }
+    }
     #[test]
     fn quest_and_story_actions_follow_their_visible_bounds() {
         let mut v = View {

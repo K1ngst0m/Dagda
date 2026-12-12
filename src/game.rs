@@ -47,6 +47,7 @@ pub enum Page {
     Stats,
     Dialogue,
     Title,
+    Offline,
     Load,
     Save,
     Field,
@@ -72,6 +73,7 @@ pub struct View {
 }
 #[derive(Default)]
 pub struct Game {
+    pub title_notice: Option<u8>,
     pub name: Option<crate::name::Form>,
     pub(crate) save_ptr: u32,
     pub(crate) seen_title: u64,
@@ -467,6 +469,16 @@ impl Game {
             .flatten();
         changed |= results != self.results;
         self.results = results;
+        if let Some(row) = self.title_notice {
+            if next.page == Page::Title && next.choice.is_none() && next.row == row {
+                next.page = Page::Offline;
+                next.count = 1;
+                next.mode = row;
+                next.row = 0;
+            } else {
+                self.title_notice = None;
+            }
+        }
         let modal_changed =
             self.choices.as_ref().map(|c| &c.lines) != choices.as_ref().map(|c| &c.lines);
         changed |= self.choices != choices;

@@ -1,6 +1,6 @@
 # SMT IV Apocalypse
 
-Development preview for the USA v2 game. Supply your decrypted .3ds or .cci file. No game data is included. The single-screen UI is still being developed. A complete playthrough has yet to be verified. Keep a separate copy of your saves.
+Development preview for the USA v2 game. Supply your decrypted .3ds or .cci file. No game data is included. The single-screen UI is still being developed. The title menu explains the unavailable 3DS shop and original SMT IV cartridge transfer. A complete playthrough has yet to be verified. Keep a separate copy of your saves.
 
 Launch the program and choose your game, or run `smt4a --game PATH`. The file picker remembers a verified game in `game.toml`. To change it use F1 → Restart game → Choose another game file. Passing a path on the command line overrides the remembered file for this session. Use `--verify` to check the game and any enabled packages. F1 or left stick opens PC settings and remapping. Hold F2 to see the scene beneath a menu. WASD moves, arrows navigate, Enter confirms, Esc cancels, Tab opens Camp, I uses X, Q/E use L/R, F starts, R selects and M or the right stick button opens Mapper once unlocked. Click a row to select it and again to confirm. Use the arrows to change floors, WASD to pan, Enter to zoom, I for the goal, Tab for your position and Esc to return. You can also click the minimap and its controls. F9 mutes, F11 toggles fullscreen and left Shift fast-forwards. Controller support uses SDL. A Vulkan-capable driver is recommended.
 

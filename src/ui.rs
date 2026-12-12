@@ -264,6 +264,29 @@ impl Ui {
             );
         }
     }
+    fn offline(&mut self, row: u8) {
+        use zakuro_core::services::hid::PadState as Pad;
+        let (title, reason, detail) = if row == 3 {
+            (
+                "Add-On Content",
+                "The Nintendo 3DS shop is unavailable in this port.",
+                "The base game is playable offline.",
+            )
+        } else {
+            (
+                "Import SMTIV Save",
+                "SMT IV save bonuses require the original 3DS transfer.",
+                "This port cannot read a second Game Card.",
+            )
+        };
+        self.panel(226, 220, 828, 276);
+        self.rect(227, 220, 826, 3, AQUA);
+        self.center(246, 273, 788, 36., AQUA, title);
+        self.center(246, 333, 788, 27., LIGHT, reason);
+        self.center(246, 374, 788, 24., PALE, detail);
+        self.cursor(508, 413, 264, 59);
+        self.hint(553, 451, 168, Pad::B, "Back", true);
+    }
     fn slots(&mut self, game: &Game, hover: Option<u8>) {
         let view = game.view;
         if game.choices.is_some() || matches!(view.mode, 10 | 11 | 21) {
@@ -806,6 +829,7 @@ impl Ui {
             Page::Audio | Page::Difficulty => self.settings(game, hover),
             Page::Battle => self.battle(game, hover),
             Page::Title => self.title(game, hover),
+            Page::Offline => self.offline(game.view.mode),
             Page::Field if game.choices.is_none() => self.field(game),
             Page::Load | Page::Save => self.slots(game, hover),
             Page::Camp
