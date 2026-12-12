@@ -9,6 +9,20 @@ pub(super) struct Hints {
     labels: [String; ACTIONS.len()],
 }
 impl Ui {
+    pub(super) fn action_footer(&mut self, game: &Game) {
+        self.footer(
+            crate::actions::enabled(game.view, Pad::B),
+            crate::actions::enabled(game.view, Pad::A),
+        );
+    }
+    pub(super) fn action_bar(&mut self, game: &Game) {
+        for (x, y, key, label) in crate::actions::actions(game.view) {
+            let w = crate::actions::KEY_WIDTH;
+            self.shade(x, y, w - 1, 47, BG, 222);
+            self.rect(x, y, w - 1, 1, RULE);
+            self.hint(x + 4, y + 32, w - 9, key, label, true);
+        }
+    }
     pub fn input_source(&mut self, menu: &Menu, pad: bool) {
         let stamp = Some((menu.revision, pad));
         if self.hints.stamp == stamp {

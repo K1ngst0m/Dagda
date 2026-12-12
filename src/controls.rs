@@ -87,9 +87,12 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
         return None;
     }
     let (x, y) = point;
-    if view.page == Page::Battle && view.choice.is_none() {
-        for (l, t, key, _) in crate::battle::actions(view) {
-            if (l as f32..(l + crate::battle::KEY_WIDTH) as f32).contains(&x)
+    if matches!(view.page, Page::Battle | Page::Units)
+        && view.mode < crate::fusion::FIRST
+        && view.choice.is_none()
+    {
+        for (l, t, key, _) in crate::actions::actions(view) {
+            if (l as f32..(l + crate::actions::KEY_WIDTH) as f32).contains(&x)
                 && (t as f32..(t + 47) as f32).contains(&y)
             {
                 return Some(Intent::Shortcut(key));
@@ -97,6 +100,17 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
         }
         if view.count == 0 {
             return None;
+        }
+        if (632.0..707.0).contains(&y) && (860.0..1250.0).contains(&x) {
+            if matches!(view.page, Page::Battle) && matches!(view.mode, 6 | 19) {
+                return None;
+            }
+            let (btn, intent) = if x > 1050. {
+                (Pad::A, Intent::Confirm)
+            } else {
+                (Pad::B, Intent::Back)
+            };
+            return crate::actions::enabled(view, btn).then_some(intent);
         }
     }
     if view.page == Page::Dialogue && view.choice.is_none() {
@@ -401,14 +415,14 @@ mod tests {
             page: Page::Battle,
             mode: 30,
             ready: true,
-            battle_keys: 1,
+            shortcuts: 1,
             ..Default::default()
         };
         assert!(matches!(
             hit_test(view, (105., 483.)),
             Some(Intent::Shortcut(Pad::R))
         ));
-        view.battle_keys = 32;
+        view.shortcuts = 32;
         assert!(matches!(
             hit_test(view, (105., 483.)),
             Some(Intent::Shortcut(Pad::B))
@@ -416,12 +430,12 @@ mod tests {
         assert!(hit_test(view, (1090., 664.)).is_none());
         view.mode = 8;
         view.count = 6;
-        view.battle_keys = 7;
+        view.shortcuts = 7;
         assert!(matches!(
             hit_test(view, (205., 578.)),
             Some(Intent::Shortcut(Pad::Y))
         ));
-        view.battle_keys = 5;
+        view.shortcuts = 5;
         assert!(matches!(
             hit_test(view, (205., 578.)),
             Some(Intent::Shortcut(Pad::X))

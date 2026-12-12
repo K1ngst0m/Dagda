@@ -65,7 +65,7 @@ pub struct View {
     pub count: u8,
     pub choice: Option<u8>,
     pub ready: bool,
-    pub battle_keys: u8,
+    pub shortcuts: u16,
     pub mode: u8,
     pub epoch: u64,
     pub revision: u64,
@@ -262,8 +262,7 @@ impl Game {
                 next.row = b.row;
                 next.count = b.rows.len() as u8;
                 next.mode = b.mode;
-                next.battle_keys = crate::battle::shortcuts(mem).unwrap_or_default();
-                next.ready = b.visible() && (!b.rows.is_empty() || next.battle_keys != 0);
+                next.ready = b.visible() && !b.rows.is_empty();
             }
         } else if recent(self.seen_camp) && self.seen_camp >= self.seen_field {
             next.page = Page::Camp;
@@ -351,7 +350,11 @@ impl Game {
                 next.row = row;
                 next.count = count;
                 next.ready = true;
-                next.mode = 26;
+                next.mode = if self.battle.as_ref().is_some_and(|b| b.mode == 7) {
+                    4
+                } else {
+                    26
+                };
             }
         }
         // L/R temporarily routes input to Status without closing the unit grid.
@@ -370,6 +373,15 @@ impl Game {
             }
         }
         if matches!(next.page, Page::Units | Page::Battle) {
+            if next.mode < crate::fusion::FIRST {
+                next.shortcuts = crate::actions::read(mem).unwrap_or_default();
+                if next.page == Page::Battle
+                    && next.shortcuts != 0
+                    && self.battle.as_ref().is_some_and(|b| b.visible())
+                {
+                    next.ready = true;
+                }
+            }
             let help = crate::menu::help(mem);
             changed |= self.help != help;
             self.help = help;

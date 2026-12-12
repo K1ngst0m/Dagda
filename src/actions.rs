@@ -1,0 +1,90 @@
+//! Buttons advertised by the guest and their matching host hit regions.
+use crate::game::{word, words, Page, View};
+use zakuro_core::{memory::Memory, services::hid::PadState as Pad};
+// The help controller publishes the actual available actions. Auto is
+// available before the first turn, even when there is no command cursor.
+pub fn read(m: &Memory) -> Option<u16> {
+    let help = m.plain_read32(0x57f0c8)?;
+    let slots = words::<60>(m, help.checked_add(0x5ac)?)?;
+    Some(decode(&slots))
+}
+fn decode(slots: &[u8; 60]) -> u16 {
+    if slots[52] != 1 || slots[55] != 0 {
+        return 0;
+    }
+    let mut mask = 0;
+    for (i, &(slot, code, _, _)) in COMMANDS.iter().enumerate() {
+        if word(slots, slot * 4) == code {
+            mask |= 1 << i;
+        }
+    }
+    mask
+}
+const COMMANDS: [(usize, u32, Pad, &str); 10] = [
+    (1, 0x50006, Pad::R, "Auto"),
+    (2, 0x40004, Pad::Y, "Analyze"),
+    (3, 0x30003, Pad::X, "Effects"),
+    (0, 0x190005, Pad::L, "Profile"),
+    (1, 0x150006, Pad::R, "Skill"),
+    (4, 0x20002, Pad::B, "Back"),
+    (0, 0x160005, Pad::L, "Equip"),
+    (2, 0x70004, Pad::Y, "Zoom"),
+    (3, 0xb0003, Pad::X, "Sort"),
+    (5, 0x10001, Pad::A, "OK"),
+];
+pub const KEY_WIDTH: i32 = 150;
+pub fn enabled(v: View, key: Pad) -> bool {
+    COMMANDS
+        .iter()
+        .enumerate()
+        .any(|(i, (_, _, k, _))| v.shortcuts & (1 << i) != 0 && *k == key)
+}
+pub fn actions(v: View) -> impl Iterator<Item = (i32, i32, Pad, &'static str)> {
+    let units = v.page == Page::Units;
+    let base = if units {
+        612
+    } else {
+        match v.mode {
+            6 => 415,
+            2 => 485,
+            _ => 25,
+        }
+    };
+    let y = if units {
+        568
+    } else if matches!(v.mode, 2 | 6) {
+        660
+    } else if v.count == 0 {
+        463
+    } else {
+        559
+    };
+    [0usize, 1, 2, 3, 6, 4, 7, 8, 5, 9]
+        .into_iter()
+        .filter_map(move |i| {
+            let (_, _, key, label) = COMMANDS[i];
+            let inline =
+                key != Pad::A && (key != Pad::B || (!units && (v.count == 0 || v.mode == 6)));
+            (v.shortcuts & (1 << i) != 0 && inline).then_some((key, label))
+        })
+        .enumerate()
+        .map(move |(i, (k, label))| (base + i as i32 * KEY_WIDTH, y, k, label))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn action_slots_follow_ambush_auto_and_analyze() {
+        let mut b = [0u8; 60];
+        b[52] = 1;
+        b[4..8].copy_from_slice(&[6, 0, 5, 0]);
+        assert_eq!(super::decode(&b), 1);
+        b[4..8].fill(0);
+        b[16..20].copy_from_slice(&[2, 0, 2, 0]);
+        assert_eq!(super::decode(&b), 32);
+        b[..8].copy_from_slice(&[5, 0, 25, 0, 6, 0, 21, 0]);
+        assert_eq!(super::decode(&b), 56);
+        b[55] = 1;
+        assert_eq!(super::decode(&b), 0);
+    }
+}

@@ -63,12 +63,7 @@ impl Ui {
             self.active = false;
             return;
         }
-        for (x, y, key, label) in crate::battle::actions(game.view) {
-            let w = crate::battle::KEY_WIDTH;
-            self.shade(x, y, w - 1, 47, BG, 222);
-            self.rect(x, y, w - 1, 1, RULE);
-            self.hint(x + 4, y + 32, w - 9, key, label, true);
-        }
+        self.action_bar(game);
         // Effects and Analyze use the full scene for statistics. Leave
         // the party's original stats and the enemy portrait unobscured.
         if b.mode == 2 {
@@ -190,7 +185,7 @@ impl Ui {
             self.floating_help(641, t + h * b.rows.len() as i32 + 14, 410, &game.help);
         } else if b.mode != 19 {
             self.help(&game.help);
-            self.footer(true, true);
+            self.action_footer(game);
         }
     }
 }

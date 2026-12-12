@@ -441,7 +441,8 @@ impl Ui {
             return;
         }
         let (x, t, w, h) = crate::controls::geometry(game.view);
-        let title = match if game.view.mode == 26 { 26 } else { c.group } {
+        let targeting = game.view.page == Page::Units;
+        let title = match if targeting { game.view.mode } else { c.group } {
             26 => "Swap",
             2 => "Skill",
             3 => "Item",
@@ -456,9 +457,10 @@ impl Ui {
             12 | 13 => "DDS",
             _ => "Camp",
         };
-        self.panel(550, 24, 180, 61);
-        self.center(550, 65, 180, 32., AQUA, title);
-        let targeting = game.view.page == Page::Units;
+        if !targeting {
+            self.panel(550, 24, 180, 61);
+            self.center(550, 65, 180, 32., AQUA, title);
+        }
         let first = if targeting {
             (game.view.row.saturating_sub(4) / 8 * 8) as usize
         } else {
@@ -487,7 +489,15 @@ impl Ui {
                         21.,
                         AQUA,
                         true,
-                        if i == 0 { "Party" } else { "Stock" },
+                        if i == 0 {
+                            if game.view.mode == 26 {
+                                "Swap"
+                            } else {
+                                "Party"
+                            }
+                        } else {
+                            "Stock"
+                        },
                         330,
                     );
                 }
@@ -508,6 +518,15 @@ impl Ui {
                     self.face(u.portrait, left + 3, top + 1, 37);
                     self.label(left + 43, top + 24, 21., LIGHT, true, &u.name, 112);
                     self.gauges(left + 10, top + 34, 143, u);
+                    if i >= 4 && game.roster.iter().take(4).flatten().any(|a| a.id == u.id) {
+                        self.art(
+                            "party",
+                            [4, 42, 36, 16],
+                            [left + 1, top + 12, 42, 19],
+                            0xffffff,
+                            1.,
+                        );
+                    }
                 } else {
                     self.center(left, top + 46, 159, 20., MUTED, "Empty");
                 }
@@ -568,8 +587,9 @@ impl Ui {
             }
         }
         if targeting {
+            self.action_bar(game);
             self.help(&game.help);
-            self.footer(true, true);
+            self.action_footer(game);
             return;
         }
         self.art(

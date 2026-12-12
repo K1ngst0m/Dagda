@@ -4,58 +4,7 @@ use crate::{
     game::{word, words},
 };
 use serde::Serialize;
-use zakuro_core::{memory::Memory, services::hid::PadState as Pad};
-
-// The help controller publishes the actual available actions. Auto is
-// available before the first turn, even when there is no command cursor.
-pub fn shortcuts(m: &Memory) -> Option<u8> {
-    let help = m.plain_read32(0x57f0c8)?;
-    let slots = words::<60>(m, help.checked_add(0x5ac)?)?;
-    Some(decode(&slots))
-}
-fn decode(slots: &[u8; 60]) -> u8 {
-    if slots[52] != 1 || slots[55] != 0 {
-        return 0;
-    }
-    let mut mask = 0;
-    for (i, &(slot, code, _, _)) in COMMANDS.iter().enumerate() {
-        if word(slots, slot * 4) == code {
-            mask |= 1 << i;
-        }
-    }
-    mask
-}
-const COMMANDS: [(usize, u32, Pad, &str); 6] = [
-    (1, 0x50006, Pad::R, "Auto"),
-    (2, 0x40004, Pad::Y, "Analyze"),
-    (3, 0x30003, Pad::X, "Effects"),
-    (0, 0x190005, Pad::L, "Profile"),
-    (1, 0x150006, Pad::R, "Skill"),
-    (4, 0x20002, Pad::B, "Back"),
-];
-pub const KEY_WIDTH: i32 = 150;
-pub fn actions(v: crate::game::View) -> impl Iterator<Item = (i32, i32, Pad, &'static str)> {
-    let base = match v.mode {
-        6 => 415,
-        2 => 485,
-        _ => 25,
-    };
-    let y = if matches!(v.mode, 2 | 6) {
-        660
-    } else if v.count == 0 {
-        463
-    } else {
-        559
-    };
-    COMMANDS
-        .into_iter()
-        .enumerate()
-        .filter(move |(i, (_, _, key, _))| {
-            v.battle_keys & (1 << i) != 0 && (*key != Pad::B || v.count == 0 || v.mode == 6)
-        })
-        .enumerate()
-        .map(move |(i, (_, (_, _, k, label)))| (base + i as i32 * KEY_WIDTH, y, k, label))
-}
+use zakuro_core::memory::Memory;
 
 // The enemy's skill and profile records are populated even when they
 // are hidden. Mirror the status controller's collection test (0x26264c),
@@ -453,20 +402,6 @@ impl Battle {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn action_slots_follow_ambush_auto_and_analyze() {
-        let mut b = [0u8; 60];
-        b[52] = 1;
-        b[4..8].copy_from_slice(&[6, 0, 5, 0]);
-        assert_eq!(super::decode(&b), 1);
-        b[4..8].fill(0);
-        b[16..20].copy_from_slice(&[2, 0, 2, 0]);
-        assert_eq!(super::decode(&b), 32);
-        b[..8].copy_from_slice(&[5, 0, 25, 0, 6, 0, 21, 0]);
-        assert_eq!(super::decode(&b), 56);
-        b[55] = 1;
-        assert_eq!(super::decode(&b), 0);
-    }
     #[test]
     fn signed_display_values_include_overkill_and_overheal() {
         assert_eq!(super::impact(44, 0, 52), -52);
