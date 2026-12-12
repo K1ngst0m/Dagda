@@ -334,8 +334,7 @@ fn play(options: &mut Options) -> Result<Option<(preferences::Restart, preferenc
                         && replay.is_none(),
                 );
                 host.menu.replaying = replay.is_some();
-                host.menu.busy = matches!(observer.view.page, game::Page::Save | game::Page::Load)
-                    && observer.view.mode != 4;
+                host.menu.busy = observer.file_busy;
                 if !host.poll(system.keyboard_request())? {
                     if let Some(restart) = host.menu.restart.take() {
                         if replay.is_none() {

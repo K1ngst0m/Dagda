@@ -524,7 +524,20 @@ impl Desktop {
                     | Event::Window {
                         win_event: WindowEvent::CloseRequested,
                         ..
-                    } => return Ok(false),
+                    } => {
+                        if !self.menu.busy {
+                            return Ok(false);
+                        }
+                        if !self.menu.open {
+                            self.menu.toggle();
+                        }
+                        self.menu.notice = "Resume to finish file access before quitting.".into();
+                        self.menu.touch();
+                        self.paused = false;
+                        self.neutral = true;
+                        self.mouse_pulse = Default::default();
+                        extra = Pad::empty();
+                    }
                     Event::Window {
                         win_event: WindowEvent::FocusLost,
                         ..
@@ -967,6 +980,21 @@ fn desktop_options_round_trip() -> crate::Result<()> {
     if host.pad.is_none() {
         virtual_pad_round_trip(&mut host)?;
     }
+    host.menu.busy = true;
+    queue.push_event(Event::Window {
+        timestamp: 0,
+        window_id: host.canvas.window().id(),
+        win_event: WindowEvent::CloseRequested,
+    })?;
+    queue.push_event(Event::Quit { timestamp: 0 })?;
+    assert!(host.poll(None)?);
+    assert!(host.menu.open && host.menu.notice.contains("Resume"));
+    key(Key::Return)?;
+    assert!(host.poll(None)?);
+    assert!(!host.menu.open);
+    host.menu.busy = false;
+    queue.push_event(Event::Quit { timestamp: 0 })?;
+    assert!(!host.poll(None)?);
     Ok(())
 }
 
