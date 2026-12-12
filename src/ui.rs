@@ -9,6 +9,7 @@ mod inventory;
 pub mod layout;
 mod name;
 mod preferences;
+mod results;
 mod settings;
 mod theme;
 mod whisper;
@@ -783,7 +784,13 @@ impl Ui {
         match game.view.page {
             Page::Name => self.name_form(game, hover),
             Page::Whisper => self.whisper(game, hover),
-            Page::Dialogue => self.dialogue(game.view.mode, hover),
+            Page::Dialogue => {
+                if let Some(summary) = &game.results {
+                    self.results(summary, game.view.mode, hover)
+                } else {
+                    self.dialogue(game.view.mode, hover)
+                }
+            }
             Page::List if game.choices.is_none() => self.inventory(game, hover),
             Page::Units => self.camp(game, hover),
             Page::Audio | Page::Difficulty => self.settings(game, hover),

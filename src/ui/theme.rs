@@ -20,6 +20,11 @@ impl Ui {
                 }
             }
         }
+        if let Some(crate::results::Summary::Stock(stock)) = &game.results {
+            for g in stock {
+                self.art.portrait(title, g.unit.portrait);
+            }
+        }
         if game.view.page == Page::Battle {
             if let Some(b) = &game.battle {
                 for unit in b.party.iter().flatten() {

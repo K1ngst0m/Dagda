@@ -10,7 +10,7 @@ pub const COMMANDS: [(Pad, &str); 4] = [
 ];
 pub const WIDTH: i32 = 157;
 pub fn left(mask: u8) -> i32 {
-    1260 - WIDTH * mask.count_ones() as i32
+    (if mask == 12 { 780 } else { 1260 }) - WIDTH * mask.count_ones() as i32
 }
 pub fn actions(mask: u8) -> impl Iterator<Item = (Pad, &'static str)> {
     COMMANDS

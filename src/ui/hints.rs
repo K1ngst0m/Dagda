@@ -57,7 +57,7 @@ impl Ui {
     pub(super) fn dialogue(&mut self, mode: u8, hover: Option<u8>) {
         use crate::dialogue::*;
         let origin = left(mode);
-        self.panel(origin - 9, 6, 1267 - origin, 49);
+        self.panel(origin - 9, 6, mode.count_ones() as i32 * WIDTH + 16, 49);
         for (i, (key, name)) in actions(mode).enumerate() {
             let x = origin + i as i32 * WIDTH;
             if i != 0 {

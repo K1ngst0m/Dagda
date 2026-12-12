@@ -11,6 +11,15 @@ pub const APPRAISE: u8 = 120;
 pub const BUY: u8 = 121;
 pub const NUMBER: u8 = 131;
 
+// In the dressing room the wallet is on the left. In Buy/Sell it is on
+// the right. Keep hit testing and the visible quantity buttons together.
+pub fn shift(mode: u8) -> i32 {
+    if fitting(mode) {
+        0
+    } else {
+        -85
+    }
+}
 pub fn fitting(mode: u8) -> bool {
     (BUY..BUY + 7).contains(&mode) || (NUMBER..NUMBER + 7).contains(&mode)
 }

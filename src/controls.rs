@@ -69,7 +69,7 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
     if view.page == Page::Dialogue && view.choice.is_none() {
         use crate::dialogue::*;
         let pos = x - left(view.mode) as f32;
-        if (6.0..55.0).contains(&y) && pos >= 0. && x < 1260. {
+        if (6.0..55.0).contains(&y) && pos >= 0. && pos < WIDTH as f32 * view.count as f32 {
             return Some(Intent::Row((pos / WIDTH as f32) as u8));
         }
         return None;
@@ -82,6 +82,11 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
         && view.page == Page::List
         && (crate::shop::APPRAISE..=139).contains(&view.mode)
     {
+        let x = if y < 93. {
+            x - crate::shop::shift(view.mode) as f32
+        } else {
+            x
+        };
         if crate::shop::choosing(view.mode) {
             return match (x, y) {
                 (465.0..540.0, 27.0..92.0) => Some(Intent::Shortcut(Pad::DOWN)),
@@ -328,7 +333,7 @@ mod tests {
             ..Default::default()
         };
         assert!(hit_test(v, (750., 500.)).is_none());
-        for (x, key) in [(502., Pad::DOWN), (801., Pad::UP)] {
+        for (x, key) in [(417., Pad::DOWN), (716., Pad::UP)] {
             let mut nav = Navigation::default();
             let mut game = Game::default();
             game.view = v;

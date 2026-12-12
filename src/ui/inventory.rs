@@ -8,17 +8,18 @@ impl Ui {
             ..Default::default()
         });
         let narrow = shop::fitting(list.mode);
+        let dx = shop::shift(list.mode);
         if let Some((n, max)) = list.quantity {
-            self.panel(462, 24, 389, 70);
-            self.center(465, 70, 75, 37., AQUA, "−");
-            self.center(540, 68, 234, 29., LIGHT, &format!("×{n}  /  {max}"));
-            self.center(774, 70, 72, 37., AQUA, "+");
+            self.panel(462 + dx, 24, 389, 70);
+            self.center(465 + dx, 70, 75, 37., AQUA, "−");
+            self.center(540 + dx, 68, 234, 29., LIGHT, &format!("×{n}  /  {max}"));
+            self.center(774 + dx, 70, 72, 37., AQUA, "+");
         } else if list.mode != shop::APPRAISE {
-            self.panel(462, 24, 389, 70);
+            self.panel(462 + dx, 24, 389, 70);
             use zakuro_core::services::hid::PadState as Pad;
-            self.hint(465, 67, 115, Pad::L, "Prev", true);
-            self.hint(580, 67, 142, Pad::X, "Sort", true);
-            self.hint(722, 67, 124, Pad::R, "Next", true);
+            self.hint(465 + dx, 67, 115, Pad::L, "Prev", true);
+            self.hint(580 + dx, 67, 142, Pad::X, "Sort", true);
+            self.hint(722 + dx, 67, 124, Pad::R, "Next", true);
         }
         self.panel(
             x - 12,
@@ -83,7 +84,7 @@ impl Ui {
             self.panel(23, 652, 810, 66);
             self.label(43, 694, 23., LIGHT, false, &list.help.join("  "), 763);
         } else {
-            self.help(&list.help);
+            self.floating_help(46, 359, 538, &list.help);
         }
         self.footer(list.mode != shop::APPRAISE, list.ready);
     }
@@ -368,6 +369,22 @@ impl Ui {
         }
         self.help(&list.help);
         self.footer(true, game.view.ready)
+    }
+    pub(super) fn floating_help(&mut self, x: i32, y: i32, w: i32, lines: &[String]) {
+        if !lines.is_empty() {
+            self.panel(x, y, w, 79);
+            for (i, line) in lines.iter().take(2).enumerate() {
+                self.label(
+                    x + 18,
+                    y + 31 + i as i32 * 29,
+                    23.,
+                    if i == 0 { LIGHT } else { AQUA },
+                    false,
+                    line,
+                    w - 36,
+                );
+            }
+        }
     }
     pub(super) fn help(&mut self, lines: &[String]) {
         if !lines.is_empty() {

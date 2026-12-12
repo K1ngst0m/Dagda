@@ -49,7 +49,15 @@ impl Ui {
                 self.label(x + w - 78, top + 26, 21., PALE, true, &e.detail, 76);
             }
         }
-        self.help(&info.help);
+        if game.view.choice.is_some() {
+            return;
+        }
+        self.floating_help(
+            28,
+            (144 + info.slots[0].len() as i32 * 39).min(418),
+            650,
+            &info.help,
+        );
         self.footer(info.mode == 4, game.view.ready);
     }
 }
