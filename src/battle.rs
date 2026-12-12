@@ -104,6 +104,8 @@ pub struct Battle {
     pub mode: u8,
     pub actor: u8,
     pub party: [Option<Unit>; 4],
+    pub partner: Option<Unit>,
+    pub impacts: [i32; 5],
     pub rows: Vec<String>,
     pub row: u8,
     pub cost: u32,
@@ -111,7 +113,67 @@ pub struct Battle {
     pub offset: u16,
     pub total: u16,
 }
+// The battle controller retains pre-hit health separately from the save.
+// Its five effect slots include the partner. The displayed amount can
+// exceed remaining health on a lethal hit or the healing cap.
+fn impact(old: u16, new: u16, shown: u32) -> i32 {
+    if old == u16::MAX || !(1..=99999).contains(&shown) {
+        return 0;
+    }
+    match old.cmp(&new) {
+        std::cmp::Ordering::Greater => -(shown as i32),
+        std::cmp::Ordering::Less => shown as i32,
+        std::cmp::Ordering::Equal => 0,
+    }
+}
+fn partner(m: &Memory, save: u32, id: u16) -> Option<Unit> {
+    if id == 0 || id == u16::MAX {
+        return None;
+    }
+    for i in 0..12 {
+        let ptr = save.checked_add(0x1e68 + i * 0x134)?;
+        if u32::from(id) != m.plain_read32(ptr.checked_add(0x60)?)? >> 16 {
+            continue;
+        }
+        let s = words::<0x68>(m, ptr)?;
+        let max_hp = half(&s, 0x0e).max(half(&s, 0x1c));
+        if max_hp == 0 {
+            return None;
+        }
+        return Some(Unit {
+            name: demon_name(m, id)?,
+            id,
+            level: half(&s, 0x64),
+            hp: half(&s, 0x2a),
+            max_hp,
+            ..Default::default()
+        });
+    }
+    None
+}
 impl Battle {
+    pub fn visible(&self) -> bool {
+        !self.rows.is_empty()
+            || (self.party.iter().any(Option::is_some)
+                && matches!(self.mode, 1..=25 | 28..=32 | 34 | 41 | 45))
+    }
+    fn read_effects(&mut self, m: &Memory, save: u32) -> Option<()> {
+        let hud = m.plain_read32(0x57a9c8)?;
+        let fx = words::<0x158>(m, hud.checked_add(0x699c)?)?;
+        self.partner = partner(m, save, half(&fx, 0x154));
+        for (i, unit) in self
+            .party
+            .iter()
+            .chain(std::iter::once(&self.partner))
+            .enumerate()
+        {
+            if let Some(u) = unit.as_ref().filter(|_| fx[i] != 0) {
+                self.impacts[i] = impact(half(&fx, 0x11a + i * 2), u.hp, word(&fx, 12 + i * 4));
+            }
+        }
+        Some(())
+    }
+
     pub fn read(m: &Memory, ptr: u32) -> Option<Self> {
         let root = m.plain_read32(0x57f69c)?;
         // The target party cursor lies beyond the fourth list, at +0x424.
@@ -119,7 +181,7 @@ impl Battle {
         let slots = words::<12>(m, ptr.checked_add(0x4210)?)?;
         let actor = word(&cmd, 0x90) as usize;
         let mode = u8::try_from(word(&cmd, 0x7c)).ok()?;
-        if actor >= 4 || mode > 80 {
+        if actor > 4 || mode > 80 {
             return None;
         }
         let party = std::array::from_fn(|i| unit(m, root, half(&slots, i * 2) as i16));
@@ -129,6 +191,12 @@ impl Battle {
             party,
             ..Default::default()
         };
+        b.read_effects(m, root);
+        // The fifth actor is the partner. The command object keeps this
+        // index throughout the subsequent enemy phase, with no input grid.
+        if actor == 4 {
+            return Some(b);
+        }
         let list = &cmd[0xbc + actor * 100..];
         let grid = &cmd[0x24c..];
         let selected = word(grid, 0x20).saturating_add(word(grid, 0x24));
@@ -249,5 +317,16 @@ impl Battle {
             b.rows.clear();
         }
         Some(b)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn signed_display_values_include_overkill_and_overheal() {
+        assert_eq!(super::impact(44, 0, 52), -52);
+        assert_eq!(super::impact(87, 125, 60), 60);
+        assert_eq!(super::impact(87, 87, 60), 0);
+        assert_eq!(super::impact(u16::MAX, 1, 8), 0);
     }
 }

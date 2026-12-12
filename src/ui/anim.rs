@@ -17,6 +17,7 @@ pub struct Motion {
     live: bool,
     switching: bool,
     leaving: Option<u64>,
+    defeated: Option<u64>,
     bars: HashMap<u16, Bar>,
 }
 #[derive(Clone, Copy)]
@@ -55,11 +56,22 @@ impl Motion {
     pub fn tick(&mut self, game: &Game, now: u64, down: bool) {
         self.now = now;
         let v = game.view;
+        let was_defeated = self.defeated.is_some();
+        let defeated = v.page == Page::Battle
+            && v.choice.is_none()
+            && game.battle.as_ref().is_some_and(|b| {
+                b.party[0].is_some() && b.party.iter().flatten().all(|u| u.hp == 0)
+            });
+        if defeated {
+            self.defeated.get_or_insert(now);
+        } else {
+            self.defeated = None;
+        }
         let visible = v.choice.is_some()
             || match v.page {
                 Page::Hidden => false,
                 Page::Field => game.map.is_some(),
-                Page::Battle => game.battle.as_ref().is_some_and(|b| !b.rows.is_empty()),
+                Page::Battle => game.battle.as_ref().is_some_and(|b| b.visible()),
                 Page::Load | Page::Save => !matches!(v.mode, 10 | 11 | 21),
                 Page::Camp => game
                     .camp
@@ -76,7 +88,7 @@ impl Motion {
             || v.page != self.last.page
             || v.choice.is_some() != self.last.choice.is_some()
             || (v.mode != self.last.mode
-                && matches!(v.page, Page::Camp | Page::Battle | Page::Field | Page::List));
+                && matches!(v.page, Page::Camp | Page::Field | Page::List));
         if entering {
             self.switching = v.page == Page::Camp && self.last.page == Page::Camp && self.live;
             self.born = now;
@@ -95,7 +107,7 @@ impl Motion {
         } else if v.revision != self.last.revision {
             if v.page == Page::Battle {
                 if let Some(b) = &game.battle {
-                    for u in b.party.iter().flatten() {
+                    for u in b.party.iter().chain(std::iter::once(&b.partner)).flatten() {
                         self.update_unit(u);
                     }
                 }
@@ -105,8 +117,20 @@ impl Motion {
                 }
             }
         }
+        if self.defeated.is_none()
+            && self.last.page == Page::Battle
+            && self.leaving == Some(now)
+            && was_defeated
+        {
+            self.leaving = None;
+        }
         self.last = v;
         self.live = visible;
+    }
+    pub fn hit_progress(&self, id: u16) -> f32 {
+        self.bars
+            .get(&id)
+            .map_or(1., |b| eased(self.now.saturating_sub(b.start), 14))
     }
     pub fn value(&self, id: u16, i: usize, actual: u16) -> f32 {
         self.bars
@@ -155,6 +179,9 @@ impl Motion {
         self.leaving.is_some_and(|t| self.now - t < 6)
     }
     pub fn transform(&self) -> (f32, f32) {
+        if let Some(t) = self.defeated {
+            return (1. - eased((self.now - t).saturating_sub(190), 72), 0.);
+        }
         if let Some(t) = self.leaving {
             let p = eased(self.now - t + 1, 6);
             return (1. - p, p * 15.);
