@@ -351,11 +351,38 @@ pub fn help(m: &Memory) -> Vec<String> {
         .filter(|s| !s.is_empty())
         .collect()
 }
+// Summon parks the stock cursor while the party cursor is active.
+// Healing instead keeps a save-record index for the caster. Convert
+// both to the visible grid index using the live sorted stock order.
+pub fn source_slot(m: &Memory, mode: u8) -> Option<usize> {
+    let p = m.plain_read32(0x57f268)?;
+    let a = words::<0x44>(m, p)?;
+    match (mode, word(&a, 0x1c), word(&a, 0x24)) {
+        (4 | 26, 4, 8) => {
+            let (slot, _) = grid_cursor(m, p, 8, a[0x42] != 0)?;
+            (slot >= 4).then_some(slot as usize)
+        }
+        (2, 8, 21) => {
+            let caster = half(&a, 0x38);
+            let stock = words::<192>(m, p.checked_add(0xa80)?)?;
+            (caster < 24).then_some(())?;
+            stock
+                .chunks_exact(8)
+                .position(|s| half(s, 0) == caster)
+                .map(|i| i + 4)
+        }
+        _ => None,
+    }
+}
+
 pub fn panel_cursor(m: &Memory) -> Option<(u8, u8)> {
     let p = m.plain_read32(0x57f268)?;
     let a = words::<0x44>(m, p)?;
-    let alt = a[0x42] != 0;
-    let (at, base) = match word(&a, 0x1c) {
+    grid_cursor(m, p, word(&a, 0x1c), a[0x42] != 0)
+}
+
+fn grid_cursor(m: &Memory, p: u32, mode: u32, alt: bool) -> Option<(u8, u8)> {
+    let (at, base) = match mode {
         4 => (0xc24, 0),
         6 => (if alt { 0xcec } else { 0xc88 }, 4),
         8 => (if alt { 0xdb4 } else { 0xd50 }, 0),

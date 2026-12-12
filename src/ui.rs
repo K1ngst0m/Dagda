@@ -509,6 +509,28 @@ impl Ui {
                 let top = if row == 0 { 279 } else { 314 + row * 85 };
                 if i == 0 || i == 4 {
                     self.panel(603, top - 37, 649, 35);
+                    if i == 4 {
+                        if let Some(u) = game
+                            .unit_source
+                            .and_then(|index| game.roster.get(index))
+                            .and_then(Option::as_ref)
+                        {
+                            self.label(
+                                912,
+                                top - 11,
+                                19.,
+                                PALE,
+                                true,
+                                if game.view.mode == 2 {
+                                    "Caster"
+                                } else {
+                                    "Summon"
+                                },
+                                105,
+                            );
+                            self.label(1025, top - 11, 20., AQUA, true, &u.name, 208);
+                        }
+                    }
                     self.label(
                         620,
                         top - 11,
@@ -542,7 +564,29 @@ impl Ui {
                 }
                 if let Some(u) = slot {
                     self.face(u.portrait, left + 3, top + 1, 37);
-                    self.label(left + 43, top + 24, 21., LIGHT, true, &u.name, 112);
+                    let status_width = if u.ailments != 0 {
+                        self.condition(u, left + 133, top + 4);
+                        26
+                    } else {
+                        0
+                    };
+                    self.label(
+                        left + 43,
+                        top + 24,
+                        21.,
+                        LIGHT,
+                        true,
+                        &u.name,
+                        112 - status_width,
+                    );
+                    if game.unit_source == Some(index) {
+                        for y in [top, top + 78] {
+                            self.rect(left, y, 159, 2, AQUA);
+                        }
+                        for x in [left, left + 157] {
+                            self.rect(x, top, 2, 80, AQUA);
+                        }
+                    }
                     self.gauges(left + 10, top + 34, 143, u);
                     if i >= 4 && game.roster.iter().take(4).flatten().any(|a| a.id == u.id) {
                         self.art(
