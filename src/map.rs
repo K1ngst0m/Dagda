@@ -5,7 +5,7 @@ use crate::{
     game::{word, words},
 };
 use std::collections::BTreeSet;
-use zakuro_core::memory::Memory;
+use zakuro_core::{memory::Memory, services::hid::PadState as Pad};
 use zakuro_fs::Title;
 use zakuro_gpu::texture::{sample_texel, TextureFormat};
 
@@ -141,8 +141,91 @@ pub struct MapFeature {
     pub rect: [i32; 4],
     pub crop: [i32; 4],
 }
+// The field renderer remains active while collecting relics. The bottom
+// help slots switch to B/A and the exploration shortcuts must then go away.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub enum FieldKeys {
+    Walking,
+    World,
+    Confirm,
+    Off,
+}
+impl FieldKeys {
+    fn read(mem: &Memory) -> Option<Self> {
+        let base = mem.plain_read32(0x57f0c8)?;
+        let b = words::<60>(mem, base.checked_add(0x5ac)?)?;
+        if b[52] != 1 || b[55] != 0 {
+            return None;
+        }
+        Some(Self::decode(
+            word(&b, 8),
+            word(&b, 12),
+            word(&b, 16),
+            word(&b, 20),
+        ))
+    }
+    fn decode(y: u32, x: u32, b: u32, a: u32) -> Self {
+        match (y, x, b, a) {
+            (0x1e0004, 0x490003, 0x510002, 0x10001) => Self::Walking,
+            (0x1e0004, _, 0x510002, 0x10001) => Self::World,
+            (_, _, 0x20002, 0x10001) => Self::Confirm,
+            _ => Self::Off,
+        }
+    }
+    pub fn exploration(self) -> bool {
+        matches!(self, Self::Walking | Self::World)
+    }
+    pub fn corner(self) -> (i32, i32) {
+        // Relic totals occupy the right side until the player dismisses them.
+        if self == Self::Confirm {
+            (34, 62)
+        } else {
+            (994, 123)
+        }
+    }
+    pub fn slots(self) -> impl Iterator<Item = (i32, i32, Pad, &'static str)> {
+        let keys: &[(Pad, &str)] = match self {
+            Self::Walking => &[
+                (Pad::ZL, "Map"),
+                (Pad::Y, "Camp"),
+                (Pad::X, "Attack"),
+                (Pad::B, "Camera"),
+                (Pad::A, "OK"),
+            ],
+            Self::World => &[
+                (Pad::ZL, "Map"),
+                (Pad::Y, "Camp"),
+                (Pad::B, "Camera"),
+                (Pad::A, "OK"),
+            ],
+            Self::Confirm => &[(Pad::B, "Back"), (Pad::A, "OK")],
+            Self::Off => &[],
+        };
+        let (l, t) = self.corner();
+        keys.iter().enumerate().map(move |(i, &(key, label))| {
+            let (x, y) = if i < 2 {
+                (l + i as i32 * 126, t + 192)
+            } else {
+                (l + 252 - 126 * (keys.len() - i) as i32, t + 229)
+            };
+            (x, y, key, label)
+        })
+    }
+    pub fn hit(self, x: f32, y: f32) -> Option<Pad> {
+        if self.exploration() && (988.0..1252.0).contains(&x) && (78.0..315.0).contains(&y) {
+            return Some(Pad::ZL);
+        }
+        self.slots()
+            .find(|&(l, t, _, _)| {
+                (l as f32..(l + 126) as f32).contains(&x)
+                    && (t as f32..(t + 37) as f32).contains(&y)
+            })
+            .map(|(_, _, k, _)| k)
+    }
+}
 #[derive(Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Map {
+    pub keys: FieldKeys,
     pub world: Option<crate::region::Region>,
     pub open: bool,
     pub scanning: Option<(u8, bool)>,
@@ -411,6 +494,7 @@ impl Map {
         };
         Some(Self {
             scanning,
+            keys: FieldKeys::read(m).unwrap_or(FieldKeys::Off),
             world,
             id,
             section,
@@ -472,6 +556,19 @@ impl Map {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn field_clicks_switch_with_the_help_controller() {
+        let walk = FieldKeys::decode(0x1e0004, 0x490003, 0x510002, 0x10001);
+        let prompts = FieldKeys::decode(0, 0, 0x20002, 0x10001);
+        assert_eq!(walk.hit(1050., 330.), Some(Pad::ZL));
+        assert_eq!(walk.hit(1170., 330.), Some(Pad::Y));
+        assert_eq!(walk.hit(905., 370.), Some(Pad::X));
+        assert_eq!(FieldKeys::World.hit(905., 370.), None);
+        assert_eq!(prompts.hit(74., 263.), Some(Pad::B));
+        assert_eq!(prompts.hit(201., 263.), Some(Pad::A));
+        assert_eq!(prompts.hit(1100., 250.), None);
+        assert_eq!(prompts.hit(1170., 370.), None);
+    }
     #[test]
     fn lz_overlap_and_truncation() {
         assert_eq!(

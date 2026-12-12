@@ -169,7 +169,9 @@ impl Desktop {
         });
     }
     pub fn map_input(&mut self, map: Option<&crate::map::Map>) -> bool {
-        if map.is_some_and(|m| m.scanning.is_some()) {
+        if map.is_some_and(|m| {
+            m.scanning.is_some() || (!m.open && !m.keys.exploration() && !self.clicked)
+        }) {
             return false;
         }
         if !self.clicked {
@@ -182,14 +184,14 @@ impl Desktop {
             return false;
         };
         if !map.open {
-            if (988.0..1252.0).contains(&x) && (78.0..352.0).contains(&y) {
-                if x < 1120.0 || y < 315.0 {
+            if let Some(key) = map.keys.hit(x, y) {
+                if key == Pad::ZL {
                     return true;
                 }
-                self.mouse_pulse = (Pad::Y, 3);
-                self.input.buttons |= Pad::Y;
+                self.mouse_pulse = (key, 3);
+                self.input.buttons |= key;
             }
-            return self.toggle_map;
+            return self.toggle_map && map.keys.exploration();
         }
         if map.world.is_some() && (735.0..891.0).contains(&x) && (65.0..105.0).contains(&y) {
             self.mouse_pulse = (Pad::R, 3);

@@ -170,9 +170,10 @@ impl Ui {
                 },
             }
         } else {
+            let (l, t) = map.keys.corner();
             Plane {
-                l: 994,
-                t: 123,
+                l,
+                t,
                 w: 252,
                 h: 192,
                 cx: map.x,
@@ -448,8 +449,13 @@ impl Ui {
                 }
             }
         } else {
-            self.hint(l + 8, t + h + 24, 110, Pad::ZL, "Map", true);
-            self.hint(l + w - 119, t + h + 24, 114, Pad::Y, "Camp", true);
+            for (x, y, key, caption) in map.keys.slots() {
+                if y > t + h {
+                    self.shade(x, y, 125, 37, BG, 210);
+                    self.rect(x, y, 125, 1, RULE);
+                }
+                self.hint(x + 4, y + 25, 118, key, caption, true);
+            }
         }
     }
 }
