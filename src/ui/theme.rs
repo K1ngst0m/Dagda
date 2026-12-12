@@ -33,6 +33,9 @@ impl Ui {
                 && game.view.mode == crate::dialogue::BATTLE_TUTORIAL)
         {
             if let Some(b) = &game.battle {
+                for id in b.targets.iter().flatten() {
+                    self.art.portrait(title, *id);
+                }
                 for unit in b.party.iter().flatten() {
                     self.art.portrait(title, unit.portrait);
                 }

@@ -108,7 +108,9 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
         if view.mode == 6 {
             (644, 136, 318, 36)
         } else if view.mode == 19 {
-            (330, 69, 335, h)
+            let count = i32::from(view.count.max(1));
+            let width = 620 / count;
+            (315, 47, width, 46)
         } else {
             (925, 615 - h * view.count as i32, 317, h)
         }
@@ -179,6 +181,12 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
         }
         if view.count == 0 {
             return None;
+        }
+        if view.page == Page::Battle && view.mode == 19 && view.choice.is_none() {
+            let (l, t, w, h) = geometry(view);
+            return ((t as f32..(t + h) as f32).contains(&y)
+                && (l as f32..(l + w * i32::from(view.count)) as f32).contains(&x))
+            .then(|| Intent::Row(((x as i32 - l) / w) as u8));
         }
         if view.choice.is_none() && (632.0..707.0).contains(&y) && (860.0..1250.0).contains(&x) {
             if matches!(view.page, Page::Battle) && matches!(view.mode, 6 | 19) {
@@ -792,6 +800,34 @@ mod tests {
         v.shortcuts = 16;
         assert!(matches!(hit_test(v, (1180., 690.)), Some(Intent::Back)));
         assert!(matches!(hit_test(v, (720., 684.)), Some(Intent::Row(3))));
+    }
+    #[test]
+    fn target_tiles_follow_enemy_order_and_leave_the_scene_clear() {
+        let mut view = View {
+            page: Page::Battle,
+            mode: 19,
+            ready: true,
+            ..Default::default()
+        };
+        for count in 1..=12 {
+            view.count = count;
+            let (x, y, w, h) = geometry(view);
+            for i in 0..count {
+                let point = ((x + w * i32::from(i) + w / 2) as f32, (y + h / 2) as f32);
+                assert!(matches!(hit_test(view,point),Some(Intent::Row(row)) if row==i));
+            }
+            assert!(hit_test(view, (360., 130.)).is_none());
+            assert!(hit_test(view, (940., 56.)).is_none());
+            view.shortcuts = (1 << 5) | (1 << 9);
+            assert!(matches!(
+                hit_test(view, (80., 579.)),
+                Some(Intent::Shortcut(Pad::B))
+            ));
+            assert!(matches!(
+                hit_test(view, (210., 579.)),
+                Some(Intent::Confirm)
+            ));
+        }
     }
     #[test]
     fn battle_shortcuts_respect_auto_and_analyze_availability() {

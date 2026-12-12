@@ -265,11 +265,101 @@ impl Ui {
             return;
         }
         let (x, t, w, h) = crate::controls::geometry(game.view);
+        if b.mode == 19 {
+            // Mirror the horizontal target selector above the monsters.
+            // The game's own pointer and lower-left name stay unobscured.
+            let span = w * b.rows.len() as i32;
+            self.panel(x - 5, t - 38, span + 10, h + 43);
+            self.rect(x - 5, t - 38, span + 10, 2, CYAN);
+            self.label(x + 5, t - 9, 20., CYAN, true, "TARGET", 100);
+            if let Some(skill) = b.skill.as_deref() {
+                self.label(
+                    x + 115,
+                    t - 9,
+                    22.,
+                    LIGHT,
+                    true,
+                    skill,
+                    if w < 150 { 183 } else { 359 },
+                );
+                self.label(
+                    x + span - 90,
+                    t - 9,
+                    20.,
+                    CYAN,
+                    true,
+                    &format!("{} MP", b.cost),
+                    86,
+                );
+            }
+            if w < 150 {
+                self.label(
+                    x + 307,
+                    t - 9,
+                    22.,
+                    LIGHT,
+                    true,
+                    &b.rows[b.row as usize],
+                    span - 404,
+                );
+            }
+            for (i, name) in b.rows.iter().enumerate() {
+                let left = x + w * i as i32;
+                let current = i == b.row as usize;
+                let pic = b
+                    .targets
+                    .get(i)
+                    .copied()
+                    .flatten()
+                    .filter(|id| self.art.portraits.get(id).is_some_and(Option::is_some));
+                if current {
+                    self.cursor(left, t, w - 2, h);
+                } else {
+                    self.shade(left, t, w - 2, h, 0x050912, 180);
+                }
+                let inset = if w >= 70 { 34 } else { 1 };
+                if let Some(id) = pic {
+                    let size = 42.min(w - inset - 4);
+                    self.face(
+                        id,
+                        left + inset + (if w < 150 { (w - inset - size) / 2 } else { 0 }),
+                        t + (h - size) / 2,
+                        size,
+                    );
+                }
+                if w >= 150 {
+                    let pad = if pic.is_some() { inset + 46 } else { inset };
+                    self.label(
+                        left + pad,
+                        t + 31,
+                        22.,
+                        if current { CYAN } else { LIGHT },
+                        true,
+                        name,
+                        w - pad - 5,
+                    );
+                } else if pic.is_none() {
+                    self.center(
+                        left + inset,
+                        t + 31,
+                        w - inset - 2,
+                        21.,
+                        LIGHT,
+                        &(i + 1).to_string(),
+                    );
+                }
+                if hover == Some(i as u8) {
+                    self.rect(left, t + h - 2, w - 2, 2, LIGHT);
+                }
+            }
+            self.floating_help(666, 521, 585, &game.help);
+            return;
+        }
         let heading = match b.mode {
             1 => "COMMAND",
             4 => "STATUS",
             6 => "ANALYZE",
-            19 | 22 | 34 | 45 => "TARGET",
+            22 | 34 | 45 => "TARGET",
             10 => "ITEM",
             12 => "TALK",
             _ => "SKILL",
@@ -343,7 +433,7 @@ impl Ui {
         }
         if b.mode == 6 {
             self.floating_help(641, t + h * b.rows.len() as i32 + 14, 410, &game.help);
-        } else if b.mode != 19 {
+        } else {
             self.help(&game.help);
             self.action_footer(game);
         }

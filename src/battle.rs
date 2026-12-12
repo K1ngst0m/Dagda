@@ -77,6 +77,10 @@ pub struct Unit {
 pub fn demon_model(m: &Memory, id: u16) -> Option<u16> {
     Some(m.plain_read32(demon_record(m, id)? + 0x9c)? as u16)
 }
+// Portrait key zero is reserved for the player. Enemy texture numbers start at zero.
+fn portrait_key(m: &Memory, id: u16) -> Option<u16> {
+    demon_model(m, id)?.checked_add(1)
+}
 pub fn demon_record(m: &Memory, id: u16) -> Option<u32> {
     let t = table(m, 0, 0)?;
     if t.stride != 0xb4 {
@@ -138,9 +142,7 @@ pub fn unit(m: &Memory, root: u32, index: i16) -> Option<Unit> {
         portrait: if hero {
             0
         } else {
-            demon_model(m, id)
-                .and_then(|v| v.checked_add(1))
-                .unwrap_or(u16::MAX)
+            portrait_key(m, id).unwrap_or(u16::MAX)
         },
         hp: half(&s, 0x2a),
         max_hp: half(&s, 0x1c).max(half(&s, 0x0e)),
@@ -170,6 +172,8 @@ pub struct Battle {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub costs: Vec<u32>,
     pub skill: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub targets: Vec<Option<u16>>,
     pub offset: u16,
     pub total: u16,
 }
@@ -417,6 +421,9 @@ impl Battle {
                             active = Some(i as u8);
                         }
                         let id = half(&e, 0);
+                        if mode == 19 {
+                            b.targets.push(portrait_key(m, id));
+                        }
                         b.rows
                             .push(demon_name(m, id).unwrap_or_else(|| format!("#{id}")));
                     }
@@ -429,6 +436,12 @@ impl Battle {
                 if mode == 19 && word(list, 0x48) == 0 {
                     b.skill =
                         skills().and_then(|(rows, _, _)| rows.get(selected as usize).cloned());
+                    // Confirmation stores the pending MP delta one word past
+                    // the skill list preview. Read it after any runtime hooks.
+                    let pending = m.plain_read32(ptr.checked_add(0x3ca0)?)? as i32;
+                    if (-9999..0).contains(&pending) {
+                        b.cost = pending.unsigned_abs();
+                    }
                 }
             }
             _ => {}
