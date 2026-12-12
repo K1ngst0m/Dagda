@@ -42,6 +42,7 @@ def package():
     p.add_argument("--fonts", type=Path, help="Directory containing DejaVuSans.ttf and DejaVuSans-Bold.ttf")
     p.add_argument("--font-license", type=Path)
     p.add_argument("--appimage", action="store_true")
+    p.add_argument("--mod-guide", type=Path, help="Include the mod author guide in the archive")
     args = p.parse_args()
     win = args.platform == "windows"
     if args.appimage and win:
@@ -64,6 +65,8 @@ def package():
             subprocess.run([strip, "--strip-debug", exe], check=True)
         for doc in ("LICENSE","README.md","vendor/LICENSE-zakuro","vendor/LICENSE-uprising"):
             shutil.copy(ROOT / doc, tree)
+        if args.mod_guide:
+            shutil.copyfile(args.mod_guide, tree / "MODDING.md")
         notices(tree, target)
         for source in (ROOT / "examples").rglob("*"):
             if source.suffix not in (".toml", ".rhai") or source.is_symlink():

@@ -85,10 +85,7 @@ pub fn boot(
     if !options.console {
         hooks.push((crate::mapper::PC, crate::mapper::hook));
     }
-    if active.logic.is_some() {
-        hooks.push((crate::mods::logic::REWARD_PC, crate::mods::logic::hook));
-    }
-    crate::mods::logic::install(active.logic.take());
+    crate::mods::logic::install(std::mem::take(&mut active.logic), &mut hooks);
     let hook_pcs = hooks.iter().map(|h| h.0).collect::<Vec<_>>();
     println!(
         "render scale={} aspect={:.4} interpolation={}",

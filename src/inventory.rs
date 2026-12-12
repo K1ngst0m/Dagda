@@ -297,7 +297,7 @@ pub fn skill_cost(m: &Memory, user: i16, id: u16) -> Option<i32> {
             }
         }
     }
-    Some(cost.max(1))
+    Some(crate::mods::logic::cost(id, cost.max(1)))
 }
 pub fn base_cost(m: &Memory, id: u16) -> Option<u8> {
     let r = words::<36>(m, keyed(m, 4, id)?)?;

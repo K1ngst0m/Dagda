@@ -2,6 +2,7 @@
 //! stay outside this tree and are never renamed or overlaid by profiles.
 mod archive;
 pub(crate) mod charset;
+mod code;
 pub mod logic;
 mod message;
 mod model;
@@ -47,7 +48,10 @@ struct Manifest {
     archive: BTreeMap<String, String>,
     #[serde(default)]
     messages: Vec<Message>,
+    code_patch: Option<String>,
     battle_reward: Option<String>,
+    battle_experience: Option<String>,
+    skill_cost: Option<String>,
     font: Option<charset::Typeface>,
 }
 #[derive(Deserialize)]
@@ -62,7 +66,7 @@ struct Message {
 pub struct Active {
     temp: Option<TempDir>,
     pub ui: BTreeMap<String, String>,
-    pub logic: Option<logic::Reward>,
+    pub logic: logic::Rules,
 }
 fn safe_path(p: &str) -> Result<()> {
     if p.is_empty()
@@ -91,7 +95,13 @@ fn local(root: &Path, path: &str) -> Result<Vec<u8>> {
 }
 fn claim(owners: &mut BTreeMap<String, String>, key: String, m: &Manifest) -> Result<()> {
     if let Some(prev) = owners.insert(key.clone(), m.id.clone()) {
-        if !m.overrides.contains(&prev) || key == "battle_reward" || prev == m.id {
+        if !m.overrides.contains(&prev)
+            || matches!(
+                key.as_str(),
+                "battle_reward" | "battle_experience" | "skill_cost"
+            )
+            || prev == m.id
+        {
             return Err(format!("Conflicting edits to {key} by {prev} and {}", m.id).into());
         }
     }
@@ -108,7 +118,7 @@ impl Active {
         let mut result = Self {
             temp: None,
             ui: BTreeMap::new(),
-            logic: None,
+            logic: Default::default(),
         };
         let default = options.data.join("profile.toml");
         let path = options.profile.as_ref().unwrap_or(&default);
@@ -135,6 +145,8 @@ impl Active {
         let mut owners = BTreeMap::new();
         let mut content = BTreeMap::<String, Vec<u8>>::new();
         let mut members = BTreeMap::new();
+        let mut patches = code::Patches::default();
+        let mut original_code = None;
         let mut translated = BTreeSet::new();
         digest.update(CODE_SHA);
         digest.update(recomp_abi::ABI.to_le_bytes());
@@ -240,14 +252,43 @@ impl Active {
                 let patched = message::patch(src, edit.id, &edit.from, &edit.to)?;
                 content.insert(edit.file.clone(), patched);
             }
-            if let Some(path) = &m.battle_reward {
-                claim(&mut owners, "battle_reward".to_string(), &m)?;
-                let script = local(&dir, path)?;
-                digest.update(Sha256::digest(&script));
-                result.logic = Some(logic::Reward::new(std::str::from_utf8(&script)?)?);
+            if let Some(path) = &m.code_patch {
+                let bytes = local(&dir, path)?;
+                if original_code.is_none() {
+                    original_code = Some(title.code()?)
+                }
+                patches.add(id, &bytes, original_code.as_ref().unwrap().len())?;
+                digest.update(Sha256::digest(&bytes));
+            }
+            for (name, path, slot) in [
+                ("battle_reward", &m.battle_reward, &mut result.logic.payout),
+                (
+                    "battle_experience",
+                    &m.battle_experience,
+                    &mut result.logic.experience,
+                ),
+                ("skill_cost", &m.skill_cost, &mut result.logic.cost),
+            ] {
+                if let Some(path) = path {
+                    claim(&mut owners, name.into(), &m)?;
+                    let script = local(&dir, path)?;
+                    digest.update(Sha256::digest(&script));
+                    *slot = Some(logic::Rule::new(std::str::from_utf8(&script)?)?);
+                }
             }
             println!("package={} version={}", m.id, m.version);
             active.insert(id.clone());
+        }
+        if let Some(patch) = patches.finish() {
+            let base = original_code.as_ref().unwrap();
+            let changed = zakuro_fs::patch::ips(&patch, base)?;
+            if changed.len() != base.len() || changed == *base {
+                return Err("Code patch does not make a fixed-size edit".into());
+            }
+            let dir = files.parent().unwrap();
+            fs::create_dir_all(dir)?;
+            fs::write(dir.join("code.ips"), patch)?;
+            println!("patched_code_sha256={:x}", Sha256::digest(&changed));
         }
         if !members.is_empty() {
             if content.keys().any(|x| {
