@@ -306,7 +306,7 @@ impl Ui {
             if hover == Some(i as u8) {
                 self.rect(x - 6, y, 3, h - 3, LIGHT);
             }
-            let cost = current && b.cost > 0;
+            let cost = b.costs.get(i);
             let icon = b.icons.get(i).copied().flatten();
             if let Some(code) = icon {
                 self.element(code, x + 32, y + (h - 28) / 2, 25);
@@ -319,16 +319,24 @@ impl Ui {
                 if current { CYAN } else { LIGHT },
                 true,
                 line,
-                w - inset - if cost { 90 } else { 9 },
+                w - inset - if cost.is_some() { 90 } else { 9 },
             );
-            if cost {
+            if let Some(cost) = cost {
                 self.label(
                     x + w - 77,
                     y + h / 2 + 5,
                     19.,
-                    CYAN,
+                    if b.party
+                        .get(b.actor as usize)
+                        .and_then(Option::as_ref)
+                        .is_some_and(|u| *cost > u32::from(u.mp))
+                    {
+                        0xff715c
+                    } else {
+                        CYAN
+                    },
                     true,
-                    &format!("{} MP", b.cost),
+                    &format!("{cost} MP"),
                     72,
                 );
             }

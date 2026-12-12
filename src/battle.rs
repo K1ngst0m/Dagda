@@ -167,6 +167,8 @@ pub struct Battle {
     pub icons: Vec<Option<u8>>,
     pub row: u8,
     pub cost: u32,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub costs: Vec<u32>,
     pub skill: Option<String>,
     pub offset: u16,
     pub total: u16,
@@ -223,6 +225,20 @@ fn turn_order(ranks: [u16; 4]) -> [Option<u8>; 4] {
         seen |= 1 << rank;
     }
     ranks.map(|rank| (rank < 4).then_some(rank as u8))
+}
+
+// The battle controller has its own packed, per-actor ability list.
+// Passive skills stay in the save and have no row in this menu.
+fn command_skills(slots: &[u8; 16], count: u32, hero: bool) -> Option<(bool, Vec<u16>)> {
+    let ids: Vec<_> = (0..8)
+        .map(|i| half(slots, 2 * i))
+        .take_while(|&id| id != 0 && id != u16::MAX)
+        .collect();
+    match count.checked_sub(ids.len() as u32)? {
+        1 => Some((false, ids)),
+        2 if hero => Some((true, ids)),
+        _ => None,
+    }
 }
 
 impl Battle {
@@ -292,14 +308,14 @@ impl Battle {
         let selected = word(grid, 0x20).saturating_add(word(grid, 0x24));
         let skill_count = word(grid, 0x10);
         let skills = || {
+            let raw = words::<16>(m, ptr.checked_add(0x3c44 + 16 * actor as u32)?)?;
+            let (gun, ids) = command_skills(&raw, skill_count, actor == 0)?;
             let mut rows = vec!["Attack".to_owned()];
-            if let Some(u) = &b.party[actor] {
-                if actor == 0 && skill_count as usize == u.skills.len() + 2 {
-                    rows.push("Shoot".into());
-                }
-                rows.extend(u.skills.iter().map(|&id| skill_name(m, id)));
+            if gun {
+                rows.push("Shoot".into());
             }
-            rows
+            rows.extend(ids.iter().map(|&id| skill_name(m, id)));
+            Some((rows, ids, gun))
         };
         match mode {
             1 => {
@@ -320,24 +336,32 @@ impl Battle {
                 }
             }
             8 => {
-                b.rows = skills();
                 b.row = selected as u8;
-                if b.rows.len() != skill_count as usize {
-                    b.rows.clear()
-                } else if let Some(u) = &b.party[actor] {
+                if let Some((rows, ids, gun)) = skills() {
+                    b.rows = rows;
                     b.icons.push(Some(7));
-                    if b.rows.len() == u.skills.len() + 2 {
+                    if gun {
                         b.icons.push(Some(9));
                     }
-                    b.icons.extend(
-                        u.skills
-                            .iter()
-                            .map(|&id| crate::inventory::skill_icon(m, id)),
-                    );
+                    b.costs.resize(b.icons.len(), 0);
+                    let user = half(&slots, 2 * actor) as i16;
+                    for id in ids {
+                        b.icons.push(crate::inventory::skill_icon(m, id));
+                        b.costs.push(
+                            crate::inventory::skill_cost(m, user, id)
+                                .unwrap_or_default()
+                                .max(0) as u32,
+                        );
+                    }
+                    // The preview incorporates per-turn discounts and live logic hooks.
+                    let delta = m.plain_read32(ptr.checked_add(0x3c9c)?)? as i32;
+                    if let Some(cost) = b.costs.get_mut(selected as usize) {
+                        if (-9999..0).contains(&delta) {
+                            *cost = delta.unsigned_abs();
+                        }
+                        b.cost = *cost;
+                    }
                 }
-                b.cost = (m.plain_read32(ptr.checked_add(0x3c9c)?)? as i32)
-                    .saturating_neg()
-                    .clamp(0, 9999) as u32;
             }
             10 => {
                 let g = &cmd[0x314..];
@@ -403,25 +427,11 @@ impl Battle {
                     b.rows.clear()
                 }
                 if mode == 19 && word(list, 0x48) == 0 {
-                    b.skill = skills().get(selected as usize).cloned();
+                    b.skill =
+                        skills().and_then(|(rows, _, _)| rows.get(selected as usize).cloned());
                 }
             }
             _ => {}
-        }
-        if let Some(u) = &b.party[actor] {
-            if mode == 8 && b.row > 0 {
-                let first = skill_count.saturating_sub(u.skills.len() as u32);
-                if let Some(&id) = (b.row as u32)
-                    .checked_sub(first)
-                    .and_then(|i| u.skills.get(i as usize))
-                {
-                    if let Some(cost) =
-                        crate::inventory::skill_cost(m, half(&slots, 2 * actor) as i16, id)
-                    {
-                        b.cost = cost as u32;
-                    }
-                }
-            }
         }
         if b.row as usize >= b.rows.len() {
             b.rows.clear();
@@ -432,6 +442,21 @@ impl Battle {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn actor_actions_follow_battle_slots_and_optional_gun() {
+        let mut slots = [0; 16];
+        slots[..4].copy_from_slice(&[163, 0, 151, 0]);
+        assert_eq!(
+            super::command_skills(&slots, 3, false),
+            Some((false, vec![163, 151]))
+        );
+        assert_eq!(
+            super::command_skills(&slots, 4, true),
+            Some((true, vec![163, 151]))
+        );
+        assert!(super::command_skills(&slots, 4, false).is_none());
+        assert!(super::command_skills(&slots, 0, true).is_none());
+    }
     #[test]
     fn ranks_are_slot_relative_and_can_have_gaps() {
         assert_eq!(
