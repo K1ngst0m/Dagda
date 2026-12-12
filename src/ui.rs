@@ -3,6 +3,7 @@
 mod anim;
 mod assets;
 mod battle;
+mod database;
 mod field;
 mod hints;
 mod inventory;

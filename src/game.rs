@@ -117,6 +117,7 @@ impl Game {
             ("shoproots", 0x588c00, 0x500),
             ("whisper", ptr(0x588c54), 0x3000),
             ("results", ptr(0x588c44), 0x8000),
+            ("analyze", ptr(ptr(0x57f0a0)), 0x120),
             ("notes", ptr(0x57f244), 0x800),
             ("howto", ptr(0x57f240), 0x478),
             ("inbox", ptr(0x57f258), 0x1400),

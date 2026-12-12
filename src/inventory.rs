@@ -149,6 +149,9 @@ pub fn skill_icon(m: &Memory, id: u16) -> Option<u8> {
     }
 }
 pub fn list(m: &Memory, camp: &crate::menu::Camp) -> Option<List> {
+    if camp.group == 7 && camp.state > 6 {
+        return crate::database::read(m, camp.state);
+    }
     let p = m.plain_read32(0x57f108)?;
     let cmd = camp.entries.get(camp.row as usize)?;
     match (cmd.id, camp.state) {

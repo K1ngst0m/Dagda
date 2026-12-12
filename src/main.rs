@@ -2,6 +2,7 @@ mod battle;
 mod camp;
 mod controls;
 mod data;
+mod database;
 mod desktop;
 mod dialogue;
 mod engine;

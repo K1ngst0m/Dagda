@@ -161,13 +161,16 @@ impl Ui {
         let Some(list) = &game.list else {
             return;
         };
+        if (crate::database::ANALYZE..=crate::database::SKILLS).contains(&list.mode) {
+            self.database(game.view, list, hover);
+            return;
+        }
         let (x, y, w, h) = crate::controls::geometry(game.view);
         if (crate::shop::APPRAISE..=139).contains(&list.mode) {
             self.market(list, hover);
             return;
         }
         if list.mode == crate::results::REPLACE {
-            let (x, y, w, h) = crate::controls::geometry(game.view);
             let bottom = y + h * list.entries.len() as i32;
             self.panel(x - 12, y - 56, w + 24, bottom - y + 66);
             self.label(x + 9, y - 20, 27., AQUA, true, &list.heading, w - 16);

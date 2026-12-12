@@ -340,7 +340,7 @@ pub fn panel_cursor(m: &Memory) -> Option<(u8, u8)> {
     Some(((idx + base) as u8, (len + base) as u8))
 }
 
-fn logical_lines(m: &Memory, ptr: u32, count: usize) -> Option<Vec<String>> {
+pub(crate) fn logical_lines(m: &Memory, ptr: u32, count: usize) -> Option<Vec<String>> {
     let b = words::<0x18>(m, ptr)?;
     let chars = word(&b, 0);
     let n = word(&b, 8);

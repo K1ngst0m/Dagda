@@ -1,0 +1,117 @@
+use super::*;
+use crate::{database::*, game::View, inventory::List};
+use zakuro_core::services::hid::PadState as Pad;
+impl Ui {
+    pub(super) fn database(&mut self, view: View, list: &List, hover: Option<u8>) {
+        let reading = matches!(view.mode, READING | ILLUSTRATED);
+        let (x, y, w, h) = crate::controls::geometry(view);
+        if !reading {
+            let height = h * list.entries.len() as i32;
+            self.panel(x - 15, y - 55, w + 30, height + 71);
+            self.label(x + 8, y - 20, 25., AQUA, true, &list.heading, w - 99);
+            let first = list.start + 1;
+            let indicator = if view.mode == LOG {
+                format!(
+                    "{}–{} / {}",
+                    first,
+                    first + list.entries.len() as u16 - 1,
+                    list.total
+                )
+            } else {
+                format!("{} / {}", first + list.row as u16, list.total)
+            };
+            self.center(x + w - 95, y - 21, 92, 20., PALE, &indicator);
+            if list.total as usize > list.entries.len() {
+                self.rect(x + w + 4, y, 3, height, RULE);
+                let progress = height / i32::from(list.total).max(1);
+                self.rect(
+                    x + w + 4,
+                    y + progress * i32::from(list.start),
+                    3,
+                    progress * list.entries.len() as i32,
+                    AQUA,
+                );
+            }
+            for (i, e) in list.entries.iter().enumerate() {
+                let top = y + h * i as i32;
+                let selected = !matches!(view.mode, LOG | PROFILE) && i == list.row as usize;
+                if selected {
+                    self.cursor(x, top, w, h - 2)
+                } else {
+                    self.rect(x, top, w, 1, RULE);
+                }
+                if hover == Some(i as u8) && !matches!(view.mode, LOG | PROFILE) {
+                    self.rect(x + w - 5, top + 2, 4, h - 5, LIGHT);
+                }
+                let color = if selected { AQUA } else { LIGHT };
+                if view.mode == ANALYZE {
+                    self.label(x + 35, top + 25, 21., color, true, &e.name, w - 76);
+                    self.center(
+                        x + w - 44,
+                        top + 24,
+                        40,
+                        19.,
+                        PALE,
+                        e.detail.trim_start_matches("Lv. "),
+                    );
+                } else if view.mode == SKILLS {
+                    if let Some(icon) = e.icon {
+                        self.element(icon, x + 46, top + 6, 24);
+                    }
+                    self.label(x + 68, top + 27, 22., color, true, &e.name, w - 150);
+                    self.label(x + w - 75, top + 27, 21., PALE, true, &e.detail, 74);
+                } else if view.mode == PROFILE {
+                    self.label(x + 12, top + 27, 25., LIGHT, false, &e.name, w - 24);
+                } else if view.mode == INBOX {
+                    self.label(x + 20, top + 34, 23., PALE, true, &e.detail, w - 35);
+                    self.label(x + 37, top + 74, 27., color, true, &e.name, w - 35);
+                } else if view.mode == LOG {
+                    self.label(x + 16, top + 31, 24., AQUA, true, &e.name, w - 30);
+                    self.label(x + 81, top + 64, 27., LIGHT, true, &e.detail, w - 104);
+                } else {
+                    let suffix = if e.detail.is_empty() { 0 } else { 141 };
+                    self.label(
+                        x + 38,
+                        top + h / 2 + 8,
+                        24.,
+                        color,
+                        true,
+                        &e.name,
+                        w - suffix - 49,
+                    );
+                    if suffix > 0 {
+                        self.label(
+                            x + w - suffix,
+                            top + h / 2 + 8,
+                            21.,
+                            if e.detail.starts_with("NEW") {
+                                0xe4f451
+                            } else {
+                                PALE
+                            },
+                            true,
+                            &e.detail,
+                            suffix - 6,
+                        )
+                    }
+                }
+            }
+            if matches!(view.mode, ANALYZE | SKILLS) {
+                self.floating_help(603, y + height + 19, 406, &list.help);
+            }
+        }
+        let actions = crate::database::actions(view.mode);
+        let left = actions_left(view.mode);
+        self.panel(left - 5, 666, actions.len() as i32 * 155 + 10, 50);
+        for (i, &(btn, name)) in actions.iter().enumerate() {
+            self.hint(
+                left + i as i32 * 155,
+                699,
+                151,
+                btn,
+                name,
+                btn != Pad::A || view.ready,
+            )
+        }
+    }
+}

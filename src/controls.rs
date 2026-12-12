@@ -33,6 +33,17 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
         (824, 316 - gap * view.count as i32 / 2, 394, gap)
     } else if view.page == Page::List && view.mode == crate::results::REPLACE {
         (817, 134, 420, 33)
+    } else if view.page == Page::List
+        && (crate::database::ANALYZE..=crate::database::SKILLS).contains(&view.mode)
+    {
+        match view.mode {
+            crate::database::ANALYZE => (659, 135, 201, 36),
+            crate::database::SKILLS => (658, 135, 310, 39),
+            crate::database::PROFILE => (60, 170, 621, 36),
+            crate::database::LOG => (640, 161, 551, 78),
+            crate::database::INBOX => (626, 190, 579, 107),
+            _ => (638, 138, 571, 44),
+        }
     } else if view.page == Page::Stats {
         (747, 377, 310, 36)
     } else if view.page == Page::Whisper {
@@ -118,6 +129,21 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
         }
         return ((1046.0..1250.0).contains(&x) && (614.0..708.0).contains(&y))
             .then_some(Intent::Back);
+    }
+    if view.choice.is_none()
+        && view.page == Page::List
+        && (crate::database::ANALYZE..=crate::database::SKILLS).contains(&view.mode)
+    {
+        let actions = crate::database::actions(view.mode);
+        let left = crate::database::actions_left(view.mode) as f32;
+        if (666.0..716.).contains(&y) && (left..1250.).contains(&x) {
+            return actions
+                .get(((x - left) / 155.) as usize)
+                .map(|&(key, _)| Intent::Shortcut(key));
+        }
+        if matches!(view.mode, crate::database::LOG | crate::database::PROFILE) || y >= 630. {
+            return None;
+        }
     }
     if view.choice.is_none() && view.page == Page::List && view.mode == 108 {
         if (l as f32..(l + w * i32::from(view.count)) as f32).contains(&x)
