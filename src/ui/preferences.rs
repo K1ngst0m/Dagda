@@ -1,7 +1,7 @@
 use super::*;
 use crate::preferences::{Menu, Page as Tab};
 impl Ui {
-    pub fn options(&mut self, m: &Menu) {
+    pub fn options(&mut self, m: &Menu, memory: &zakuro_core::memory::Memory) {
         let key = (m.revision, None, Some("host-options".to_owned()), 0);
         if self.key.as_ref() == Some(&key) {
             return;
@@ -28,20 +28,114 @@ impl Ui {
             Tab::Restore => "Restore backup?",
             Tab::Quit => "Quit game?",
         };
+        let preview_height = if m.page == Tab::Restore { 276 } else { 0 };
+        let title_y = y - preview_height;
         self.panel(
             layout.x - 21,
-            y - 86,
+            title_y - 86,
             layout.columns as i32 * w + 44,
-            height + 161,
+            height + 161 + preview_height,
         );
-        self.label(layout.x + 26, y - 36, 36., AQUA, true, title, 552);
+        self.label(layout.x + 26, title_y - 36, 36., AQUA, true, title, 552);
         self.art(
             "commands",
             [72, 168, 24, 24],
-            [layout.x + layout.columns as i32 * w - 57, y - 67, 42, 42],
+            [
+                layout.x + layout.columns as i32 * w - 57,
+                title_y - 67,
+                42,
+                42,
+            ],
             0xa5efff,
             1.,
         );
+        if m.page == Tab::Restore {
+            if let Some(preview) = &m.preview {
+                for (i, file) in preview.iter().enumerate() {
+                    use crate::saves::Preview;
+                    let top = title_y - 8 + 53 * i as i32;
+                    let left = layout.x;
+                    self.shade(left, top, w, 51, 0x06181f, 176);
+                    self.rect(left, top, 3, 51, RULE);
+                    self.label(
+                        left + 16,
+                        top + 34,
+                        24.,
+                        AQUA,
+                        true,
+                        &format!("{:02}", i + 1),
+                        44,
+                    );
+                    if let Preview::Header(raw) = file {
+                        let mut slot = crate::data::Slot::read(memory, raw);
+                        if slot.difficulty.is_empty() {
+                            slot.difficulty = self
+                                .art
+                                .difficulty
+                                .get(raw[0x63] as usize)
+                                .cloned()
+                                .unwrap_or_default();
+                        }
+                        if slot.valid {
+                            self.label(left + 72, top + 33, 23., LIGHT, true, &slot.name, 138);
+                            self.label(
+                                left + 215,
+                                top + 33,
+                                21.,
+                                AQUA,
+                                true,
+                                &format!("LV {}", slot.level),
+                                85,
+                            );
+                            self.label(
+                                left + 302,
+                                top + 21,
+                                20.,
+                                LIGHT,
+                                true,
+                                &slot.place,
+                                w - 317,
+                            );
+                            self.label(
+                                left + 302,
+                                top + 44,
+                                19.,
+                                AQUA,
+                                true,
+                                &slot.difficulty,
+                                170,
+                            );
+                            let s = slot.seconds;
+                            self.label(
+                                left + 488,
+                                top + 44,
+                                20.,
+                                PALE,
+                                true,
+                                &format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60),
+                                165,
+                            );
+                            continue;
+                        }
+                    }
+                    let label = if matches!(file, Preview::Empty) {
+                        "Empty"
+                    } else {
+                        "Preview unavailable"
+                    };
+                    self.label(left + 72, top + 33, 22., MUTED, true, label, w - 90);
+                }
+            } else {
+                self.center(
+                    layout.x,
+                    title_y + 127,
+                    w,
+                    25.,
+                    0xff7052,
+                    "Backup is missing or damaged",
+                );
+            }
+        }
         for (i, (name, value)) in rows.iter().enumerate() {
             let (left, top) = layout.position(i);
             if m.row == i {

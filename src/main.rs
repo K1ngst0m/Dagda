@@ -373,7 +373,7 @@ fn play(options: &mut Options) -> Result<Option<(preferences::Restart, preferenc
                     break;
                 }
                 let ui = ui.as_mut().unwrap();
-                ui.options(&host.menu);
+                ui.options(&host.menu, &system.memory);
                 host.present(
                     creator.as_ref().unwrap(),
                     &mut texture,

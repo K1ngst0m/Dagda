@@ -804,6 +804,7 @@ fn desktop_options_round_trip() -> crate::Result<()> {
     let mut host = Desktop::open(&Default::default(), data.path(), true)?;
     let title = zakuro_fs::Title::load(std::path::Path::new(&path))?;
     let mut ui = crate::ui::Ui::new(data.path(), &title, &Default::default(), false)?;
+    let memory = zakuro_core::memory::Memory::new(false, 0x4000);
     let queue = host._sdl.event()?;
     let creator = host.canvas.texture_creator();
     let mut surface = None;
@@ -850,7 +851,7 @@ fn desktop_options_round_trip() -> crate::Result<()> {
         }
         assert!(host.poll(None)?);
         assert!(host.menu.open);
-        ui.options(&host.menu);
+        ui.options(&host.menu, &memory);
         host.present(
             &creator,
             &mut surface,
@@ -937,6 +938,32 @@ fn desktop_options_round_trip() -> crate::Result<()> {
     })?;
     assert!(host.poll(None)?);
     assert!(!host.dragging);
+    if let Some(source) = std::env::var_os("SMT4A_TEST_SAVES") {
+        for path in (0..5).map(crate::saves::slot_file) {
+            let target = data.path().join("user").join(&path);
+            std::fs::create_dir_all(target.parent().unwrap())?;
+            std::fs::copy(std::path::Path::new(&source).join(&path), target)?;
+        }
+        crate::saves::backup(data.path())?;
+        key(Key::F1)?;
+        for _ in 0..10 {
+            key(Key::Down)?;
+        }
+        for k in [Key::Return, Key::Down, Key::Return] {
+            key(k)?;
+        }
+        assert!(host.poll(None)?);
+        assert_eq!(host.menu.page, crate::preferences::Page::Restore);
+        assert_eq!(host.menu.row, 0);
+        assert!(host.menu.preview.as_ref().unwrap().iter().all(|e|matches!(e,crate::saves::Preview::Header(h) if crate::data::Slot::read(&memory,h).valid)));
+        ui.options(&host.menu, &memory);
+        if let Some(out) = std::env::var_os("SMT4A_TEST_CAPTURES") {
+            ui.canvas
+                .save_png(std::path::Path::new(&out).join("restore.png"))?;
+        }
+        key(Key::F1)?;
+        assert!(host.poll(None)?);
+    }
     if host.pad.is_none() {
         virtual_pad_round_trip(&mut host)?;
     }

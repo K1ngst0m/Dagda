@@ -138,7 +138,7 @@ impl Rows {
         let h = if per_column > 10 { 38 } else { 49 };
         Self {
             x: 639 - w * columns as i32 / 2,
-            y: 377 - per_column as i32 * h / 2,
+            y: 377 - per_column as i32 * h / 2 + if page == Page::Restore { 138 } else { 0 },
             w,
             h,
             per_column,
@@ -221,6 +221,7 @@ pub struct Menu {
     pub replaying: bool,
     pub mods: crate::mods::Selection,
     backups: Vec<String>,
+    pub preview: Option<[crate::saves::Preview; 5]>,
     offset: usize,
     selected: usize,
 }
@@ -269,6 +270,7 @@ impl Menu {
             replaying: false,
             mods: Default::default(),
             backups: vec![],
+            preview: None,
             offset: 0,
             selected: 0,
         }
@@ -556,6 +558,14 @@ impl Menu {
                             }
                         }
                     } else if self.row <= BACKUP_PAGE && index < self.backups.len() {
+                        self.preview = match crate::saves::preview(&self.data, &self.backups[index])
+                        {
+                            Ok(preview) => Some(preview),
+                            Err(e) => {
+                                log::warn!("Cannot preview backup: {e}");
+                                None
+                            }
+                        };
                         self.selected = index;
                         self.page = Page::Restore;
                         self.row = 0;

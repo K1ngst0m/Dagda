@@ -120,9 +120,11 @@ pub fn place(m: &Memory, kind: u16, sub: u16) -> String {
 
 pub fn difficulty(m: &Memory, id: u8) -> Option<String> {
     let t = table(m, 0x36, 0)?;
+    difficulty_label(&words::<96>(m, t.base)?, id)
+}
+pub fn difficulty_label(bytes: &[u8], id: u8) -> Option<String> {
     let offset = 0x1e + 12 * [2usize, 1, 3, 0, 4].get(id as usize)?;
-    let bytes = words::<96>(m, t.base)?;
-    let name = text(&bytes[offset..offset + 12]);
+    let name = text(bytes.get(offset..offset + 12)?);
     (!name.is_empty()).then_some(name)
 }
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]

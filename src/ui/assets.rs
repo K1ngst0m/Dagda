@@ -67,6 +67,7 @@ fn decode(d: &[u8]) -> Option<Pixmap> {
 }
 pub(super) struct Art {
     pub font: Option<BitmapFont>,
+    pub difficulty: [String; 5],
     pub sheets: HashMap<&'static str, Pixmap>,
     pub portraits: HashMap<u16, Option<Pixmap>>,
 }
@@ -107,8 +108,28 @@ impl Art {
             }
         }
         let font = read(t, "font/TsukuMin_16_16.bcfnt").and_then(|v| BitmapFont::load(&v));
+        // ConfigTable is unloaded outside the game's load and settings
+        // windows. Backup previews are available even during the intro.
+        let config = read(t, "camp/ConfigTable.tbb").and_then(|b| {
+            if b.get(..4)? != b"TBCR" || b.len() < 16 || word(&b, 8) == 0 {
+                return None;
+            }
+            let start = word(&b, 4).checked_add(word(&b, 12))? as usize;
+            let section = b.get(start..)?;
+            if section.get(..4)? != b"TBL1" {
+                return None;
+            }
+            Some(section.get(16..112)?.to_vec())
+        });
+        let difficulty = std::array::from_fn(|i| {
+            config
+                .as_ref()
+                .and_then(|b| crate::data::difficulty_label(b, i as u8))
+                .unwrap_or_default()
+        });
         Self {
             font,
+            difficulty,
             sheets,
             portraits: HashMap::new(),
         }
