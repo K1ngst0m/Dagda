@@ -47,6 +47,7 @@ mod tests {
     #[test]
     fn save_bars_fit_narrow_views_and_ignore_letterboxes() {
         for (size, aspect) in [
+            ((1280, 800), 16. / 10.),
             ((1200, 720), 5. / 3.),
             ((1680, 720), 21. / 9.),
             ((1280, 720), 21. / 9.),

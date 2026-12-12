@@ -1,6 +1,7 @@
 //! Change the game's perspective at camera setup and at direct matrix construction.
 use zakuro_aot::{AotExecContext, OverrideFn, PluginState};
 pub const BASE: f32 = 400. / 240.;
+pub const TALL: f32 = 16. / 10.;
 pub const WIDE: f32 = 16. / 9.;
 pub const ULTRA: f32 = 21. / 9.;
 pub const HOOKS: &[(u32, OverrideFn)] = &[(0x1523b8, camera), (0x16fba0, perspective)];
@@ -25,7 +26,7 @@ unsafe fn run(ec: *mut AotExecContext, body: *const u8, index: usize, s: usize) 
         return;
     }
     let aspect = f32::from_bits(context.plugin_state.0[0] as u32);
-    if aspect > BASE && matches_top(f32::from_bits(*cpu.vfp.add(s))) {
+    if aspect != BASE && matches_top(f32::from_bits(*cpu.vfp.add(s))) {
         *cpu.vfp.add(s) = aspect.to_bits();
         context.plugin_state.0[1 + index] = context.plugin_state.0[1 + index].wrapping_add(1);
     }
@@ -55,7 +56,7 @@ mod tests {
     #[test]
     fn change_top_only_once() {
         assert!(matches_top(5. / 3.));
-        for x in [4. / 3., WIDE, ULTRA, f32::NAN] {
+        for x in [4. / 3., TALL, WIDE, ULTRA, f32::NAN] {
             assert!(!matches_top(x))
         }
     }
@@ -87,6 +88,21 @@ pub fn overlay(
         max_y = max_y.max(v[0][1]);
     }
     let solid = regs[REG_TEXTURE_CONFIG] & 1 == 0;
+    if inverse > 1. {
+        // A 16:10 display is narrower than the original 5:3. Fit the
+        // height of sprites instead of pushing the left/right HUD offscreen.
+        // Leave vertical fades, postprocess passes and captures full-height.
+        if max_y - min_y < 239. {
+            for v in vertices {
+                let y = v[0][1];
+                if solid && (y <= 0. || y >= 240.) && max_y - min_y > 12. {
+                    continue;
+                }
+                v[0][1] = 120. + (y - 120.) / inverse;
+            }
+        }
+        return;
+    }
     let full = min_x <= 0. && max_x >= 400.;
     if full {
         // Full-screen renders may be sampled sideways from the previous
@@ -134,6 +150,13 @@ mod planes {
         overlay(BASE / ULTRA, &regs, &vs, &mut glyph);
         assert_eq!(glyph, quad(12., 16.));
         vs.float_uniforms[1] = [-0.005, 0., 0., 1.];
+        let mut tall = quad(12., 16.);
+        overlay(BASE / TALL, &regs, &vs, &mut tall);
+        assert_eq!(tall[0][0][0], 0.);
+        assert!(((tall[2][0][1] - tall[0][0][1]) * BASE / TALL - 16.).abs() < 0.0001);
+        let mut resolve = quad(400., 240.);
+        overlay(BASE / TALL, &regs, &vs, &mut resolve);
+        assert_eq!(resolve, quad(400., 240.));
         for aspect in [WIDE, ULTRA] {
             let mut glyph = quad(12., 16.);
             overlay(BASE / aspect, &regs, &vs, &mut glyph);

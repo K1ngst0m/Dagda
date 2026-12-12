@@ -39,7 +39,8 @@
     {"id":"aspect","label":"Aspect ratio","choices":[
       {"label":"5:3","set":{"aspect":"\"5:3\""}},
       {"label":"16:9","set":{"aspect":"\"16:9\""}},
-      {"label":"21:9","set":{"aspect":"\"21:9\""}}
+      {"label":"21:9","set":{"aspect":"\"21:9\""}},
+      {"label":"16:10","set":{"aspect":"\"16:10\""}}
     ],"defaults":{"aspect":"\"16:9\""}},
     {"id":"interpolation","label":"Frame interpolation","choices":[
       {"label":"On","set":{"interpolation":"true"}},

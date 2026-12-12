@@ -40,15 +40,18 @@ impl Default for Preferences {
         }
     }
 }
-pub const RATIOS: [&str; 3] = ["5:3", "16:9", "21:9"];
+pub const RATIOS: [(&str, f32); 4] = [
+    ("5:3", projection::BASE),
+    ("16:9", projection::WIDE),
+    ("21:9", projection::ULTRA),
+    ("16:10", projection::TALL),
+];
+pub fn parse_ratio(name: &str) -> Option<f32> {
+    RATIOS.iter().find_map(|&(k, v)| (k == name).then_some(v))
+}
 impl Preferences {
     pub fn ratio(&self) -> Result<f32> {
-        match self.aspect.as_str() {
-            "5:3" => Ok(projection::BASE),
-            "16:9" => Ok(projection::WIDE),
-            "21:9" => Ok(projection::ULTRA),
-            _ => Err("Invalid aspect in settings.toml".into()),
-        }
+        parse_ratio(&self.aspect).ok_or_else(|| "Invalid aspect in settings.toml".into())
     }
     pub fn load(data: &Path) -> Result<Self> {
         let path = data.join("settings.toml");
@@ -423,8 +426,11 @@ impl Menu {
                                 1 + (p.resolution as i32 - 1 + delta).rem_euclid(4) as u32
                         }
                         4 => {
-                            let i = RATIOS.iter().position(|x| *x == p.aspect).unwrap_or(1);
-                            p.aspect = RATIOS[(i as i32 + delta).rem_euclid(3) as usize].into();
+                            let i = RATIOS.iter().position(|x| x.0 == p.aspect).unwrap_or(1);
+                            p.aspect = RATIOS
+                                [(i as i32 + delta).rem_euclid(RATIOS.len() as i32) as usize]
+                                .0
+                                .into();
                         }
                         5 => p.interpolation = !p.interpolation,
                         6..=11 if d == Accept => {
@@ -577,6 +583,21 @@ mod tests {
         assert!(m.action(Accept));
         assert_eq!(m.restart, Some(Restart::Restore(m.backups[8].clone())));
         assert_eq!(fs::read(folder.join("save"))?, [8]);
+        Ok(())
+    }
+    #[test]
+    fn aspect_cycle_covers_the_launchers_options() -> Result<()> {
+        let data = tempfile::tempdir()?;
+        let mut menu = Menu::new(Preferences::default(), data.path().to_owned());
+        menu.toggle();
+        menu.row = 4;
+        for (name, ratio) in RATIOS.iter().cycle().skip(2).take(RATIOS.len()) {
+            menu.action(Direction::Right);
+            menu.flush();
+            let loaded = Preferences::load(data.path())?;
+            assert_eq!(loaded.aspect, *name);
+            assert_eq!(loaded.ratio()?, *ratio);
+        }
         Ok(())
     }
     #[test]

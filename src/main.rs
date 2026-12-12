@@ -38,7 +38,7 @@ use zakuro_core::{replay::Replay, FrameOutcome};
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const HELP: &str = "smt4a --game <USA v2 .3ds or .cci> [--data <directory>] [--resolution 1..4]
-    [--aspect 5:3|16:9|21:9] [--no-interpolation] [--fullscreen] [--headless --frames N] [--console] [--trace] [--replay inputs.txt] [--dump 100,200] [--clock milliseconds]
+    [--aspect 5:3|16:9|21:9|16:10] [--no-interpolation] [--fullscreen] [--headless --frames N] [--console] [--trace] [--replay inputs.txt] [--dump 100,200] [--clock milliseconds]
     [--profile profile.toml | --safe-mode]
     --backup | --list-backups | --restore <id>    Manage saves under --data
     --verify   Check title and code revision without opening saves";
@@ -117,12 +117,10 @@ impl Options {
                 "--headless" => headless = true,
                 "--no-interpolation" => interpolate = false,
                 "--aspect" => {
-                    aspect = Some(match value()?.to_string_lossy().as_ref() {
-                        "5:3" => projection::BASE,
-                        "16:9" => projection::WIDE,
-                        "21:9" => projection::ULTRA,
-                        _ => return Err("Use --aspect 5:3, 16:9 or 21:9".into()),
-                    })
+                    let name = value()?.to_string_lossy().into_owned();
+                    preferences::parse_ratio(&name)
+                        .ok_or("Use --aspect 5:3, 16:9, 21:9 or 16:10")?;
+                    aspect = Some(name);
                 }
                 "--trace" => trace = true,
                 "--profile" => profile = Some(PathBuf::from(value()?)),
@@ -182,12 +180,14 @@ impl Options {
             remember_game = !safe_mode;
             path
         };
-        let mut aspect = aspect.unwrap_or(prefs.ratio()?);
+        if let Some(name) = aspect {
+            prefs.aspect = name;
+        }
         interpolate &= prefs.interpolation;
         fullscreen |= prefs.fullscreen;
         prefs.fullscreen = fullscreen;
         if console {
-            aspect = projection::BASE;
+            prefs.aspect = "5:3".into();
             interpolate = false;
         }
         let resolution = resolution.unwrap_or(if console { 1 } else { prefs.resolution });
@@ -198,14 +198,7 @@ impl Options {
         // overrides. A restart should only change options the player edited.
         prefs.resolution = resolution;
         prefs.interpolation = interpolate;
-        prefs.aspect = if aspect == projection::BASE {
-            "5:3"
-        } else if aspect == projection::ULTRA {
-            "21:9"
-        } else {
-            "16:9"
-        }
-        .into();
+        let aspect = prefs.ratio()?;
         if headless && frames.unwrap_or(0) == 0 {
             return Err("Use --frames N for a headless run".into());
         }

@@ -96,8 +96,15 @@ impl Desktop {
         let fullscreen = prefs.fullscreen;
         let sdl = sdl3::init()?;
         let video = sdl.video()?;
+        let ratio = prefs.ratio()?;
+        let height = if ratio == crate::projection::TALL {
+            800
+        } else {
+            720
+        };
+        let width = (height as f32 * ratio).round() as u32;
         let mut window = video
-            .window("SMT IV Apocalypse", 1280, 720)
+            .window("SMT IV Apocalypse", width, height)
             .resizable()
             .high_pixel_density()
             .position_centered()
