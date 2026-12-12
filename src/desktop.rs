@@ -161,6 +161,7 @@ impl Desktop {
         if self.pad.as_ref().is_some_and(Gamepad::connected) {
             return;
         }
+        self.pad_prompts = false;
         self.pad = self.controllers.as_ref().and_then(|c| {
             c.gamepads()
                 .ok()?
@@ -393,7 +394,18 @@ impl Desktop {
         loop {
             while let Some(event) = self.events.poll_event() {
                 match event {
+                    // Polling and event-driven shortcuts must belong to the
+                    // same device, even when two controllers are attached.
+                    Event::GamepadButtonDown { which, .. }
+                    | Event::GamepadAxisMotion { which, .. }
+                        if self.pad.as_ref().and_then(|p| p.id().ok()) != Some(which) =>
+                    {
+                        continue
+                    }
                     Event::GamepadButtonDown { .. } => self.pad_prompts = true,
+                    Event::GamepadAxisMotion { value, .. } if value.unsigned_abs() > 8192 => {
+                        self.pad_prompts = true
+                    }
                     Event::KeyDown { .. } | Event::MouseButtonDown { .. } => {
                         self.pad_prompts = false
                     }
@@ -746,5 +758,55 @@ fn desktop_options_round_trip() -> crate::Result<()> {
     let loaded = crate::preferences::Preferences::load(data.path())?;
     assert_eq!(loaded.volume, 95);
     assert_eq!(loaded.keyboard["Confirm"], "H");
+    if host.pad.is_none() {
+        virtual_pad_round_trip(&mut host)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+fn virtual_pad_round_trip(host: &mut Desktop) -> crate::Result<()> {
+    use sdl3::joystick::{JoystickType, VirtualJoystickDescription};
+    let hub = host._sdl.joystick()?;
+    let connect = || {
+        hub.attach_virtual_joystick(
+            VirtualJoystickDescription::new()
+                .joystick_type(JoystickType::Gamepad)
+                .with_axis(Axis::LeftX)
+                .with_button(Button::South)
+                .with_button(Button::East)
+                .with_button(Button::RightStick),
+        )
+    };
+    let first = connect()?;
+    let stick = hub.open(first.id())?;
+    assert!(host.poll(None)?);
+    assert_eq!(host.pad.as_ref().unwrap().id()?, first.id());
+    stick.set_virtual_axis(0, 26000)?;
+    assert!(host.poll(None)?);
+    assert!(host.input.circle_x > 0.65, "axis={}", host.input.circle_x);
+    assert!(host.pad_prompts);
+    stick.set_virtual_button(0, true)?;
+    assert!(host.poll(None)?);
+    assert!(host.input.buttons.contains(Pad::A));
+    let second = connect()?;
+    let spare = hub.open(second.id())?;
+    assert!(host.poll(None)?);
+    spare.set_virtual_button(Button::RightStick as u32, true)?;
+    assert!(host.poll(None)?);
+    assert!(!host.toggle_map);
+    drop(stick);
+    drop(first);
+    assert!(host.poll(None)?);
+    assert_eq!(host.pad.as_ref().unwrap().id()?, second.id());
+    assert_eq!(host.input.circle_x, 0.);
+    assert!(!host.input.buttons.contains(Pad::A));
+    spare.set_virtual_button(1, true)?;
+    assert!(host.poll(None)?);
+    assert!(host.input.buttons.contains(Pad::B));
+    drop(spare);
+    drop(second);
+    assert!(host.poll(None)?);
+    assert!(host.input.buttons.is_empty() && host.pad.is_none() && !host.pad_prompts);
     Ok(())
 }
