@@ -44,6 +44,13 @@ pub fn enabled(v: View, key: Pad) -> bool {
         .enumerate()
         .any(|(i, (_, _, k, _))| v.shortcuts & (1 << i) != 0 && *k == key)
 }
+pub fn choice_buttons(v: View) -> impl Iterator<Item = (Pad, &'static str)> + Clone {
+    // Hide text, Back or Cancel, and OK are independently enabled.
+    [11, 5, 14, 9].into_iter().filter_map(move |i| {
+        let (_, _, k, label) = COMMANDS[i];
+        (v.shortcuts & (1 << i) != 0).then_some((k, label))
+    })
+}
 pub fn speaking(v: View) -> bool {
     // Mode 29 is also used while executing ordinary skills. Enter the
     // compact dialogue layout only when the message buttons are present.

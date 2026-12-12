@@ -480,6 +480,12 @@ impl Game {
             }
         }
         if let Some(dialog) = &choices {
+            if next.page == Page::Hidden {
+                next.shortcuts = crate::actions::read(mem).unwrap_or_default();
+                let help = crate::menu::choice_help(mem);
+                changed |= help != self.help;
+                self.help = help;
+            }
             next.ready = dialog.interactive;
             next.count = dialog.lines.len() as u8;
             next.choice = Some(dialog.row);

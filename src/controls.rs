@@ -38,7 +38,8 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
     if partner_prompt(view) {
         (352, 650, 288, 53)
     } else if view.choice.is_some() {
-        let gap = (432 / (view.count as i32).max(1)).min(64);
+        let space = if view.page == Page::Hidden { 360 } else { 432 };
+        let gap = (space / (view.count as i32).max(1)).min(64);
         // Leave the speaker's face above, and the subtitle box below.
         let h = gap * i32::from(view.count);
         let top = if view.page == Page::Hidden || crate::actions::speaking(view) {
@@ -120,11 +121,30 @@ pub fn difficulty_buttons(view: View) -> [(i32, i32, Intent, Pad, &'static str);
         (x + w - 130, y - 55, Intent::Confirm, Pad::A, "OK"),
     ]
 }
+pub fn prompt_keys(view: View) -> impl Iterator<Item = (i32, i32, Pad, &'static str)> {
+    let (l, t, w, _) = geometry(view);
+    let keys = crate::actions::choice_buttons(view);
+    let start = l + w - 130 * (keys.clone().count() as i32);
+    keys.enumerate()
+        .map(move |(i, (key, label))| (start + i as i32 * 130, t - 66, key, label))
+}
 pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
     if !view.ready {
         return None;
     }
     let (x, y) = point;
+    if view.page == Page::Hidden && view.choice.is_some() {
+        for (l, t, key, _) in prompt_keys(view) {
+            if (l as f32..(l + 130) as f32).contains(&x) && (t as f32..(t + 46) as f32).contains(&y)
+            {
+                return Some(if key == Pad::A {
+                    Intent::Confirm
+                } else {
+                    Intent::Shortcut(key)
+                });
+            }
+        }
+    }
     if view.page == Page::Difficulty && view.choice.is_none() {
         for (l, t, intent, _, _) in difficulty_buttons(view) {
             if (l as f32..(l + 130) as f32).contains(&x) && (t as f32..(t + 44) as f32).contains(&y)
@@ -581,6 +601,29 @@ mod tests {
             nav.title_services(&mut g, &mut load);
             assert!(load.buttons.contains(Pad::A));
         }
+    }
+    #[test]
+    fn facility_prompts_offer_only_the_enabled_actions() {
+        let mut v = View {
+            page: Page::Hidden,
+            ready: true,
+            count: 4,
+            choice: Some(1),
+            shortcuts: (1 << 11) | (1 << 5) | (1 << 9),
+            ..Default::default()
+        };
+        assert!(matches!(
+            hit_test(v, (856., 188.)),
+            Some(Intent::Shortcut(Pad::R))
+        ));
+        assert!(matches!(
+            hit_test(v, (998., 188.)),
+            Some(Intent::Shortcut(Pad::B))
+        ));
+        assert!(matches!(hit_test(v, (1157., 188.)), Some(Intent::Confirm)));
+        v.shortcuts = 1 << 9;
+        assert!(hit_test(v, (998., 188.)).is_none());
+        assert!(matches!(hit_test(v, (1120., 272.)), Some(Intent::Row(0))));
     }
     #[test]
     fn level_rows_do_not_advance_the_message() {

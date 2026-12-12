@@ -758,6 +758,17 @@ impl Ui {
     fn prompt(&mut self, game: &Game, hover: Option<u8>) {
         let c = game.choices.as_ref().unwrap();
         let (l, t, w, h) = crate::controls::geometry(game.view);
+        if game.view.page == Page::Hidden {
+            for (x, y, key, label) in crate::controls::prompt_keys(game.view) {
+                self.shade(x, y, 129, 46, BG, 230);
+                self.hint(x + 3, y + 30, 124, key, label, true);
+            }
+            if t >= 219 {
+                self.floating_help(l - 51, t - 149, w + 58, &game.help);
+            } else {
+                self.floating_help(278, 415, 515, &game.help);
+            }
+        }
         let across = crate::controls::partner_prompt(game.view);
         let (cols, rows) = if across {
             (2, 1)

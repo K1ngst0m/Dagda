@@ -315,6 +315,19 @@ pub fn settings(m: &Memory) -> Option<Settings> {
     })
 }
 
+pub fn choice_help(m: &Memory) -> Vec<String> {
+    // A confirmation (e.g. accepting a free heal) can retain the
+    // previous menu's help buffer while disabling the description.
+    if m.plain_read32(0x57f0c8)
+        .and_then(|p| p.checked_add(0x5e8))
+        .and_then(|p| m.plain_read32(p))
+        == Some(0x10000)
+    {
+        help(m)
+    } else {
+        Vec::new()
+    }
+}
 pub fn help(m: &Memory) -> Vec<String> {
     let Some(work) = m
         .plain_read32(0x57f0c8)
