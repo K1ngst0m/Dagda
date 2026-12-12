@@ -364,6 +364,9 @@ pub fn source_slot(m: &Memory, mode: u8) -> Option<usize> {
         }
         (2, 8, 21) => {
             let caster = half(&a, 0x38);
+            if caster == u16::MAX {
+                return Some(0);
+            }
             let stock = words::<192>(m, p.checked_add(0xa80)?)?;
             (caster < 24).then_some(())?;
             stock

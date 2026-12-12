@@ -509,7 +509,7 @@ impl Ui {
                 let top = if row == 0 { 279 } else { 314 + row * 85 };
                 if i == 0 || i == 4 {
                     self.panel(603, top - 37, 649, 35);
-                    if i == 4 {
+                    if game.unit_source.is_some_and(|slot| (i == 0) == (slot < 4)) {
                         if let Some(u) = game
                             .unit_source
                             .and_then(|index| game.roster.get(index))
@@ -579,7 +579,7 @@ impl Ui {
                         &u.name,
                         112 - status_width,
                     );
-                    if game.unit_source == Some(index) {
+                    if game.unit_source == Some(index) && game.view.row as usize != index {
                         for y in [top, top + 78] {
                             self.rect(left, y, 159, 2, AQUA);
                         }
