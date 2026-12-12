@@ -469,7 +469,13 @@ impl Game {
                     && c.entries.get(c.row as usize).is_some_and(|e| e.id == 51)
             });
         let difficulty_message = next.page == Page::Difficulty && !next.ready;
-        if (matches!(next.page, Page::Hidden | Page::Battle) || difficulty_message || dds)
+        // The completion message can wait indefinitely for Next. Don't
+        // leave a disabled slot selector on top of its action bar.
+        let file_message = matches!(next.page, Page::Load | Page::Save) && !next.ready;
+        if (matches!(next.page, Page::Hidden | Page::Battle)
+            || difficulty_message
+            || file_message
+            || dds)
             && choices.is_none()
         {
             if let Some(mask) = crate::dialogue::read(mem)
@@ -481,6 +487,7 @@ impl Game {
                     mask
                 };
                 next.page = Page::Dialogue;
+                next.row = 0;
                 next.ready = true;
                 next.count = crate::dialogue::actions(mask).count() as u8;
             }
@@ -501,6 +508,7 @@ impl Game {
         let results = (next.page == Page::Dialogue
             && !dds
             && !difficulty_message
+            && !file_message
             && next.mode < crate::dialogue::TUTORIAL)
             .then(|| crate::results::Summary::read(mem))
             .flatten();

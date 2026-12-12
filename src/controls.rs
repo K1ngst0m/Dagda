@@ -702,6 +702,34 @@ mod tests {
         assert!(hit_test(v, (815., 190.)).is_none());
     }
     #[test]
+    fn completing_a_file_action_drops_the_slot_hitboxes_and_mouse_pulse() {
+        let mut g = Game::default();
+        g.view = View {
+            page: Page::Dialogue,
+            mode: 15,
+            count: 4,
+            ready: true,
+            ..View::default()
+        };
+        assert!(hit_test(g.view, (1090., 689.)).is_none());
+        let next = hit_test(g.view, (1175., 30.)).unwrap();
+        let mut nav = Navigation::default();
+        assert!(nav.command(&g, g.view, next, 1));
+        let mut input = InputState::default();
+        nav.apply(&g, &mut input, 1);
+        assert_eq!(input.buttons, Pad::A);
+        g.view = View {
+            page: Page::Save,
+            epoch: 1,
+            ready: true,
+            count: 5,
+            ..View::default()
+        };
+        let mut input = InputState::default();
+        nav.apply(&g, &mut input, 2);
+        assert!(input.buttons.is_empty());
+    }
+    #[test]
     fn quest_and_story_actions_follow_their_visible_bounds() {
         let mut v = View {
             page: Page::Dialogue,
