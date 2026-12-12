@@ -69,6 +69,38 @@ impl Ui {
         if b.mode == 2 {
             return;
         }
+        if b.mode == 29 {
+            // Some negotiators lean into the left of the scene. Keep faces
+            // and resource costs within the same top strip as the controls.
+            for (i, (u, partner)) in b
+                .party
+                .iter()
+                .flatten()
+                .map(|u| (u, false))
+                .chain(b.partner.iter().map(|u| (u, true)))
+                .enumerate()
+            {
+                let x = 22 + 125 * i as i32;
+                self.shade(x, 7, 123, 52, BG, 215);
+                if partner {
+                    self.partner_face(u.id, x + 1, 8, 50);
+                } else {
+                    self.face(u.portrait, x + 1, 8, 50);
+                }
+                for (line, value, color) in [
+                    (0, u.hp, if u.hp == 0 { 0xff564f } else { 0xfbbe62 }),
+                    (1, u.mp, AQUA),
+                ] {
+                    if line == 1 && u.max_mp == 0 {
+                        continue;
+                    }
+                    let y = 28 + line * 23;
+                    self.rect(x + 53, y - 11, 4, 12, color);
+                    self.label(x + 63, y, 20., LIGHT, true, &value.to_string(), 57);
+                }
+            }
+            return;
+        }
         if b.mode != 6 {
             let mut y = 26;
             for (i, unit) in b.party.iter().enumerate() {
