@@ -6,10 +6,12 @@ mod code;
 pub mod logic;
 mod message;
 mod model;
+mod selection;
 use crate::{
     engine::{CODE_SHA, TITLE},
     Options, Result,
 };
+pub use selection::Selection;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
@@ -67,6 +69,7 @@ pub struct Active {
     temp: Option<TempDir>,
     pub ui: BTreeMap<String, String>,
     pub logic: logic::Rules,
+    pub selection: Selection,
 }
 fn safe_path(p: &str) -> Result<()> {
     if p.is_empty()
@@ -113,16 +116,20 @@ impl Active {
         self.temp.as_ref().map(|v| v.path().to_path_buf())
     }
     pub fn load(options: &Options) -> Result<Self> {
+        Self::load_inner(options, None)
+    }
+    fn load_inner(options: &Options, trial: Option<&Selection>) -> Result<Self> {
         charset::Codec::default().install();
         let mut font_installed = false;
         let mut result = Self {
             temp: None,
             ui: BTreeMap::new(),
             logic: Default::default(),
+            selection: Default::default(),
         };
         let default = options.data.join("profile.toml");
         let path = options.profile.as_ref().unwrap_or(&default);
-        if !options.safe_mode && options.profile.is_none() && !path.exists() {
+        if !options.safe_mode && trial.is_none() && options.profile.is_none() && !path.exists() {
             return Ok(result);
         }
         let temp = tempfile::Builder::new().prefix("smt4a-").tempdir()?;
@@ -133,7 +140,12 @@ impl Active {
             return Ok(result);
         }
         let profile = fs::read_to_string(path)?;
-        let plan: Profile = toml::from_str(&profile)?;
+        let mut plan: Profile = toml::from_str(&profile)?;
+        result.selection = Selection::read(&options.data, path, &plan.packages)?;
+        if let Some(proposed) = trial {
+            proposed.check(&result.selection)?;
+        }
+        trial.unwrap_or(&result.selection).filter(&mut plan);
         let root = path
             .canonicalize()?
             .parent()
@@ -316,7 +328,7 @@ impl Active {
         }
         let hash = format!("{:x}", digest.finalize());
         println!("mod_profile={hash}");
-        if !options.verify {
+        if !options.verify && trial.is_none() {
             fs::create_dir_all(&options.data)?;
             let receipt =
                 serde_json::json!({"sha256":hash,"packages":plan.packages,"owners":owners});

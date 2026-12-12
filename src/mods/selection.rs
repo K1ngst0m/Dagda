@@ -1,0 +1,168 @@
+//! Persistent player choices live in the save profile, never beside
+//! third-party manifests. A different ordered package list gets a fresh key.
+use super::*;
+use std::io::Write;
+const PAGE: usize = 8;
+
+#[derive(serde::Serialize, Deserialize, Clone, Default)]
+#[serde(deny_unknown_fields)]
+struct Choices {
+    disabled: BTreeSet<String>,
+}
+#[derive(Clone, Default)]
+pub struct Selection {
+    file: PathBuf,
+    packages: Vec<String>,
+    original: Choices,
+    staged: Choices,
+    offset: usize,
+}
+impl Selection {
+    pub(super) fn read(data: &Path, source: &Path, ids: &[String]) -> Result<Self> {
+        let mut hash = Sha256::new();
+        hash.update(source.canonicalize()?.as_os_str().as_encoded_bytes());
+        hash.update([0]);
+        hash.update(serde_json::to_vec(ids)?);
+        let file = data
+            .join("mod-profiles")
+            .join(format!("{:x}.toml", hash.finalize()));
+        let original: Choices = match fs::read_to_string(&file) {
+            Ok(text) => toml::from_str(&text)?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Choices::default(),
+            Err(e) => return Err(e.into()),
+        };
+        Ok(Self {
+            file,
+            packages: ids.to_owned(),
+            staged: original.clone(),
+            original,
+            offset: 0,
+        })
+    }
+    pub fn changed(&self) -> bool {
+        self.original.disabled != self.staged.disabled
+    }
+    pub fn summary(&self) -> String {
+        let count = self.packages.len();
+        if count == 0 {
+            return "No packages".into();
+        }
+        let enabled = self
+            .packages
+            .iter()
+            .filter(|id| !self.original.disabled.contains(*id))
+            .count();
+        format!("{enabled} / {count}")
+    }
+    pub fn reset(&mut self) {
+        self.offset = 0;
+        self.staged = self.original.clone();
+    }
+    pub fn rows(&self) -> Vec<(String, String)> {
+        let mut v = vec![(
+            "Apply and restart".into(),
+            if self.changed() {
+                "Pending".into()
+            } else {
+                String::new()
+            },
+        )];
+        for id in self.packages.iter().skip(self.offset).take(PAGE) {
+            v.push((
+                id.clone(),
+                if self.staged.disabled.contains(id) {
+                    "Off"
+                } else {
+                    "On"
+                }
+                .into(),
+            ));
+        }
+        if self.offset + PAGE < self.packages.len() {
+            v.push(("Next page".into(), String::new()));
+        }
+        if self.offset > 0 {
+            v.push(("Previous page".into(), String::new()));
+        }
+        v
+    }
+    pub fn toggle(&mut self, row: usize) -> usize {
+        if row == 0 {
+            return 0;
+        }
+        if let Some(id) = self
+            .packages
+            .get(self.offset + row - 1)
+            .filter(|_| row <= PAGE)
+        {
+            if !self.staged.disabled.remove(id) {
+                self.staged.disabled.insert(id.clone());
+            }
+            return row;
+        }
+        if row == PAGE + 1 && self.offset + PAGE < self.packages.len() {
+            self.offset += PAGE;
+        } else {
+            self.offset = self.offset.saturating_sub(PAGE);
+        }
+        1
+    }
+    pub(super) fn filter(&self, plan: &mut Profile) {
+        plan.packages.retain(|p| !self.staged.disabled.contains(p));
+    }
+    pub fn apply(&self, options: &Options) -> Result<()> {
+        // The loader installs a thread-local charset. Trial loads must not
+        // replace the current game's codec, receipt, hooks or generated files.
+        std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    Active::load_inner(options, Some(self))
+                        .map(drop)
+                        .map_err(|e| e.to_string())
+                })
+                .join()
+                .map_err(|_| "Mod verification failed")?
+        })?;
+        let dir = self.file.parent().ok_or("Invalid mod settings path")?;
+        fs::create_dir_all(dir)?;
+        let mut stage = tempfile::NamedTempFile::new_in(dir)?;
+        stage.write_all(toml::to_string(&self.staged)?.as_bytes())?;
+        stage.as_file().sync_all()?;
+        stage.persist(&self.file)?;
+        Ok(())
+    }
+    pub(super) fn check(&self, current: &Self) -> Result<()> {
+        if current.file != self.file || current.original.disabled != self.original.disabled {
+            return Err("Profile changed on disk. Reopen the game first.".into());
+        }
+        Ok(())
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn pages_do_not_reorder_the_profile() {
+        let mut selection = Selection {
+            packages: (0..17).map(|n| n.to_string()).collect(),
+            ..Default::default()
+        };
+        assert_eq!(selection.toggle(9), 1);
+        selection.toggle(8);
+        selection.toggle(9);
+        selection.toggle(1);
+        selection.toggle(2);
+        assert_eq!(selection.rows()[8], ("15".into(), "Off".into()));
+        let mut plan = Profile {
+            packages: selection.packages.clone(),
+        };
+        selection.filter(&mut plan);
+        assert_eq!(
+            plan.packages,
+            (0..15).map(|n| n.to_string()).collect::<Vec<_>>()
+        );
+        selection.reset();
+        assert!(!selection.changed());
+        assert_eq!(selection.summary(), "17 / 17");
+    }
+}

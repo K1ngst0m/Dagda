@@ -97,6 +97,8 @@ pub enum Page {
     Main,
     Keys,
     Buttons,
+    Mods,
+    ApplyMods,
     Restart,
     Backups,
     Restore,
@@ -114,6 +116,7 @@ pub enum Direction {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Restart {
     Game,
+    Mods,
     Restore(String),
 }
 
@@ -144,6 +147,7 @@ pub struct Menu {
     pub restart: Option<Restart>,
     pub busy: bool,
     pub replaying: bool,
+    pub mods: crate::mods::Selection,
     backups: Vec<String>,
     offset: usize,
     selected: usize,
@@ -179,6 +183,7 @@ impl Menu {
             restart: None,
             busy: false,
             replaying: false,
+            mods: Default::default(),
             backups: vec![],
             offset: 0,
             selected: 0,
@@ -240,6 +245,7 @@ impl Menu {
                 ("Frame interpolation".into(), on(p.interpolation)),
                 ("Keyboard".into(), "Change keys".into()),
                 ("Controller".into(), "Change buttons".into()),
+                ("Mods".into(), self.mods.summary()),
                 ("Restart game".into(), String::new()),
                 ("Save backups".into(), String::new()),
                 ("Quit game".into(), String::new()),
@@ -261,6 +267,11 @@ impl Menu {
                 })
                 .chain([("Reset bindings".into(), String::new())])
                 .collect(),
+            Page::Mods => self.mods.rows(),
+            Page::ApplyMods => vec![
+                ("Go back".into(), String::new()),
+                ("Apply mods and restart".into(), String::new()),
+            ],
             Page::Restart => vec![
                 ("Go back".into(), String::new()),
                 ("Restart without saving".into(), String::new()),
@@ -374,6 +385,9 @@ impl Menu {
             Back => {
                 if self.page == Page::Main {
                     self.toggle()
+                } else if self.page == Page::ApplyMods {
+                    self.page = Page::Mods;
+                    self.row = 0;
                 } else if self.page == Page::Restore {
                     self.page = Page::Backups;
                     self.row = self.selected - self.offset + 1;
@@ -381,9 +395,10 @@ impl Menu {
                     self.row = match self.page {
                         Page::Keys => 6,
                         Page::Buttons => 7,
-                        Page::Restart => 8,
-                        Page::Backups => 9,
-                        _ => 10,
+                        Page::Mods => 8,
+                        Page::Restart => 9,
+                        Page::Backups => 10,
+                        _ => 11,
                     };
                     self.page = Page::Main;
                 }
@@ -411,8 +426,8 @@ impl Menu {
                             p.aspect = RATIOS[(i as i32 + delta).rem_euclid(3) as usize].into();
                         }
                         5 => p.interpolation = !p.interpolation,
-                        6..=10 if d == Accept => {
-                            if matches!(self.row, 8 | 9) && self.replaying {
+                        6..=11 if d == Accept => {
+                            if matches!(self.row, 8..=10) && self.replaying {
                                 self.notice = "Unavailable during replay".into();
                                 return false;
                             }
@@ -423,11 +438,15 @@ impl Menu {
                             self.page = [
                                 Page::Keys,
                                 Page::Buttons,
+                                Page::Mods,
                                 Page::Restart,
                                 Page::Backups,
                                 Page::Quit,
                             ][self.row - 6];
                             self.row = 0;
+                            if self.page == Page::Mods {
+                                self.mods.reset();
+                            }
                             if self.page == Page::Backups {
                                 self.refresh_backups();
                             }
@@ -438,6 +457,8 @@ impl Menu {
                         self.dirty = true;
                     }
                 }
+                Page::Mods if self.row > 0 => self.row = self.mods.toggle(self.row),
+                Page::Mods if d == Accept && self.mods.changed() => self.page = Page::ApplyMods,
                 Page::Backups if d == Accept => {
                     let index = self.offset + self.row.saturating_sub(1);
                     if self.row == 0 {
@@ -467,7 +488,7 @@ impl Menu {
                         self.row = 1;
                     }
                 }
-                Page::Quit | Page::Restart | Page::Restore if d == Accept => {
+                Page::Quit | Page::Restart | Page::Restore | Page::ApplyMods if d == Accept => {
                     if self.row == 0 {
                         return self.action(Back);
                     }
@@ -481,6 +502,8 @@ impl Menu {
                         self.restart = Some(Restart::Restore(name.clone()));
                     } else if self.page == Page::Restart {
                         self.restart = Some(Restart::Game);
+                    } else if self.page == Page::ApplyMods {
+                        self.restart = Some(Restart::Mods);
                     }
                     self.flush();
                     return true;
@@ -521,7 +544,7 @@ mod tests {
             crate::saves::backup(tmp.path())?;
         }
         m.toggle();
-        m.row = 9;
+        m.row = 10;
         m.busy = true;
         assert!(!m.action(Accept));
         assert_eq!(m.page, Page::Main);

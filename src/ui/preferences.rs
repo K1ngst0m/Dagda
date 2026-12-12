@@ -19,6 +19,8 @@ impl Ui {
             Tab::Main => "PC settings",
             Tab::Keys => "Keyboard",
             Tab::Buttons => "Controller",
+            Tab::Mods => "Mod profile",
+            Tab::ApplyMods => "Apply mods?",
             Tab::Restart => "Restart game?",
             Tab::Backups => "Save backups",
             Tab::Restore => "Restore backup?",
@@ -51,6 +53,12 @@ impl Ui {
             "Restart game to apply"
         } else if m.page == Tab::Main && m.row == 2 {
             "Left / Right   Adjust       Enter   Mute"
+        } else if m.page == Tab::Mods && rows.len() == 1 {
+            "Load a profile.toml with packages to manage them here."
+        } else if m.page == Tab::Mods {
+            "Enter   Toggle package        Esc   Discard changes"
+        } else if m.page == Tab::ApplyMods {
+            "Restarting discards unsaved progress."
         } else if m.page == Tab::Backups {
             "Select a date to restore all saved slots and extra data."
         } else if m.page == Tab::Restore {

@@ -275,6 +275,9 @@ fn play(options: &Options) -> Result<Option<(preferences::Restart, preferences::
     let mut desktop = (!options.headless)
         .then(|| desktop::Desktop::open(&options.prefs, &options.data, options.frames.is_some()))
         .transpose()?;
+    if let Some(host) = &mut desktop {
+        host.menu.mods = std::mem::take(&mut active.selection);
+    }
     let creator = desktop.as_ref().map(|d| d.canvas.texture_creator());
     let mut texture = None;
     let mut overlay = None;
@@ -325,6 +328,16 @@ fn play(options: &Options) -> Result<Option<(preferences::Restart, preferences::
                 if !host.poll(system.keyboard_request())? {
                     if let Some(restart) = host.menu.restart.take() {
                         if replay.is_none() {
+                            if restart == preferences::Restart::Mods {
+                                if let Err(e) = host.menu.mods.apply(options) {
+                                    log::error!("Cannot apply mod profile: {e}");
+                                    host.menu.page = preferences::Page::Mods;
+                                    host.menu.row = 0;
+                                    host.menu.notice = e.to_string();
+                                    host.menu.touch();
+                                    continue;
+                                }
+                            }
                             return Ok(Some((restart, host.menu.prefs.clone())));
                         }
                     }
