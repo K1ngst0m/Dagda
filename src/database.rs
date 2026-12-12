@@ -27,7 +27,7 @@ fn window(total: u32, start: u32, row: u32, cap: u32, limit: u32) -> Option<std:
     (total <= limit && start < total && row < cap && row < total - start)
         .then(|| start..total.min(start + cap))
 }
-fn grid(mode: u8, heading: &str, total: u32, start: u32, row: u32) -> List {
+pub(super) fn grid(mode: u8, heading: &str, total: u32, start: u32, row: u32) -> List {
     List {
         mode,
         heading: heading.into(),
@@ -300,6 +300,7 @@ mod tests {
     }
 }
 
+use crate::status::{DEMON, EQUIPMENT, HERO, ORDER};
 use zakuro_core::services::hid::PadState as Pad;
 pub fn actions(mode: u8) -> &'static [(Pad, &'static str)] {
     match mode {
@@ -316,6 +317,20 @@ pub fn actions(mode: u8) -> &'static [(Pad, &'static str)] {
             (Pad::X, "Sort"),
             (Pad::B, "Back"),
         ],
+        DEMON => &[
+            (Pad::L, "All"),
+            (Pad::R, "Profile"),
+            (Pad::X, "Order"),
+            (Pad::B, "Back"),
+        ],
+        HERO => &[
+            (Pad::L, "All"),
+            (Pad::R, "Equip"),
+            (Pad::X, "Order"),
+            (Pad::B, "Back"),
+        ],
+        EQUIPMENT => &[(Pad::L, "Skills"), (Pad::R, "All"), (Pad::B, "Back")],
+        ORDER => &[(Pad::B, "Cancel"), (Pad::A, "OK")],
         PROFILE => &[(Pad::L, "Skill"), (Pad::R, "All"), (Pad::B, "Back")],
         SKILLS => &[(Pad::L, "All"), (Pad::R, "Profile"), (Pad::B, "Back")],
         NOTES => &[(Pad::X, "Sort"), (Pad::B, "Back"), (Pad::A, "OK")],
@@ -325,7 +340,10 @@ pub fn actions(mode: u8) -> &'static [(Pad, &'static str)] {
 
 pub fn actions_left(mode: u8) -> i32 {
     let width = actions(mode).len() as i32 * 155;
-    if matches!(mode, ANALYZE | PROFILE | SKILLS) {
+    if matches!(
+        mode,
+        ANALYZE | PROFILE | SKILLS | EQUIPMENT | DEMON | HERO | ORDER
+    ) {
         640 - width / 2
     } else {
         1250 - width

@@ -149,6 +149,9 @@ pub fn skill_icon(m: &Memory, id: u16) -> Option<u8> {
     }
 }
 pub fn list(m: &Memory, camp: &crate::menu::Camp) -> Option<List> {
+    if camp.group == 4 && matches!(camp.state, 23 | 27 | 76) {
+        return crate::status::party(m);
+    }
     if camp.group == 7 && camp.state > 6 {
         return crate::database::read(m, camp.state);
     }

@@ -317,8 +317,8 @@ impl Ui {
                 self.hint(l + w - 353, t - 16, 154, Pad::R, "Names", true);
             }
             for (i, (u, v, key, caption)) in [
-                (30, 286, Pad::UP, "Up"),
-                (30, 406, Pad::DOWN, "Down"),
+                (30, 286, Pad::UP, "Floor +"),
+                (30, 406, Pad::DOWN, "Floor −"),
                 (0, 286, Pad::Y, "Position"),
                 (0, 406, Pad::X, "Goal"),
                 (

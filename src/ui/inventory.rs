@@ -161,7 +161,7 @@ impl Ui {
         let Some(list) = &game.list else {
             return;
         };
-        if (crate::database::ANALYZE..=crate::database::SKILLS).contains(&list.mode) {
+        if (crate::database::ANALYZE..=crate::status::ORDER).contains(&list.mode) {
             self.database(game.view, list, hover);
             return;
         }

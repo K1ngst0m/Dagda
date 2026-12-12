@@ -34,11 +34,15 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
     } else if view.page == Page::List && view.mode == crate::results::REPLACE {
         (817, 134, 420, 33)
     } else if view.page == Page::List
-        && (crate::database::ANALYZE..=crate::database::SKILLS).contains(&view.mode)
+        && (crate::database::ANALYZE..=crate::status::ORDER).contains(&view.mode)
     {
         match view.mode {
             crate::database::ANALYZE => (659, 135, 201, 36),
-            crate::database::SKILLS => (658, 135, 310, 39),
+            crate::status::EQUIPMENT => (654, 135, 519, 46),
+            crate::status::ORDER => (652, 120, 379, 39),
+            crate::status::DEMON | crate::status::HERO | crate::database::SKILLS => {
+                (658, 135, 310, 39)
+            }
             crate::database::PROFILE => (60, 170, 621, 36),
             crate::database::LOG => (640, 161, 551, 78),
             crate::database::INBOX => (626, 190, 579, 107),
@@ -132,14 +136,18 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
     }
     if view.choice.is_none()
         && view.page == Page::List
-        && (crate::database::ANALYZE..=crate::database::SKILLS).contains(&view.mode)
+        && (crate::database::ANALYZE..=crate::status::ORDER).contains(&view.mode)
     {
         let actions = crate::database::actions(view.mode);
         let left = crate::database::actions_left(view.mode) as f32;
         if (666.0..716.).contains(&y) && (left..1250.).contains(&x) {
             return actions
                 .get(((x - left) / 155.) as usize)
-                .map(|&(key, _)| Intent::Shortcut(key));
+                .map(|&(key, _)| match key {
+                    Pad::A => Intent::Confirm,
+                    Pad::B => Intent::Back,
+                    _ => Intent::Shortcut(key),
+                });
         }
         if matches!(view.mode, crate::database::LOG | crate::database::PROFILE) || y >= 630. {
             return None;
@@ -374,6 +382,27 @@ mod tests {
                 assert_eq!(input.buttons, if tick < 15 { key } else { Pad::empty() });
             }
         }
+    }
+    #[test]
+    fn database_readers_do_not_confirm_a_hidden_row() {
+        let mut view = View {
+            page: Page::List,
+            mode: crate::database::PROFILE,
+            count: 10,
+            ready: true,
+            ..Default::default()
+        };
+        assert!(hit_test(view, (150., 236.)).is_none());
+        assert!(matches!(hit_test(view, (828., 687.)), Some(Intent::Back)));
+        view.mode = crate::status::ORDER;
+        assert!(matches!(hit_test(view, (702., 249.)), Some(Intent::Row(3))));
+        assert!(matches!(
+            hit_test(view, (710., 683.)),
+            Some(Intent::Confirm)
+        ));
+        view.choice = Some(0);
+        view.count = 2;
+        assert!(hit_test(view, (710., 683.)).is_none());
     }
     #[test]
     fn teaching_only_clicks_in_the_active_column() {

@@ -1,4 +1,5 @@
 use super::*;
+use crate::status::{DEMON, EQUIPMENT, HERO, ORDER};
 use crate::{database::*, game::View, inventory::List};
 use zakuro_core::services::hid::PadState as Pad;
 impl Ui {
@@ -54,7 +55,10 @@ impl Ui {
                         PALE,
                         e.detail.trim_start_matches("Lv. "),
                     );
-                } else if view.mode == SKILLS {
+                } else if matches!(view.mode, SKILLS | DEMON | HERO | ORDER) {
+                    if view.mode == ORDER && e.detail == "Move" {
+                        self.shade(x, top, w, h - 1, 0x0878ae, 134);
+                    }
                     if let Some(icon) = e.icon {
                         self.element(icon, x + 46, top + 6, 24);
                     }
@@ -96,7 +100,15 @@ impl Ui {
                     }
                 }
             }
-            if matches!(view.mode, ANALYZE | SKILLS) {
+            if matches!(
+                view.mode,
+                ANALYZE | SKILLS | DEMON | HERO | ORDER | EQUIPMENT
+            ) {
+                if view.mode == DEMON && !list.secondary.is_empty() {
+                    self.panel(608, 599, 467, 47);
+                    self.label(624, 630, 21., AQUA, true, "Learnable", 139);
+                    self.label(763, 630, 22., LIGHT, true, &list.secondary.join("  "), 287);
+                }
                 self.floating_help(603, y + height + 19, 406, &list.help);
             }
         }

@@ -23,6 +23,7 @@ mod saves;
 #[cfg(debug_assertions)]
 mod scene;
 mod shop;
+mod status;
 mod ui;
 mod whisper;
 
