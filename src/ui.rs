@@ -4,12 +4,14 @@ mod anim;
 mod assets;
 mod battle;
 mod field;
+mod hints;
 mod inventory;
 pub mod layout;
 mod name;
 mod preferences;
 mod settings;
 mod theme;
+mod whisper;
 use crate::{
     controls::{hit_test, list_geometry, Intent},
     game::{Game, Page},
@@ -86,6 +88,7 @@ pub struct Ui {
     pub canvas: Pixmap,
     fonts: [FontArc; 2],
     art: assets::Art,
+    hints: hints::Hints,
     fallback: Option<FontArc>,
     strings: std::collections::HashMap<String, String>,
     key: Option<(u64, Option<u8>, Option<String>, u64)>,
@@ -122,6 +125,7 @@ impl Ui {
         Ok(Self {
             edges: false,
             art: assets::Art::new(title),
+            hints: Default::default(),
             fallback,
             strings,
             key: None,
@@ -225,17 +229,11 @@ impl Ui {
             0xffffff,
             0.95,
         );
+        use zakuro_core::services::hid::PadState as Pad;
         if back {
-            self.center(877, 682, 155, 24., LIGHT, "Esc    Back");
+            self.hint(877, 682, 155, Pad::B, "Back", true);
         }
-        self.center(
-            1050,
-            682,
-            180,
-            24.,
-            if can { LIGHT } else { MUTED },
-            "Enter    OK",
-        );
+        self.hint(1050, 682, 180, Pad::A, "OK", can);
     }
     fn title(&mut self, game: &Game, hover: Option<u8>) {
         let items = [
@@ -784,6 +782,8 @@ impl Ui {
         self.edges = false;
         match game.view.page {
             Page::Name => self.name_form(game, hover),
+            Page::Whisper => self.whisper(game, hover),
+            Page::Dialogue => self.dialogue(game.view.mode, hover),
             Page::List if game.choices.is_none() => self.inventory(game, hover),
             Page::Units => self.camp(game, hover),
             Page::Audio | Page::Difficulty => self.settings(game, hover),

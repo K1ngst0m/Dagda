@@ -6,6 +6,7 @@ pub enum Intent {
     Row(u8),
     Confirm,
     Back,
+    Shortcut(Pad),
 }
 #[derive(Default)]
 pub struct Navigation {
@@ -23,13 +24,22 @@ pub const fn list_geometry(page: Page) -> (i32, i32, i32, i32) {
         _ => (10, 642, 252, 70),
     }
 }
+pub fn teach_geometry(right: bool) -> (i32, i32, i32, i32) {
+    (if right { 888 } else { 30 }, 125, 362, 39)
+}
 pub fn geometry(view: View) -> (i32, i32, i32, i32) {
     if view.choice.is_some() {
         let gap = (432 / (view.count as i32).max(1)).min(64);
         (824, 316 - gap * view.count as i32 / 2, 394, gap)
+    } else if view.page == Page::Whisper {
+        teach_geometry(view.mode != 4)
     } else if matches!(view.page, Page::Difficulty | Page::Audio) {
         let h = if view.page == Page::Audio { 88 } else { 56 };
         (410, 307 - h * view.count as i32 / 2, 460, h)
+    } else if view.page == Page::List && crate::shop::fitting(view.mode) {
+        (698, 158, 207, 50)
+    } else if view.page == Page::List && (crate::shop::APPRAISE..=139).contains(&view.mode) {
+        (653, 192, 585, 37)
     } else if view.page == Page::List && view.mode == crate::camp::PARTNER {
         (45, (570 - view.count as i32 * 37).clamp(137, 563), 590, 37)
     } else if view.page == Page::List && view.mode == crate::journal::MODE {
@@ -56,10 +66,40 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
         return None;
     }
     let (x, y) = point;
+    if view.page == Page::Dialogue && view.choice.is_none() {
+        use crate::dialogue::*;
+        let pos = x - left(view.mode) as f32;
+        if (6.0..55.0).contains(&y) && pos >= 0. && x < 1260. {
+            return Some(Intent::Row((pos / WIDTH as f32) as u8));
+        }
+        return None;
+    }
     if view.page == Page::Name && view.choice.is_none() {
         return crate::name::hit(x, y).map(Intent::Row);
     }
     let (l, t, w, h) = geometry(view);
+    if view.choice.is_none()
+        && view.page == Page::List
+        && (crate::shop::APPRAISE..=139).contains(&view.mode)
+    {
+        if crate::shop::choosing(view.mode) {
+            return match (x, y) {
+                (465.0..540.0, 27.0..92.0) => Some(Intent::Shortcut(Pad::DOWN)),
+                (774.0..846.0, 27.0..92.0) => Some(Intent::Shortcut(Pad::UP)),
+                (860.0..1050.0, 635.0..707.0) => Some(Intent::Back),
+                (1050.0..1250.0, 635.0..707.0) => Some(Intent::Confirm),
+                _ => None,
+            };
+        }
+        if view.mode != crate::shop::APPRAISE && (27.0..92.0).contains(&y) {
+            match x {
+                465.0..580.0 => return Some(Intent::Shortcut(Pad::L)),
+                580.0..722.0 => return Some(Intent::Shortcut(Pad::X)),
+                722.0..846.0 => return Some(Intent::Shortcut(Pad::R)),
+                _ => (),
+            }
+        }
+    }
     if view.choice.is_none() && view.page == Page::List && view.mode == crate::journal::MODE {
         if (l as f32..(l + 2 * w) as f32).contains(&x)
             && (t as f32..(t + 2 * h) as f32).contains(&y)
@@ -152,11 +192,18 @@ impl Navigation {
         }
         let key = match intent {
             Intent::Row(index) if index >= observed.count => return false,
+            Intent::Row(i) if observed.page == Page::Dialogue && observed.choice.is_none() => {
+                let Some((k, _)) = crate::dialogue::actions(observed.mode).nth(i as usize) else {
+                    return false;
+                };
+                k
+            }
             Intent::Row(index) if index != observed.choice.unwrap_or(observed.row) => {
                 self.target = Some((observed.epoch, index));
                 self.attempts = 0;
                 return true;
             }
+            Intent::Shortcut(key) => key,
             Intent::Back => Pad::B,
             Intent::Confirm | Intent::Row(_) => {
                 if tick < self.next || !game.can_confirm() {
@@ -270,6 +317,44 @@ impl Navigation {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn quantity_clicks_cannot_sell_the_selected_row() {
+        let v = View {
+            page: Page::List,
+            mode: crate::shop::NUMBER + 8,
+            ready: true,
+            count: 10,
+            row: 8,
+            ..Default::default()
+        };
+        assert!(hit_test(v, (750., 500.)).is_none());
+        for (x, key) in [(502., Pad::DOWN), (801., Pad::UP)] {
+            let mut nav = Navigation::default();
+            let mut game = Game::default();
+            game.view = v;
+            assert!(nav.command(&game, v, hit_test(v, (x, 61.)).unwrap(), 11));
+            for tick in 11..16 {
+                let mut input = InputState::default();
+                nav.apply(&game, &mut input, tick);
+                assert_eq!(input.buttons, if tick < 15 { key } else { Pad::empty() });
+            }
+        }
+    }
+    #[test]
+    fn teaching_only_clicks_in_the_active_column() {
+        let mut v = View {
+            page: Page::Whisper,
+            mode: 3,
+            count: 3,
+            ready: true,
+            ..Default::default()
+        };
+        assert!(hit_test(v, (140., 173.)).is_none());
+        assert!(matches!(hit_test(v, (912., 210.)), Some(Intent::Row(2))));
+        v.mode = 4;
+        assert!(hit_test(v, (912., 210.)).is_none());
+        assert!(matches!(hit_test(v, (140., 173.)), Some(Intent::Row(1))));
+    }
     #[test]
     fn empty_and_replaced_slots_are_inert() {
         let mut game = Game::default();

@@ -3,6 +3,7 @@ mod camp;
 mod controls;
 mod data;
 mod desktop;
+mod dialogue;
 mod engine;
 mod fusion;
 mod game;
@@ -16,7 +17,11 @@ mod name;
 mod preferences;
 mod projection;
 mod saves;
+#[cfg(debug_assertions)]
+mod scene;
+mod shop;
 mod ui;
+mod whisper;
 
 use std::{
     collections::BTreeSet,
@@ -264,7 +269,13 @@ fn run() -> Result<()> {
         .then(|| fs::File::create(options.data.join("state.jsonl")).map(std::io::BufWriter::new))
         .transpose()?;
     let mut map_actions = mapper::Actions::default();
-    'play: for frame in 1..=frames {
+    #[cfg(debug_assertions)]
+    let scenes = scene::Scene::begin(&options, &mut system)?;
+    #[cfg(debug_assertions)]
+    let first_tick = scenes.start;
+    #[cfg(not(debug_assertions))]
+    let first_tick = 0u64;
+    'play: for frame in first_tick.saturating_add(1)..=frames {
         let mut input = Default::default();
         let mut toggle = false;
         if let Some(host) = &mut desktop {
@@ -378,6 +389,9 @@ fn run() -> Result<()> {
             let keyboard = system
                 .keyboard_request()
                 .zip(desktop.as_ref().and_then(|d| d.text.as_deref()));
+            if let Some(host) = &desktop {
+                ui.input_source(&host.menu, host.pad_prompts);
+            }
             ui.prepare(&observer, system.title.as_ref().unwrap());
             ui.compose(&observer, pointer, keyboard);
             if desktop.as_ref().is_some_and(|h| h.peek) && keyboard.is_none() {
@@ -415,6 +429,8 @@ fn run() -> Result<()> {
         if let Some(host) = &mut desktop {
             host.pace()
         }
+        #[cfg(debug_assertions)]
+        scenes.finish_frame(&options, &mut system, frame)?;
         if frame % 10000 == 0 {
             println!("frame={frame} of {frames}")
         }

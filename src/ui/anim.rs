@@ -76,7 +76,7 @@ impl Motion {
             || v.page != self.last.page
             || v.choice.is_some() != self.last.choice.is_some()
             || (v.mode != self.last.mode
-                && matches!(v.page, Page::Camp | Page::Battle | Page::Field));
+                && matches!(v.page, Page::Camp | Page::Battle | Page::Field | Page::List));
         if entering {
             self.switching = v.page == Page::Camp && self.last.page == Page::Camp && self.live;
             self.born = now;

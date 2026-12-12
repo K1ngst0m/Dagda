@@ -71,6 +71,7 @@ pub struct Desktop {
     focus: bool,
     pub pointer: Option<(f32, f32)>,
     pub clicked: bool,
+    pub pad_prompts: bool,
     pub text: Option<String>,
     pub confirm_text: Option<usize>,
     pub muted: bool,
@@ -131,6 +132,7 @@ impl Desktop {
             focus: true,
             pointer: None,
             clicked: false,
+            pad_prompts: false,
             text: None,
             confirm_text: None,
             muted: prefs.mute,
@@ -361,6 +363,13 @@ impl Desktop {
         let mut extra = Pad::empty();
         loop {
             while let Some(event) = self.events.poll_event() {
+                match event {
+                    Event::GamepadButtonDown { .. } => self.pad_prompts = true,
+                    Event::KeyDown { .. } | Event::MouseButtonDown { .. } => {
+                        self.pad_prompts = false
+                    }
+                    _ => (),
+                }
                 let toggle = matches!(
                     event,
                     Event::KeyDown {

@@ -1,5 +1,93 @@
 use super::*;
 impl Ui {
+    fn market(&mut self, list: &crate::inventory::List, hover: Option<u8>) {
+        use crate::shop;
+        let (x, y, w, h) = crate::controls::geometry(crate::game::View {
+            page: Page::List,
+            mode: list.mode,
+            ..Default::default()
+        });
+        let narrow = shop::fitting(list.mode);
+        if let Some((n, max)) = list.quantity {
+            self.panel(462, 24, 389, 70);
+            self.center(465, 70, 75, 37., AQUA, "−");
+            self.center(540, 68, 234, 29., LIGHT, &format!("×{n}  /  {max}"));
+            self.center(774, 70, 72, 37., AQUA, "+");
+        } else if list.mode != shop::APPRAISE {
+            self.panel(462, 24, 389, 70);
+            use zakuro_core::services::hid::PadState as Pad;
+            self.hint(465, 67, 115, Pad::L, "Prev", true);
+            self.hint(580, 67, 142, Pad::X, "Sort", true);
+            self.hint(722, 67, 124, Pad::R, "Next", true);
+        }
+        self.panel(
+            x - 12,
+            y - 53,
+            w + 24,
+            h * list.entries.len().max(1) as i32 + 68,
+        );
+        self.label(x + 8, y - 18, 25., AQUA, true, &list.heading, w - 73);
+        if !narrow {
+            self.center(x + w - 244, y - 18, 120, 22., LIGHT, "Price");
+            self.center(x + w - 120, y - 18, 94, 22., LIGHT, "Have");
+        } else {
+            self.center(
+                x + w - 64,
+                y - 18,
+                64,
+                20.,
+                PALE,
+                &format!("{}/{}", list.start + list.row as u16 + 1, list.total),
+            );
+        }
+        for (i, e) in list.entries.iter().enumerate() {
+            let top = y + h * i as i32;
+            let selected = i == list.row as usize;
+            if selected {
+                self.cursor(x, top, w, h - 1)
+            } else {
+                self.rect(x, top, w, 1, RULE);
+            }
+            if hover == Some(i as u8) {
+                self.rect(x + w - 6, top, 4, h - 3, LIGHT);
+            }
+            if let Some(icon) = e.icon {
+                self.element(
+                    icon,
+                    x + if narrow { 19 } else { 26 },
+                    top + if narrow { 4 } else { 7 },
+                    if narrow { 17 } else { 23 },
+                );
+            }
+            let (value, amount) = e.detail.split_once('×').unwrap_or(("", &e.detail));
+            let col = if selected { AQUA } else { LIGHT };
+            if narrow {
+                self.label(x + 39, top + 19, 20., col, true, &e.name, w - 42);
+                self.label(x + 41, top + 42, 20., PALE, true, value.trim(), 85);
+                self.label(
+                    x + 132,
+                    top + 42,
+                    20.,
+                    PALE,
+                    true,
+                    &format!("×{}", amount.trim()),
+                    69,
+                );
+            } else {
+                self.label(x + 55, top + 26, 25., col, true, &e.name, w - 302);
+                self.center(x + w - 244, top + 26, 120, 24., LIGHT, value.trim());
+                self.center(x + w - 120, top + 26, 94, 24., PALE, amount.trim());
+            }
+        }
+        if narrow {
+            self.panel(23, 652, 810, 66);
+            self.label(43, 694, 23., LIGHT, false, &list.help.join("  "), 763);
+        } else {
+            self.help(&list.help);
+        }
+        self.footer(list.mode != shop::APPRAISE, list.ready);
+    }
+
     pub(super) fn element(&mut self, idx: u8, x: i32, y: i32, size: i32) {
         let (a, b) = if idx >= 20 {
             let v = i32::from(idx - 20);
@@ -73,6 +161,10 @@ impl Ui {
             return;
         };
         let (x, y, w, h) = crate::controls::geometry(game.view);
+        if (crate::shop::APPRAISE..=139).contains(&list.mode) {
+            self.market(list, hover);
+            return;
+        }
         if list.mode == 110 {
             self.panel(44, 62, 524, 88);
             self.label(62, 96, 23., PALE, true, &list.secondary[0], 473);

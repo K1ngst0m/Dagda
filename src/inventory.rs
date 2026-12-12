@@ -16,6 +16,8 @@ pub struct Entry {
 }
 #[derive(Debug, Default, Serialize, PartialEq, Eq)]
 pub struct List {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quantity: Option<(u32, u32)>,
     pub heading: String,
     pub mode: u8,
     pub secondary: Vec<String>,
@@ -47,6 +49,64 @@ pub fn item(m: &Memory, id: u16) -> Option<Entry> {
         .plain_read32(0x57f69c)?
         .checked_add(0x2dbc + *storage.get(kind as usize)? + offset * 2)?;
     let qty = half(&words::<4>(m, base & !3)?, (base & 2) as usize);
+    let p = item_record(m, kind, id)?;
+    let name = text(&words::<32>(m, p)?);
+    let r = words::<76>(m, p)?;
+    let icon = match kind {
+        2..=8 => Some([20, 21, 22, 23, 24, 25, 26][kind as usize - 2]),
+        1 | 12 => match r[63] {
+            1 => Some(15),
+            12 => Some(half(&r, 50).saturating_sub(17).min(3) as u8),
+            _ => None,
+        },
+        _ => None,
+    };
+    let detail = if (2..=8).contains(&kind) {
+        if matches!(kind, 2 | 3 | 8) {
+            format!("Pwr {}    ×{}", half(&r, 36), qty)
+        } else {
+            format!(
+                "HP {}  MP {}  ×{}",
+                half(&r, 54) as i16,
+                half(&r, 56) as i16,
+                qty
+            )
+        }
+    } else {
+        format!("× {qty}")
+    };
+    return Some(Entry {
+        id,
+        name,
+        detail,
+        icon,
+    });
+}
+
+pub(crate) fn price(m: &Memory, id: u16, sell: bool) -> Option<u32> {
+    let (kind, _) = bank(m, id)?;
+    let at = match kind {
+        1 | 12 if id == 0x7b2 && !sell => return Some(1_000_000),
+        1 | 12 => {
+            if sell {
+                0x50
+            } else {
+                0x4c
+            }
+        }
+        2..=8 => {
+            if sell {
+                0x78
+            } else {
+                0x74
+            }
+        }
+        10 if sell => 0x2c,
+        _ => return None,
+    };
+    m.plain_read32(item_record(m, kind, id)?.checked_add(at)?)
+}
+fn item_record(m: &Memory, kind: u32, id: u16) -> Option<u32> {
     let (section, at) = match kind {
         0 => (0, 32),
         1 => (1, 48),
@@ -56,55 +116,7 @@ pub fn item(m: &Memory, id: u16) -> Option<Entry> {
         12 => (6, 48),
         _ => return None,
     };
-    let t = table(m, 8, section)?;
-    if t.stride < at + 2 {
-        return None;
-    }
-    let mut end = t.count;
-    let mut start = 0;
-    while start < end {
-        let mid = start + (end - start) / 2;
-        let p = t.base + t.stride * mid;
-        let code = m.plain_read32(p + at)? as u16;
-        match code.cmp(&id) {
-            std::cmp::Ordering::Equal => {
-                let name = text(&words::<32>(m, p)?);
-                let r = words::<76>(m, p)?;
-                let icon = match kind {
-                    2..=8 => Some([20, 21, 22, 23, 24, 25, 26][kind as usize - 2]),
-                    1 | 12 => match r[63] {
-                        1 => Some(15),
-                        12 => Some(half(&r, 50).saturating_sub(17).min(3) as u8),
-                        _ => None,
-                    },
-                    _ => None,
-                };
-                let detail = if (2..=8).contains(&kind) {
-                    if matches!(kind, 2 | 3 | 8) {
-                        format!("Pwr {}    ×{}", half(&r, 36), qty)
-                    } else {
-                        format!(
-                            "HP {}  MP {}  ×{}",
-                            half(&r, 54) as i16,
-                            half(&r, 56) as i16,
-                            qty
-                        )
-                    }
-                } else {
-                    format!("× {qty}")
-                };
-                return Some(Entry {
-                    id,
-                    name,
-                    detail,
-                    icon,
-                });
-            }
-            std::cmp::Ordering::Greater => end = mid,
-            std::cmp::Ordering::Less => start = mid + 1,
-        }
-    }
-    None
+    find(m, 8, section, at, id)
 }
 
 pub fn equipment(m: &Memory) -> Option<Vec<Entry>> {
@@ -221,6 +233,7 @@ pub fn list(m: &Memory, camp: &crate::menu::Camp) -> Option<List> {
         }
     }
     Some(List {
+        quantity: None,
         mode: camp.group,
         secondary: vec![],
         heading,
@@ -234,15 +247,18 @@ pub fn list(m: &Memory, camp: &crate::menu::Camp) -> Option<List> {
 }
 
 fn keyed(m: &Memory, slot: u32, id: u16) -> Option<u32> {
-    let t = table(m, slot, 0)?;
-    if t.stride < 36 {
+    find(m, slot, 0, 32, id)
+}
+fn find(m: &Memory, slot: u32, section: u32, at: u32, id: u16) -> Option<u32> {
+    let t = table(m, slot, section)?;
+    if t.stride < at + 2 {
         return None;
     }
     let (mut lo, mut hi) = (0, t.count);
     while lo < hi {
-        let mid = (lo + hi) / 2;
+        let mid = lo + (hi - lo) / 2;
         let row = t.base + mid * t.stride;
-        match (m.plain_read32(row + 32)? as u16).cmp(&id) {
+        match (m.plain_read32(row + at)? as u16).cmp(&id) {
             std::cmp::Ordering::Less => lo = mid + 1,
             std::cmp::Ordering::Greater => hi = mid,
             std::cmp::Ordering::Equal => return Some(row),

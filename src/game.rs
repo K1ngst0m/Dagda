@@ -18,6 +18,7 @@ pub const PROBES: &[(u32, u32)] = &[
     (0x20ad6c, 0),
     (0x2ccde8, 0),
     (0x227af0, 0),
+    (0x26cbb8, 0),
 ];
 
 /// Read only ordinary RAM. In particular, never invoke mapped device handlers for invalid pointers.
@@ -42,6 +43,8 @@ pub fn word(data: &[u8], at: usize) -> u32 {
 pub enum Page {
     #[default]
     Hidden,
+    Whisper,
+    Dialogue,
     Title,
     Load,
     Save,
@@ -77,6 +80,9 @@ pub struct Game {
     pub(crate) source: [Option<[u8; 128]>; 5],
     pub map_ptr: u32,
     pub command_ptr: u32,
+    pub results_ptr: u32,
+    seen_teach: u64,
+    pub whisper: Option<crate::whisper::Whisper>,
     seen_battle: u64,
     pub battle: Option<crate::battle::Battle>,
     pub map: Option<crate::map::Map>,
@@ -104,6 +110,10 @@ impl Game {
             ("appdata", ptr(ptr(0x57f238).wrapping_add(0x2ac)), 0x1700),
             ("config", ptr(0x57f230), 0x4cc),
             ("sound", ptr(0x589164), 0x160),
+            ("shop", ptr(ptr(0x588f98).wrapping_add(0x18)), 0x16060),
+            ("shoproots", 0x588c00, 0x500),
+            ("whisper", ptr(0x588c54), 0x3000),
+            ("results", self.results_ptr, 0x8000),
             ("uiroots", 0x57f000, 0x800),
             ("battle", ptr(0x573920), 0x14000),
             ("target", ptr(0x57a9a8), 0x2000),
@@ -153,6 +163,10 @@ impl Game {
     ) -> crate::Result<()> {
         let hits = sys.recompiled.as_mut().unwrap().take_observations();
         let saw = |index: usize| hits[index] != u32::MAX;
+        if saw(15) {
+            self.results_ptr = hits[15];
+            self.seen_teach = frame;
+        }
         if saw(10) {
             self.seen_battle = frame;
             self.command_ptr = hits[10];
@@ -286,26 +300,22 @@ impl Game {
             }
             let list = crate::inventory::sort_menu(mem)
                 .or_else(|| camp.as_ref().and_then(|c| crate::inventory::list(mem, c)));
-            if let Some(l) = &list {
-                next.page = Page::List;
-                next.mode = l.mode;
-                next.count = l.entries.len() as u8;
-                next.ready = l.ready;
-                next.row = l.row;
-                if self.list.as_ref().map(|v| (v.start, &v.heading)) != Some((l.start, &l.heading))
-                {
-                    next.epoch += 1;
+            self.install_list(list, &mut next, &mut changed);
+            if next.page == Page::Camp {
+                if let Some((row, count)) = crate::menu::panel_cursor(mem) {
+                    next.page = Page::Units;
+                    next.row = row;
+                    next.count = count;
+                    next.ready = true;
                 }
-            } else if let Some((row, count)) = crate::menu::panel_cursor(mem) {
-                next.page = Page::Units;
-                next.row = row;
-                next.count = count;
-                next.ready = true;
             }
-            changed |= self.list != list;
-            self.list = list;
             changed |= self.camp != camp;
             self.camp = camp;
+        }
+        if next.page == Page::Hidden {
+            if let Some(shop) = crate::shop::read(mem) {
+                self.install_list(Some(shop), &mut next, &mut changed);
+            }
         }
         if matches!(next.page, Page::Hidden | Page::Battle) {
             if let Some((row, count)) = crate::menu::panel_cursor(mem) {
@@ -324,6 +334,18 @@ impl Game {
             changed |= self.help != help;
             self.help = help;
         }
+        let whisper = recent(self.seen_teach)
+            .then(|| crate::whisper::Whisper::read(mem, self.results_ptr))
+            .flatten();
+        if let Some(w) = &whisper {
+            next.page = Page::Whisper;
+            next.ready = matches!(w.mode, 3 | 4);
+            next.mode = w.mode;
+            next.row = w.row;
+            next.count = w.slots[usize::from(w.mode != 4)].len() as u8;
+        }
+        changed |= self.whisper != whisper;
+        self.whisper = whisper;
         let settings = crate::menu::settings(mem);
         if let Some(c) = &settings {
             next.page = if c.levels.is_some() {
@@ -351,6 +373,14 @@ impl Game {
         changed |= self.name != name;
         self.name = name;
         let choices = crate::menu::choices(mem);
+        if next.page == Page::Hidden && choices.is_none() {
+            if let Some(mask) = crate::dialogue::read(mem) {
+                next.page = Page::Dialogue;
+                next.mode = mask;
+                next.ready = true;
+                next.count = mask.count_ones() as u8;
+            }
+        }
         if let Some(dialog) = &choices {
             next.ready = dialog.interactive;
             next.count = dialog.lines.len() as u8;
@@ -362,7 +392,10 @@ impl Game {
         self.choices = choices;
         if old.page != next.page
             || modal_changed
-            || (matches!(next.page, Page::Camp | Page::Battle) && old.mode != next.mode)
+            || (matches!(
+                next.page,
+                Page::Camp | Page::Battle | Page::List | Page::Whisper | Page::Dialogue
+            ) && old.mode != next.mode)
         {
             next.epoch += 1
         }
@@ -380,7 +413,7 @@ impl Game {
             writeln!(
                 out,
                 "{}",
-                json!({"f":frame,"name":(changed&&next.page==Page::Name).then_some(&self.name),"samples":samples,"view":self.view,"map":(next.page==Page::Field&&changed).then_some(&self.map),"location":self.area,"prompt":self.choices,"list":(changed&&next.page==Page::List).then_some(&self.list),"help":(changed&&matches!(next.page,Page::Units|Page::Battle)).then_some(&self.help),"settings":(old!=next).then_some(&self.settings),"roster":(changed&&next.page==Page::Camp).then_some(&self.roster),"battle":(next.page==Page::Battle && changed).then_some(&self.battle),"player":(old!=next).then_some(&self.player),"camp":(old!=next&&next.page==Page::Camp).then_some(&self.camp),"slots":(old!=next&&save.is_some()).then_some(&self.slots),"between":sys.shows_between(),"flags":save.map(|x|x[..24].to_vec()),
+                json!({"f":frame,"whisper":changed.then_some(&self.whisper),"name":(changed&&next.page==Page::Name).then_some(&self.name),"samples":samples,"view":self.view,"map":(next.page==Page::Field&&changed).then_some(&self.map),"location":self.area,"prompt":self.choices,"list":(changed&&next.page==Page::List).then_some(&self.list),"help":(changed&&matches!(next.page,Page::Units|Page::Battle)).then_some(&self.help),"settings":(old!=next).then_some(&self.settings),"roster":(changed&&next.page==Page::Camp).then_some(&self.roster),"battle":(next.page==Page::Battle && changed).then_some(&self.battle),"player":(old!=next).then_some(&self.player),"camp":(old!=next&&next.page==Page::Camp).then_some(&self.camp),"slots":(old!=next&&save.is_some()).then_some(&self.slots),"between":sys.shows_between(),"flags":save.map(|x|x[..24].to_vec()),
                    "title_bytes":title.map(|x|x[0x60..0x78].to_vec()),
                    "title":title.map(|x|json!([format!("{title_ptr:08x}"),word(&x,8),x[0x10],x[0x60],x[0x61],x[0x62],f32::from_bits(word(&x,0x6c))])),
                    "save":save.map(|x|json!([format!("{:08x}",self.save_ptr),x[4],x[7],x[8],x[0x12],x[0x14],x[0x15],x[0x5c],x[0x68],&x[0x2ec..0x2f1],word(&x,0x2f4),word(&x,0x2f8),x[0x30c],word(&x,0x448)])),
@@ -393,6 +426,25 @@ impl Game {
 }
 
 impl Game {
+    fn install_list(
+        &mut self,
+        list: Option<crate::inventory::List>,
+        next: &mut View,
+        changed: &mut bool,
+    ) {
+        if let Some(l) = &list {
+            next.page = Page::List;
+            next.mode = l.mode;
+            next.count = l.entries.len() as u8;
+            next.ready = l.ready;
+            next.row = l.row;
+            if self.list.as_ref().map(|v| (v.start, &v.heading)) != Some((l.start, &l.heading)) {
+                next.epoch += 1;
+            }
+        }
+        *changed |= self.list != list;
+        self.list = list;
+    }
     pub fn can_confirm(&self) -> bool {
         self.view.ready
             && (self.view.choice.is_some()
