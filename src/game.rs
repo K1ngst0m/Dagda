@@ -145,6 +145,7 @@ impl Game {
             ("camp", ptr(0x57f108), 0x33c0),
             ("tables", 0x5e2214, 0x680),
             ("unite", ptr(0x57f290), 0x9300),
+            ("conditions", ptr(0x57f69c).wrapping_add(0x21570), 0xc0),
             ("sort", ptr(0x57f280), 0x878),
             ("bible", ptr(0x57f0bc), 0x10000),
             ("status", ptr(0x588fe8), 0x3000),

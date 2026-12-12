@@ -48,6 +48,8 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
             316 - h / 2
         };
         (824, top, 394, gap)
+    } else if view.page == Page::List && crate::fusion::search_page(view.mode) {
+        (39, 106, 433, 39)
     } else if view.page == Page::List && view.mode == crate::inventory::TERMINAL {
         (883, 161, 350, 42)
     } else if view.page == Page::List && view.mode == crate::results::REPLACE {
@@ -309,13 +311,24 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
             return None;
         }
     }
-    if view.choice.is_none()
-        && view.page == Page::List
-        && view.mode == 104
-        && (38.0..447.).contains(&x)
-        && (531.0..597.).contains(&y)
-    {
-        return Some(Intent::Shortcut(Pad::Y));
+    if view.choice.is_none() && view.page == Page::List && crate::fusion::search_page(view.mode) {
+        if (l as f32..(l + w) as f32).contains(&x)
+            && (t as f32..(t + h * i32::from(view.count)) as f32).contains(&y)
+        {
+            return Some(Intent::Row(((y - t as f32) / h as f32) as u8));
+        }
+        if (449.0..509.0).contains(&y) {
+            return match x {
+                30.0..220.0 if view.mode == crate::fusion::SEARCH => Some(Intent::Shortcut(Pad::X)),
+                220.0..483.0 if view.mode == crate::fusion::SEARCH => {
+                    Some(Intent::Shortcut(Pad::Y))
+                }
+                838.0..1040.0 => Some(Intent::Back),
+                1040.0..1250.0 => Some(Intent::Confirm),
+                _ => None,
+            };
+        }
+        return None;
     }
     if view.choice.is_none() && view.page == Page::List && view.mode == 108 {
         if (l as f32..(l + w * i32::from(view.count)) as f32).contains(&x)
@@ -744,11 +757,19 @@ mod tests {
         ));
         v.mode = crate::fusion::BIO;
         assert!(hit_test(v, (216., 193.)).is_none());
-        v.mode = 104;
+        v.mode = crate::fusion::SEARCH;
         assert!(matches!(
-            hit_test(v, (115., 560.)),
+            hit_test(v, (115., 490.)),
+            Some(Intent::Shortcut(Pad::X))
+        ));
+        assert!(matches!(
+            hit_test(v, (315., 480.)),
             Some(Intent::Shortcut(Pad::Y))
         ));
+        v.mode = crate::fusion::OPTIONS;
+        assert!(hit_test(v, (315., 480.)).is_none());
+        assert!(hit_test(v, (1150., 668.)).is_none());
+        assert!(matches!(hit_test(v, (1150., 485.)), Some(Intent::Confirm)));
     }
     #[test]
     fn journal_obeys_live_tab_and_sort_permissions() {

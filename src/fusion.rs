@@ -1,8 +1,10 @@
+mod search;
 use crate::{
     battle::{demon_model, demon_name},
     game::{word, words},
     inventory::List,
 };
+pub use search::{OPTIONS, SEARCH};
 use zakuro_core::memory::Memory;
 #[derive(Debug, serde::Serialize, PartialEq, Eq)]
 pub struct Pair {
@@ -90,6 +92,10 @@ fn skills(m: &Memory, slots: &[u8], n: usize, row: u32, start: u32, editing: boo
         help: crate::menu::help(m),
         ..Default::default()
     })
+}
+
+pub fn search_page(mode: u8) -> bool {
+    matches!(mode, SEARCH | OPTIONS)
 }
 
 pub const PREVIEW: u8 = 102;
@@ -229,74 +235,7 @@ pub fn list(m: &Memory) -> Option<List> {
             }
             Some(l)
         }
-        5 | 6 => {
-            let drop = state == 6;
-            let grid = words::<12>(m, ptr + if drop { 0x57c } else { 0x518 })?;
-            let n = word(&grid, 0);
-            let mut names = if drop {
-                vec!["Don't specify".to_owned()]
-            } else {
-                vec![
-                    "Demon to include".into(),
-                    "Demon to exclude".into(),
-                    "More".into(),
-                ]
-            };
-            if drop {
-                names.extend(
-                    crate::menu::roster(m)
-                        .into_iter()
-                        .skip(4)
-                        .flatten()
-                        .map(|u| u.name),
-                );
-            }
-            if !drop && n >= 6 {
-                names.extend([
-                    "Top 10".into(),
-                    "New demons only".into(),
-                    "Even more".into(),
-                ]);
-                if n > 6 {
-                    names.extend([
-                        "Race".into(),
-                        "Level".into(),
-                        "Skill".into(),
-                        "Element".into(),
-                        "Cost".into(),
-                    ]);
-                }
-                names.truncate(n as usize);
-            }
-            let total = names.len() as u16;
-            let start = word(&grid, 8) as u16;
-            let row = word(&grid, 4) as u8;
-            let entries = names
-                .into_iter()
-                .skip(start as usize)
-                .take(10)
-                .map(|name| Entry {
-                    name,
-                    ..Default::default()
-                })
-                .collect();
-            Some(List {
-                mode: if drop { 105 } else { 104 },
-                heading: if drop {
-                    "Select demon"
-                } else {
-                    "Fusion search"
-                }
-                .into(),
-                row,
-                start,
-                total,
-                entries,
-                help: crate::menu::help(m),
-                ready: n > 0 && u16::from(row) + start < total,
-                ..Default::default()
-            })
-        }
+        5 | 6 | 9 => search::read(m, ptr, state),
         _ => None,
     }
 }

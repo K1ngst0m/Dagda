@@ -410,9 +410,18 @@ impl Ui {
                 );
             }
         }
-        if list.mode == 104 {
-            self.panel(38, 531, 409, 66);
-            self.hint(74, 572, 328, Pad::Y, "Run search", true);
+        let search = crate::fusion::search_page(list.mode);
+        if search {
+            // Keep Mido and the live result count in the lower dialogue box visible.
+            if list.mode == crate::fusion::SEARCH {
+                self.panel(26, 445, 461, 67);
+                self.hint(41, 486, 175, Pad::X, "Reset", list.ready);
+                self.hint(225, 486, 243, Pad::Y, "Run search", list.ready);
+            }
+            self.floating_help(840, 343, 414, &list.help);
+            self.panel(840, 445, 414, 67);
+            self.hint(855, 486, 185, Pad::B, "Back", list.ready);
+            self.hint(1040, 486, 196, Pad::A, "OK", list.ready);
         }
         self.panel(
             x - 14,
@@ -420,7 +429,15 @@ impl Ui {
             w + 28,
             list.entries.len().clamp(1, 12) as i32 * h + 79,
         );
-        self.label(x + 12, y - 24, 34., AQUA, true, &list.heading, w - 180);
+        self.label(
+            x + 12,
+            y - 24,
+            if search { 29. } else { 34. },
+            AQUA,
+            true,
+            &list.heading,
+            w - 180,
+        );
         self.center(
             x + w - 165,
             y - 24,
@@ -459,10 +476,16 @@ impl Ui {
                 if selected { AQUA } else { LIGHT },
                 true,
                 &e.name,
-                if e.detail.is_empty() { w - 70 } else { w - 280 },
+                if e.detail.is_empty() {
+                    w - 70
+                } else if search {
+                    w - 215
+                } else {
+                    w - 280
+                },
             );
             self.label(
-                x + w - 212,
+                x + w - if search { 147 } else { 212 },
                 top + h / 2 + 8,
                 24.,
                 if list.mode == crate::camp::APP {
@@ -478,14 +501,16 @@ impl Ui {
                 },
                 true,
                 &e.detail,
-                201,
+                if search { 139 } else { 201 },
             );
         }
         if list.entries.is_empty() {
             self.center(x, y + 72, w, 28., MUTED, "No Data");
         }
-        self.help(&list.help);
-        self.footer(true, game.view.ready)
+        if !search {
+            self.help(&list.help);
+            self.footer(true, game.view.ready)
+        }
     }
     pub(super) fn floating_help(&mut self, x: i32, y: i32, w: i32, lines: &[String]) {
         if !lines.is_empty() {
