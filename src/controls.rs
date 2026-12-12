@@ -107,11 +107,26 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
         list_geometry(view.page)
     }
 }
+pub fn difficulty_buttons(view: View) -> [(i32, i32, Intent, Pad, &'static str); 2] {
+    let (x, y, w, _) = geometry(view);
+    [
+        (x + w - 260, y - 55, Intent::Back, Pad::B, "Back"),
+        (x + w - 130, y - 55, Intent::Confirm, Pad::A, "OK"),
+    ]
+}
 pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
     if !view.ready {
         return None;
     }
     let (x, y) = point;
+    if view.page == Page::Difficulty && view.choice.is_none() {
+        for (l, t, intent, _, _) in difficulty_buttons(view) {
+            if (l as f32..(l + 130) as f32).contains(&x) && (t as f32..(t + 44) as f32).contains(&y)
+            {
+                return Some(intent);
+            }
+        }
+    }
     if view.page == Page::Offline {
         return ((508.0..772.0).contains(&x) && (413.0..472.0).contains(&y))
             .then_some(Intent::Back);
@@ -542,6 +557,23 @@ mod tests {
             nav.title_services(&mut g, &mut load);
             assert!(load.buttons.contains(Pad::A));
         }
+    }
+    #[test]
+    fn difficulty_header_only_accepts_input_while_selecting() {
+        let mut v = View {
+            page: Page::Difficulty,
+            ready: true,
+            count: 3,
+            ..Default::default()
+        };
+        assert!(matches!(hit_test(v, (675., 190.)), Some(Intent::Back)));
+        assert!(matches!(hit_test(v, (815., 190.)), Some(Intent::Confirm)));
+        v.ready = false;
+        assert!(hit_test(v, (815., 190.)).is_none());
+        v.ready = true;
+        v.choice = Some(0);
+        v.count = 2;
+        assert!(hit_test(v, (815., 190.)).is_none());
     }
     #[test]
     fn quest_and_story_actions_follow_their_visible_bounds() {

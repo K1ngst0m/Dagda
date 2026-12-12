@@ -7,8 +7,17 @@ impl Ui {
         if game.choices.is_some() {
             return;
         }
-        let (x, t, w, h) = crate::controls::geometry(game.view);
-        self.panel(x - 12, t - 65, w + 24, h * game.view.count as i32 + 128);
+        let view = crate::game::View {
+            page: if c.levels.is_some() {
+                Page::Audio
+            } else {
+                Page::Difficulty
+            },
+            count: c.labels.len() as u8,
+            ..game.view
+        };
+        let (x, t, w, h) = crate::controls::geometry(view);
+        self.panel(x - 12, t - 65, w + 24, h * view.count as i32 + 128);
         self.label(
             x + 14,
             t - 24,
@@ -20,12 +29,23 @@ impl Ui {
             } else {
                 "Difficulty"
             },
-            w - 24,
+            if view.page == Page::Difficulty {
+                w - 280
+            } else {
+                w - 24
+            },
         );
+        if view.page == Page::Difficulty && c.ready {
+            for (l, top, _, key, label) in crate::controls::difficulty_buttons(view) {
+                self.hint(l, top + 30, 127, key, label, true);
+            }
+        }
         for (i, s) in c.labels.iter().enumerate() {
             let y = t + i as i32 * h;
             if c.row as usize == i {
                 self.cursor(x, y, w, h - 4);
+            } else if c.current == Some(i as u8) {
+                self.shade(x, y, w, h - 4, AQUA, 174);
             }
             if hover == Some(i as u8) {
                 self.rect(x + w - 4, y, 3, h - 4, LIGHT);
@@ -54,14 +74,7 @@ impl Ui {
                 self.center(x, y + h / 2 + 8, w, 30., LIGHT, s);
             }
         }
-        self.center(
-            x,
-            t + h * game.view.count as i32 + 36,
-            w,
-            22.,
-            PALE,
-            &c.help,
-        );
+        self.center(x, t + h * view.count as i32 + 36, w, 22., PALE, &c.help);
         if c.levels.is_some() {
             self.footer(true, true);
         }

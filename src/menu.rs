@@ -252,6 +252,7 @@ pub fn roster(m: &Memory) -> Vec<Option<crate::battle::Unit>> {
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
 pub struct Settings {
+    pub current: Option<u8>,
     pub labels: Vec<String>,
     pub help: String,
     pub levels: Option<[u8; 3]>,
@@ -259,7 +260,10 @@ pub struct Settings {
     pub ready: bool,
 }
 pub fn settings(m: &Memory) -> Option<Settings> {
-    if let Some(p) = m.plain_read32(0x57f230).and_then(|p| words::<0xc4>(m, p)) {
+    if let Some((base, p)) = m
+        .plain_read32(0x57f230)
+        .and_then(|p| Some((p, words::<0xc4>(m, p)?)))
+    {
         let state = word(&p, 0x64);
         let count = half(&p, 0x78) as usize;
         let row = word(&p, 0x88) as usize;
@@ -274,7 +278,15 @@ pub fn settings(m: &Memory) -> Option<Settings> {
             let labels = (0..count)
                 .map(|i| crate::data::difficulty(m, word(&p, 0x94 + 8 * i) as u8))
                 .collect::<Option<Vec<_>>>()?;
+            // 0x202ba4 distinguishes the saved difficulty ID from
+            // the highlighted row. The order also depends on the DLC.
+            let current = (p[0xc0] != 0)
+                .then(|| m.plain_read32(base.checked_add(0x4c4)?))
+                .flatten()
+                .and_then(|id| (0..count).find(|i| word(&p, 0x94 + 8 * i) == id))
+                .map(|i| i as u8);
             return Some(Settings {
+                current,
                 labels,
                 help,
                 levels: None,
@@ -290,6 +302,7 @@ pub fn settings(m: &Memory) -> Option<Settings> {
     }
     let levels = std::array::from_fn(|i| word(&p, 0x28 + i * 4).min(10) as u8);
     Some(Settings {
+        current: None,
         labels: vec![
             "BGM Volume".into(),
             "SE Volume".into(),

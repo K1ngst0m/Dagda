@@ -451,9 +451,12 @@ impl Game {
         changed |= stats != self.stats;
         self.stats = stats;
         let choices = crate::menu::choices(mem);
-        if matches!(next.page, Page::Hidden | Page::Battle) && choices.is_none() {
+        let difficulty_message = next.page == Page::Difficulty && !next.ready;
+        if (matches!(next.page, Page::Hidden | Page::Battle) || difficulty_message)
+            && choices.is_none()
+        {
             if let Some(mask) = crate::dialogue::read(mem)
-                .filter(|&mask| next.page == Page::Hidden || mask == crate::dialogue::TUTORIAL)
+                .filter(|&mask| next.page != Page::Battle || mask == crate::dialogue::TUTORIAL)
             {
                 next.mode = if next.page == Page::Battle {
                     crate::dialogue::BATTLE_TUTORIAL
@@ -470,7 +473,9 @@ impl Game {
             next.count = dialog.lines.len() as u8;
             next.choice = Some(dialog.row);
         }
-        let results = (next.page == Page::Dialogue && next.mode < crate::dialogue::TUTORIAL)
+        let results = (next.page == Page::Dialogue
+            && !difficulty_message
+            && next.mode < crate::dialogue::TUTORIAL)
             .then(|| crate::results::Summary::read(mem))
             .flatten();
         changed |= results != self.results;

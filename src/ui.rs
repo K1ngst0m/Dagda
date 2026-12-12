@@ -814,6 +814,9 @@ impl Ui {
                 if let Some(summary) = &game.results {
                     self.results(summary, game.view.mode, hover)
                 } else {
+                    if game.settings.is_some() {
+                        self.settings(game, None);
+                    }
                     if game.view.mode == crate::dialogue::BATTLE_TUTORIAL {
                         self.tutorial_party(game);
                     }
