@@ -1,5 +1,5 @@
 use crate::{
-    preferences::{Direction, Menu, ACTIONS},
+    preferences::{held_actions, Direction, Menu},
     Result,
 };
 use sdl3::{
@@ -227,9 +227,9 @@ impl Desktop {
                     ))
         };
         let mut buttons = Pad::empty();
-        for (i, (_, action, _, _)) in ACTIONS[..crate::preferences::MAPPER].iter().enumerate() {
+        for (i, action) in held_actions() {
             if down(self.menu.keys[i]) {
-                buttons |= *action
+                buttons |= action
             }
         }
         for (key, button) in [
@@ -245,15 +245,13 @@ impl Desktop {
                 buttons |= button;
             }
         }
-        let mut left = stick(
-            (down(Key::D) as i8 - down(Key::A) as i8) as f32,
-            (down(Key::W) as i8 - down(Key::S) as i8) as f32,
-        );
+        let (x, y) = self.menu.movement(down);
+        let mut left = stick(x, y);
         let mut right = (0., 0.);
         if let Some(p) = &self.pad {
-            for (i, (_, action, _, _)) in ACTIONS[..crate::preferences::MAPPER].iter().enumerate() {
+            for (i, action) in held_actions() {
                 if p.button(self.menu.buttons[i]) {
-                    buttons |= *action;
+                    buttons |= action;
                 }
             }
             let axis = |a| p.axis(a) as f32 / 32768.;
@@ -324,12 +322,11 @@ impl Desktop {
                 let area = viewport(self.canvas.window().size(), (1280, 720));
                 let x = (x - area.x) * 1280. / area.w;
                 let y = (y - area.y) * 720. / area.h;
-                let n = self.menu.rows().len() as i32;
-                let h = if n > 10 { 38 } else { 49 };
-                let idx = (y as i32 - (377 - n * h / 2)).div_euclid(h);
-                if (305.0..973.0).contains(&x) && (0..n).contains(&idx) {
-                    if self.menu.row != idx as usize {
-                        self.menu.row = idx as usize;
+                let layout =
+                    crate::preferences::Rows::layout(self.menu.page, self.menu.rows().len());
+                if let Some(idx) = layout.hit(x, y) {
+                    if self.menu.row != idx {
+                        self.menu.row = idx;
                         self.menu.touch();
                     }
                     if matches!(event, Event::MouseButtonDown { .. }) {
@@ -734,6 +731,16 @@ fn desktop_options_round_trip() -> crate::Result<()> {
             Key::Return,
             Key::H,
         ],
+        vec![
+            Key::Right,
+            Key::Down,
+            Key::Down,
+            Key::Down,
+            Key::Down,
+            Key::Return,
+            Key::Z,
+            Key::T,
+        ],
     ]
     .into_iter()
     .enumerate()
@@ -765,6 +772,8 @@ fn desktop_options_round_trip() -> crate::Result<()> {
     let loaded = crate::preferences::Preferences::load(data.path())?;
     assert_eq!(loaded.volume, 95);
     assert_eq!(loaded.keyboard["Confirm"], "H");
+    assert_eq!(loaded.keyboard["Move forward"], "T");
+    assert_eq!(host.menu.movement(|k| k == Key::T), (0., 1.));
     if host.pad.is_none() {
         virtual_pad_round_trip(&mut host)?;
     }

@@ -13,8 +13,10 @@ impl Ui {
         self.canvas.fill(tiny_skia::Color::TRANSPARENT);
         self.shade(0, 0, 1280, 720, 0x030614, 87);
         let rows = m.rows();
-        let h = if rows.len() > 10 { 38 } else { 49 };
-        let y = 377 - rows.len() as i32 * h / 2;
+        let layout = crate::preferences::Rows::layout(m.page, rows.len());
+        let (y, h, w) = (layout.y, layout.h, layout.w);
+        let height = layout.per_column as i32 * h;
+        let split = layout.columns == 2;
         let title = match m.page {
             Tab::Main => "PC settings",
             Tab::Keys => "Keyboard",
@@ -26,24 +28,41 @@ impl Ui {
             Tab::Restore => "Restore backup?",
             Tab::Quit => "Quit game?",
         };
-        self.panel(284, y - 86, 712, rows.len() as i32 * h + 161);
-        self.label(331, y - 36, 36., AQUA, true, title, 552);
+        self.panel(
+            layout.x - 21,
+            y - 86,
+            layout.columns as i32 * w + 44,
+            height + 161,
+        );
+        self.label(layout.x + 26, y - 36, 36., AQUA, true, title, 552);
         self.art(
             "commands",
             [72, 168, 24, 24],
-            [916, y - 67, 42, 42],
+            [layout.x + layout.columns as i32 * w - 57, y - 67, 42, 42],
             0xa5efff,
             1.,
         );
         for (i, (name, value)) in rows.iter().enumerate() {
-            let top = y + h * i as i32;
+            let (left, top) = layout.position(i);
             if m.row == i {
-                self.cursor(305, top, 668, h - 2);
+                self.cursor(left, top, w - 2, h - 2);
             } else {
-                self.rect(305, top, 668, 1, RULE);
+                self.rect(left, top, w - 2, 1, RULE);
             }
-            self.label(352, top + h / 2 + 9, 26., LIGHT, true, name, 401);
-            self.label(728, top + h / 2 + 9, 25., AQUA, true, value, 232);
+            let key = if split { 290 } else { 423 };
+            self.label(left + 47, top + h / 2 + 9, 26., LIGHT, true, name, key - 56);
+            self.label(
+                left + key,
+                top + h / 2 + 9,
+                25.,
+                AQUA,
+                true,
+                value,
+                w - key - 13,
+            );
+        }
+        if split {
+            self.rect(layout.x + w - 2, y, 2, height, RULE);
         }
         let hint = if !m.notice.is_empty() {
             &m.notice
@@ -68,6 +87,6 @@ impl Ui {
         } else {
             "Enter   Select        Esc   Back        F1   Resume"
         };
-        self.center(306, y + h * rows.len() as i32 + 49, 665, 22., PALE, hint);
+        self.center(306, y + height + 49, 665, 22., PALE, hint);
     }
 }

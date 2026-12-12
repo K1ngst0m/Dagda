@@ -90,14 +90,79 @@ pub const ACTIONS: [(&str, Pad, Key, Button); 13] = [
     ("R", Pad::R, Key::E, Button::RightShoulder),
     ("Start", Pad::START, Key::F, Button::Start),
     ("Select", Pad::SELECT, Key::R, Button::Back),
+    ("Mapper", Pad::ZL, Key::M, Button::RightStick),
     ("Up", Pad::UP, Key::Up, Button::DPadUp),
     ("Down", Pad::DOWN, Key::Down, Button::DPadDown),
     ("Left", Pad::LEFT, Key::Left, Button::DPadLeft),
     ("Right", Pad::RIGHT, Key::Right, Button::DPadRight),
-    ("Mapper", Pad::ZL, Key::M, Button::RightStick),
 ];
 // Mapper is a host-only edge event. Other bindings are polled as held buttons.
-pub const MAPPER: usize = ACTIONS.len() - 1;
+pub const MAPPER: usize = 8;
+pub fn held_actions() -> impl Iterator<Item = (usize, Pad)> {
+    ACTIONS
+        .iter()
+        .enumerate()
+        .filter_map(|(i, a)| (i != MAPPER).then_some((i, a.1)))
+}
+
+const MOVEMENT: [(&str, Key); 4] = [
+    ("Move forward", Key::W),
+    ("Move back", Key::S),
+    ("Move left", Key::A),
+    ("Move right", Key::D),
+];
+const KEY_COUNT: usize = ACTIONS.len() + MOVEMENT.len();
+fn default_key(i: usize) -> (&'static str, Key) {
+    if let Some(&(s, _, key, _)) = ACTIONS.get(i) {
+        (s, key)
+    } else {
+        MOVEMENT[i - ACTIONS.len()]
+    }
+}
+
+/// Shared by SDL pointer input and the native settings overlay.
+pub struct Rows {
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+    pub per_column: usize,
+    pub columns: usize,
+    count: usize,
+}
+impl Rows {
+    pub fn layout(page: Page, count: usize) -> Self {
+        let columns = if page == Page::Keys { 2 } else { 1 };
+        let per_column = count.div_ceil(columns);
+        let w = if columns == 2 { 505 } else { 668 };
+        let h = if per_column > 10 { 38 } else { 49 };
+        Self {
+            x: 639 - w * columns as i32 / 2,
+            y: 377 - per_column as i32 * h / 2,
+            w,
+            h,
+            per_column,
+            columns,
+            count,
+        }
+    }
+    pub fn position(&self, i: usize) -> (i32, i32) {
+        (
+            self.x + (i / self.per_column) as i32 * self.w,
+            self.y + (i % self.per_column) as i32 * self.h,
+        )
+    }
+    pub fn hit(&self, x: f32, y: f32) -> Option<usize> {
+        let col = ((x.floor() as i32 - self.x).div_euclid(self.w)) as usize;
+        let row = ((y.floor() as i32 - self.y).div_euclid(self.h)) as usize;
+        if col >= self.columns || row >= self.per_column {
+            return None;
+        }
+        let i = col * self.per_column + row;
+        (i < self.count).then_some(i)
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Page {
     Main,
@@ -146,7 +211,7 @@ pub struct Menu {
     pub row: usize,
     pub page: Page,
     pub listening: bool,
-    pub keys: [Key; ACTIONS.len()],
+    pub keys: [Key; KEY_COUNT],
     pub buttons: [Button; ACTIONS.len()],
     pub dirty: bool,
     pub revision: u64,
@@ -160,8 +225,20 @@ pub struct Menu {
     selected: usize,
 }
 impl Menu {
+    fn binding_count(&self) -> usize {
+        if self.page == Page::Keys {
+            self.keys.len()
+        } else {
+            self.buttons.len()
+        }
+    }
+    pub fn movement(&self, down: impl Fn(Key) -> bool) -> (f32, f32) {
+        let held = |i: usize| down(self.keys[ACTIONS.len() + i]) as i8;
+        ((held(3) - held(2)) as f32, (held(0) - held(1)) as f32)
+    }
     pub fn new(prefs: Preferences, data: PathBuf) -> Self {
-        let keys = ACTIONS.map(|(s, _, k, _)| {
+        let keys = std::array::from_fn(|i| {
+            let (s, k) = default_key(i);
             prefs
                 .keyboard
                 .get(s)
@@ -257,12 +334,10 @@ impl Menu {
                 ("Save backups".into(), String::new()),
                 ("Quit game".into(), String::new()),
             ],
-            Page::Keys | Page::Buttons => ACTIONS
-                .iter()
-                .enumerate()
-                .map(|(i, a)| {
+            Page::Keys | Page::Buttons => (0..self.binding_count())
+                .map(|i| {
                     (
-                        a.0.into(),
+                        default_key(i).0.into(),
                         if self.listening && self.row == i {
                             "...".into()
                         } else if self.page == Page::Keys {
@@ -316,7 +391,7 @@ impl Menu {
         }
     }
     pub fn remap(&mut self, key: Option<Key>, button: Option<Button>) {
-        if !self.listening || self.row >= ACTIONS.len() {
+        if !self.listening || self.row >= self.binding_count() {
             return;
         }
         if key == Some(Key::Escape) || button == Some(Button::LeftStick) {
@@ -335,10 +410,6 @@ impl Menu {
                         | Key::F9
                         | Key::F11
                         | Key::LShift
-                        | Key::W
-                        | Key::A
-                        | Key::S
-                        | Key::D
                         | Key::C
                         | Key::Z
                 ) {
@@ -351,7 +422,8 @@ impl Menu {
                 } else {
                     self.keys[self.row] = k
                 }
-                for (i, (s, _, _, _)) in ACTIONS.iter().enumerate() {
+                for i in 0..self.keys.len() {
+                    let s = default_key(i).0;
                     self.prefs
                         .keyboard
                         .insert(s.to_string(), self.keys[i].name().to_owned());
@@ -386,6 +458,9 @@ impl Menu {
         match d {
             Up => self.row = (self.row + n - 1) % n,
             Down => self.row = (self.row + 1) % n,
+            Left | Right if self.page == Page::Keys => {
+                self.row = (self.row + Rows::layout(self.page, n).per_column) % n;
+            }
             Back => {
                 if self.page == Page::Main {
                     self.toggle()
@@ -520,11 +595,11 @@ impl Menu {
                     return true;
                 }
                 Page::Keys | Page::Buttons if d == Accept => {
-                    if self.row < ACTIONS.len() {
+                    if self.row < self.binding_count() {
                         self.listening = true;
                     } else {
                         if self.page == Page::Keys {
-                            self.keys = ACTIONS.map(|a| a.2);
+                            self.keys = std::array::from_fn(|i| default_key(i).1);
                             self.prefs.keyboard.clear();
                         } else {
                             self.buttons = ACTIONS.map(|a| a.3);
@@ -600,6 +675,52 @@ mod tests {
         }
         Ok(())
     }
+    #[test]
+    fn movement_can_swap_with_commands_and_reset_without_duplicates() -> Result<()> {
+        use Direction::*;
+        let tmp = tempfile::tempdir()?;
+        let mut m = Menu::new(Preferences::default(), tmp.path().into());
+        m.toggle();
+        m.page = Page::Keys;
+        m.action(Accept);
+        m.remap(Some(Key::W), None);
+        assert_eq!(m.movement(|k| k == Key::W), (0., 0.));
+        assert_eq!(m.movement(|k| matches!(k, Key::Return | Key::D)), (1., 1.));
+        assert_eq!(m.movement(|k| matches!(k, Key::Return | Key::S)), (0., 0.));
+        m.toggle();
+        let mut m = Menu::new(Preferences::load(tmp.path())?, tmp.path().into());
+        assert_eq!(m.movement(|k| k == Key::Return), (0., 1.));
+        m.toggle();
+        m.page = Page::Keys;
+        m.row = m.rows().len() - 1;
+        m.action(Accept);
+        assert!(m.prefs.keyboard.is_empty());
+        assert_eq!(m.keys[0], Key::Return);
+        assert_eq!(m.movement(|k| k == Key::W), (0., 1.));
+        Ok(())
+    }
+
+    #[test]
+    fn every_binding_has_a_distinct_on_screen_hit_region() {
+        for (page, count) in [
+            (Page::Keys, KEY_COUNT + 1),
+            (Page::Buttons, ACTIONS.len() + 1),
+        ] {
+            let rows = Rows::layout(page, count);
+            assert_eq!(rows.hit(rows.x as f32 - 1., rows.y as f32), None);
+            for i in 0..count {
+                let (x, y) = rows.position(i);
+                assert!(x >= 0 && y >= 0 && x + rows.w <= 1280 && y + rows.h <= 720);
+                assert_eq!(
+                    rows.hit((x + rows.w / 2) as f32, (y + rows.h / 2) as f32),
+                    Some(i)
+                );
+            }
+        }
+        assert_eq!(held_actions().count(), ACTIONS.len() - 1);
+        assert!(held_actions().all(|(_, key)| key != Pad::ZL));
+    }
+
     #[test]
     fn mapper_can_swap_keys_and_stick_clicks() -> Result<()> {
         let tmp = tempfile::tempdir()?;
