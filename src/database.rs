@@ -18,6 +18,10 @@ pub const READING: u8 = 146;
 pub const ILLUSTRATED: u8 = 147;
 pub const PROFILE: u8 = 148;
 pub const SKILLS: u8 = 149;
+pub const PARTNER_SKILLS: u8 = 155;
+pub fn is_page(mode: u8) -> bool {
+    (ANALYZE..=crate::status::ORDER).contains(&mode) || mode == PARTNER_SKILLS
+}
 
 fn root(m: &Memory, addr: u32) -> Option<u32> {
     m.plain_read32(addr)
@@ -311,6 +315,13 @@ pub fn actions(mode: u8) -> &'static [(Pad, &'static str)] {
             (Pad::B, "Back"),
         ],
         READING | LOG => &[(Pad::UP, "Prev"), (Pad::DOWN, "Next"), (Pad::B, "Back")],
+        PARTNER_SKILLS => &[
+            (Pad::LEFT, "Prev"),
+            (Pad::RIGHT, "Next"),
+            (Pad::L, "All"),
+            (Pad::R, "All"),
+            (Pad::B, "Back"),
+        ],
         ANALYZE => &[
             (Pad::L, "Profile"),
             (Pad::R, "Skill"),
@@ -342,7 +353,7 @@ pub fn actions_left(mode: u8) -> i32 {
     let width = actions(mode).len() as i32 * 155;
     if matches!(
         mode,
-        ANALYZE | PROFILE | SKILLS | EQUIPMENT | DEMON | HERO | ORDER
+        ANALYZE | PROFILE | SKILLS | EQUIPMENT | DEMON | HERO | ORDER | PARTNER_SKILLS
     ) {
         640 - width / 2
     } else {

@@ -727,9 +727,16 @@ impl Ui {
     fn prompt(&mut self, game: &Game, hover: Option<u8>) {
         let c = game.choices.as_ref().unwrap();
         let (l, t, w, h) = crate::controls::geometry(game.view);
-        self.panel(l - 9, t - 12, w + 18, c.lines.len() as i32 * h + 21);
+        let across = crate::controls::partner_prompt(game.view);
+        let (cols, rows) = if across {
+            (2, 1)
+        } else {
+            (1, c.lines.len() as i32)
+        };
+        self.panel(l - 9, t - 12, w * cols + 18, rows * h + 21);
         for (i, line) in c.lines.iter().enumerate() {
-            let y = t + i as i32 * h;
+            let l = l + i as i32 % cols * w;
+            let y = t + i as i32 / cols * h;
             let selected = i == c.row as usize;
             if selected {
                 self.cursor(l, y, w, h - 3);

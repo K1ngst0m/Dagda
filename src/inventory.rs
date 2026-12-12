@@ -18,6 +18,8 @@ pub struct Entry {
 pub struct List {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quantity: Option<(u32, u32)>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub main_partner: Option<u8>,
     pub heading: String,
     pub mode: u8,
     pub secondary: Vec<String>,
@@ -239,6 +241,7 @@ pub fn list(m: &Memory, camp: &crate::menu::Camp) -> Option<List> {
         }
     }
     Some(List {
+        main_partner: None,
         quantity: None,
         mode: camp.group,
         secondary: vec![],

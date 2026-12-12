@@ -161,11 +161,54 @@ impl Ui {
         let Some(list) = &game.list else {
             return;
         };
-        if (crate::database::ANALYZE..=crate::status::ORDER).contains(&list.mode) {
+        if crate::database::is_page(list.mode) {
             self.database(game.view, list, hover);
             return;
         }
         let (x, y, w, h) = crate::controls::geometry(game.view);
+        if list.mode == crate::camp::PARTNER {
+            if game.choices.is_some() {
+                return;
+            }
+            let cols = list.entries.len().min(4) as i32;
+            let rows = list.entries.len().div_ceil(4) as i32;
+            self.panel(x - 10, y - 11, w * cols + 20, h * rows + 14);
+            for (i, e) in list.entries.iter().enumerate() {
+                let left = x + i as i32 % 4 * w;
+                let top = y + i as i32 / 4 * h;
+                let on = i == usize::from(list.row);
+                if on {
+                    self.cursor(left, top, w - 4, h - 4);
+                }
+                if hover == Some(i as u8) {
+                    self.rect(left, top + 3, 3, h - 9, AQUA);
+                }
+                self.partner_face(e.id, left + 10, top + 3, 68);
+                self.label(
+                    left + 86,
+                    top + 29,
+                    25.,
+                    if on { AQUA } else { LIGHT },
+                    true,
+                    &e.name,
+                    w - 100,
+                );
+                self.label(left + 86, top + 60, 20., LIGHT, true, &e.detail, w - 96);
+                if list.main_partner == Some(i as u8) {
+                    self.brush(left + 9, top + 48, 68, 23, 0x338acc);
+                    self.center(left + 9, top + 66, 68, 18., LIGHT, "Main");
+                }
+            }
+            self.panel(19, 646, 1242, 68);
+            for (i, line) in list.help.iter().take(2).enumerate() {
+                self.label(39, 674 + 26 * i as i32, 20., PALE, false, line, 575);
+            }
+            self.hint(631, 688, 114, Pad::L, "Skills", true);
+            self.hint(752, 688, 116, Pad::R, "Skills", true);
+            self.hint(883, 688, 148, Pad::B, "Back", true);
+            self.hint(1051, 688, 190, Pad::A, "Set main", game.can_confirm());
+            return;
+        }
         if list.mode == crate::inventory::TERMINAL {
             let height = list.entries.len() as i32 * h;
             self.panel(x - 10, y - 61, w + 20, height + 74);

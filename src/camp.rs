@@ -19,6 +19,17 @@ pub fn partners(m: &Memory) -> Option<List> {
     if !(1..=12).contains(&total) || row >= total {
         return None;
     }
+    if word(&menu, 8) == 4 {
+        // The partner selector stays alive on the skill tab. Only the
+        // shared status task has the current skill index and its MP cost.
+        let status = m.plain_read32(0x588fe8)?;
+        if !(0x100000..0x40000000).contains(&status) || m.plain_read32(status + 0x598)? >> 16 != 4 {
+            return None;
+        }
+        let mut list = crate::database::status_tab(m, status, 3)?;
+        list.mode = crate::database::PARTNER_SKILLS;
+        return Some(list);
+    }
     let mut entries = Vec::new();
     for i in 0..total {
         let slot = word(&menu, 0x2c4 + 4 * i as usize);
@@ -31,20 +42,19 @@ pub fn partners(m: &Memory) -> Option<List> {
         let level = half(&data, 0x64);
         let hp = half(&data, 0x2a);
         let max = half(&data, 0xe).max(half(&data, 0x1c));
-        let active = word(&menu, 0x328) == i;
         entries.push(Entry {
             id,
             name,
-            detail: format!(
-                "Lv {level}   HP {hp}/{max}{}",
-                if active { "   ◆" } else { "" }
-            ),
+            detail: format!("Lv {level}   HP {hp}/{max}"),
             icon: None,
         });
     }
     Some(List {
         heading: "Partner".into(),
         mode: PARTNER,
+        main_partner: u8::try_from(word(&menu, 0x328))
+            .ok()
+            .filter(|&i| u32::from(i) < total),
         entries,
         row: row as u8,
         total: total as u16,

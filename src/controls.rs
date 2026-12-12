@@ -27,8 +27,16 @@ pub const fn list_geometry(page: Page) -> (i32, i32, i32, i32) {
 pub fn teach_geometry(right: bool) -> (i32, i32, i32, i32) {
     (if right { 888 } else { 30 }, 125, 362, 39)
 }
+pub fn partner_prompt(view: View) -> bool {
+    view.page == Page::List
+        && view.mode == crate::camp::PARTNER
+        && view.choice.is_some()
+        && view.count == 2
+}
 pub fn geometry(view: View) -> (i32, i32, i32, i32) {
-    if view.choice.is_some() {
+    if partner_prompt(view) {
+        (352, 650, 288, 53)
+    } else if view.choice.is_some() {
         let gap = (432 / (view.count as i32).max(1)).min(64);
         // Leave the speaker's face above, and the subtitle box below.
         let h = gap * i32::from(view.count);
@@ -42,10 +50,11 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
         (883, 161, 350, 42)
     } else if view.page == Page::List && view.mode == crate::results::REPLACE {
         (817, 134, 420, 33)
-    } else if view.page == Page::List
-        && (crate::database::ANALYZE..=crate::status::ORDER).contains(&view.mode)
-    {
+    } else if view.page == Page::List && crate::database::is_page(view.mode) {
         match view.mode {
+            crate::database::PARTNER_SKILLS => {
+                (42, 633 - 36 * i32::from(view.count.min(4)), 363, 36)
+            }
             crate::database::ANALYZE => (659, 135, 201, 36),
             crate::status::EQUIPMENT => (654, 135, 519, 46),
             crate::status::ORDER => (652, 120, 379, 39),
@@ -69,7 +78,13 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
     } else if view.page == Page::List && (crate::shop::APPRAISE..=139).contains(&view.mode) {
         (653, 192, 585, 37)
     } else if view.page == Page::List && view.mode == crate::camp::PARTNER {
-        (45, (570 - view.count as i32 * 37).clamp(137, 563), 590, 37)
+        let cols = i32::from(view.count.clamp(1, 4));
+        (
+            640 - 143 * cols,
+            557 - 79 * i32::from(view.count.saturating_sub(1) / 4),
+            286,
+            79,
+        )
     } else if view.page == Page::List && view.mode == crate::journal::MODE {
         (36, 619, 498, 40)
     } else if view.page == Page::List && view.mode == 108 {
@@ -135,6 +150,25 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
         return crate::name::hit(x, y).map(Intent::Row);
     }
     let (l, t, w, h) = geometry(view);
+    if partner_prompt(view) {
+        return ((l as f32..(l + 2 * w) as f32).contains(&x)
+            && (t as f32..(t + h) as f32).contains(&y))
+        .then(|| Intent::Row(((x as i32 - l) / w) as u8));
+    }
+    if view.choice.is_none() && view.page == Page::List && view.mode == crate::camp::PARTNER {
+        let cols = i32::from(view.count.min(4));
+        if (l as f32..(l + cols * w) as f32).contains(&x) && (t as f32..636.).contains(&y) {
+            let i = 4 * ((y as i32 - t) / h) + (x as i32 - l) / w;
+            return (i < i32::from(view.count)).then_some(Intent::Row(i as u8));
+        }
+        return match (x, y) {
+            (630.0..750.0, 655.0..708.0) => Some(Intent::Shortcut(Pad::L)),
+            (750.0..870.0, 655.0..708.0) => Some(Intent::Shortcut(Pad::R)),
+            (877.0..1050.0, 655.0..708.0) => Some(Intent::Back),
+            (1050.0..1250.0, 655.0..708.0) => Some(Intent::Confirm),
+            _ => None,
+        };
+    }
     if view.choice.is_none()
         && view.page == Page::List
         && (crate::shop::APPRAISE..=139).contains(&view.mode)
@@ -172,10 +206,7 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
         return ((1046.0..1250.0).contains(&x) && (614.0..708.0).contains(&y))
             .then_some(Intent::Back);
     }
-    if view.choice.is_none()
-        && view.page == Page::List
-        && (crate::database::ANALYZE..=crate::status::ORDER).contains(&view.mode)
-    {
+    if view.choice.is_none() && view.page == Page::List && crate::database::is_page(view.mode) {
         let actions = crate::database::actions(view.mode);
         let left = crate::database::actions_left(view.mode) as f32;
         if (666.0..716.).contains(&y) && (left..1250.).contains(&x) {
@@ -186,6 +217,13 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
                     Pad::B => Intent::Back,
                     _ => Intent::Shortcut(key),
                 });
+        }
+        if view.mode == crate::database::PARTNER_SKILLS {
+            if (l as f32..(l + 2 * w) as f32).contains(&x) && (t as f32..633.).contains(&y) {
+                let i = 4 * ((x as i32 - l) / w) + (y as i32 - t) / h;
+                return (i < i32::from(view.count)).then_some(Intent::Row(i as u8));
+            }
+            return None;
         }
         if matches!(view.mode, crate::database::LOG | crate::database::PROFILE) || y >= 630. {
             return None;
@@ -335,7 +373,9 @@ impl Navigation {
     }
     pub fn apply(&mut self, game: &Game, input: &mut InputState, tick: u64) {
         let v = game.view;
-        if matches!(v.page, Page::Title | Page::Load | Page::Save) && v.choice.is_none() {
+        if (matches!(v.page, Page::Title | Page::Load | Page::Save) && v.choice.is_none())
+            || partner_prompt(v)
+        {
             for (key, alt) in [(Pad::RIGHT, Pad::DOWN), (Pad::LEFT, Pad::UP)] {
                 if input.buttons.contains(key) {
                     input.buttons.remove(key);
@@ -521,6 +561,55 @@ mod tests {
                 assert_eq!(input.buttons, if tick < 15 { key } else { Pad::empty() });
             }
         }
+    }
+    #[test]
+    fn partner_cards_and_skill_rows_use_independent_cursors() {
+        let mut game = Game::default();
+        game.view = View {
+            page: Page::List,
+            mode: crate::camp::PARTNER,
+            count: 5,
+            ready: true,
+            ..Default::default()
+        };
+        game.list = Some(crate::inventory::List {
+            main_partner: Some(0),
+            ..Default::default()
+        });
+        assert!(!game.can_confirm());
+        let prompt = View {
+            count: 2,
+            choice: Some(0),
+            ..game.view
+        };
+        assert!(matches!(
+            hit_test(prompt, (705., 675.)),
+            Some(Intent::Row(1))
+        ));
+        assert!(hit_test(prompt, (1000., 244.)).is_none());
+        assert!(matches!(
+            hit_test(game.view, (200., 580.)),
+            Some(Intent::Row(4))
+        ));
+        assert!(hit_test(game.view, (550., 580.)).is_none());
+        let mut nav = Navigation::default();
+        assert!(nav.command(&game, game.view, Intent::Row(1), 10));
+        let mut input = InputState::default();
+        nav.apply(&game, &mut input, 11);
+        assert_eq!(input.buttons, Pad::RIGHT);
+        game.view.row = 1;
+        assert!(game.can_confirm());
+        game.view.mode = crate::database::PARTNER_SKILLS;
+        game.view.count = 2;
+        assert!(!game.can_confirm());
+        assert!(matches!(
+            hit_test(game.view, (166., 613.)),
+            Some(Intent::Row(1))
+        ));
+        assert!(matches!(
+            hit_test(game.view, (295., 688.)),
+            Some(Intent::Shortcut(Pad::LEFT))
+        ));
     }
     #[test]
     fn database_readers_do_not_confirm_a_hidden_row() {

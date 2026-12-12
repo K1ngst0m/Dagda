@@ -532,6 +532,19 @@ impl Game {
         self.list = list;
     }
     pub fn can_confirm(&self) -> bool {
+        if self.view.page == Page::List && self.view.choice.is_none() {
+            match self.view.mode {
+                crate::camp::PARTNER => {
+                    return self.view.ready
+                        && self
+                            .list
+                            .as_ref()
+                            .is_some_and(|l| l.main_partner != Some(self.view.row))
+                }
+                crate::database::PARTNER_SKILLS => return false,
+                _ => {}
+            }
+        }
         self.view.ready
             && (self.view.choice.is_some()
                 || self.view.page != Page::Load

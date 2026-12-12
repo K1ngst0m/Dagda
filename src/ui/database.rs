@@ -6,7 +6,49 @@ impl Ui {
     pub(super) fn database(&mut self, view: View, list: &List, hover: Option<u8>) {
         let reading = matches!(view.mode, READING | ILLUSTRATED);
         let (x, y, w, h) = crate::controls::geometry(view);
-        if !reading {
+        if view.mode == PARTNER_SKILLS {
+            self.panel(23, y - 11, 1234, 648 - y);
+            for (i, e) in list.entries.iter().enumerate() {
+                let l = x + i as i32 / 4 * w;
+                let top = y + i as i32 % 4 * h;
+                let selected = list.row as usize == i;
+                if selected {
+                    self.cursor(l, top, w - 6, h - 1);
+                } else {
+                    self.rect(l, top, w - 6, 1, RULE);
+                }
+                if hover == Some(i as u8) {
+                    self.rect(l, top, 3, h - 2, LIGHT);
+                }
+                if let Some(icon) = e.icon {
+                    self.element(icon, l + 40, top + 5, 26);
+                }
+                self.label(
+                    l + 71,
+                    top + 25,
+                    23.,
+                    if selected { AQUA } else { LIGHT },
+                    true,
+                    &e.name,
+                    198,
+                );
+                self.label(l + 273, top + 25, 22., PALE, true, &e.detail, 79);
+            }
+            let help_x = if list.entries.len() > 4 { 788 } else { 450 };
+            let base = y + (633 - y) / 2;
+            for (i, line) in list.help.iter().take(2).enumerate() {
+                self.label(
+                    help_x,
+                    base - 4 + 26 * i as i32,
+                    21.,
+                    if i == 0 { LIGHT } else { AQUA },
+                    false,
+                    line,
+                    1237 - help_x,
+                );
+            }
+            self.shade(0, 652, 1280, 68, BG, 244);
+        } else if !reading {
             let height = h * list.entries.len() as i32;
             self.panel(x - 15, y - 55, w + 30, height + 71);
             self.label(x + 8, y - 20, 25., AQUA, true, &list.heading, w - 99);
