@@ -119,6 +119,7 @@ pub enum Direction {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Restart {
     Game,
+    Choose,
     Mods,
     Restore(String),
 }
@@ -278,6 +279,7 @@ impl Menu {
             Page::Restart => vec![
                 ("Go back".into(), String::new()),
                 ("Restart without saving".into(), String::new()),
+                ("Choose another game file".into(), String::new()),
             ],
             Page::Backups => {
                 let mut list = vec![("Back up save files".into(), String::new())];
@@ -500,7 +502,11 @@ impl Menu {
                         }
                         self.restart = Some(Restart::Restore(name.clone()));
                     } else if self.page == Page::Restart {
-                        self.restart = Some(Restart::Game);
+                        self.restart = Some(if self.row == 2 {
+                            Restart::Choose
+                        } else {
+                            Restart::Game
+                        });
                     } else if self.page == Page::ApplyMods {
                         self.restart = Some(Restart::Mods);
                     }
@@ -592,6 +598,30 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn game_picker_rejects_stale_paths_and_can_cancel_restart() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let path = tmp.path().join("missing.3ds");
+        remember(tmp.path(), &path)?;
+        assert!(recalled(tmp.path()).is_none());
+        fs::write(&path, b"invalid")?;
+        assert!(recalled(tmp.path()).is_none());
+        if let Some(real) = std::env::var_os("SMT4A_TEST_GAME") {
+            remember(tmp.path(), Path::new(&real))?;
+            assert_eq!(recalled(tmp.path()), Some(std::path::absolute(real)?));
+        }
+        let mut menu = Menu::new(Preferences::default(), tmp.path().to_owned());
+        menu.toggle();
+        menu.row = 9;
+        menu.action(Direction::Accept);
+        menu.action(Direction::Up);
+        assert!(menu.action(Direction::Accept));
+        assert_eq!(menu.restart.take(), Some(Restart::Choose));
+        assert!(menu.open);
+        assert!(!menu.action(Direction::Back));
+        assert_eq!(menu.page, Page::Main);
+        Ok(())
+    }
+    #[test]
     fn persists_swap_and_preserves_extra_fields() -> Result<()> {
         let tmp = tempfile::tempdir()?;
         fs::write(
@@ -614,25 +644,59 @@ mod tests {
     }
 }
 
+// Paths chosen in the interactive picker belong to the local machine.
+// Keep them separate from portable settings, saves and mod profiles.
+#[derive(Deserialize, Serialize)]
+struct LocalGame {
+    path: PathBuf,
+}
+pub fn remember(data: &Path, game: &Path) -> Result<()> {
+    let choice = LocalGame {
+        path: std::path::absolute(game)?,
+    };
+    let mut tmp = tempfile::NamedTempFile::new_in(data)?;
+    tmp.write_all(toml::to_string(&choice)?.as_bytes())?;
+    tmp.as_file().sync_all()?;
+    tmp.persist(data.join("game.toml"))?;
+    Ok(())
+}
+pub fn recalled(data: &Path) -> Option<PathBuf> {
+    let raw = fs::read_to_string(data.join("game.toml")).ok()?;
+    let game = toml::from_str::<LocalGame>(&raw).ok()?.path;
+    (game.is_absolute() && game.is_file() && crate::engine::verify(&game).is_ok()).then_some(game)
+}
 pub fn select_game() -> Result<Option<PathBuf>> {
-    use sdl3::dialog::{show_open_file_dialog, DialogFileFilter};
     let sdl = sdl3::init()?;
     let _video = sdl.video()?;
     let mut events = sdl.event_pump()?;
+    picker(&mut events, None)
+}
+pub fn picker(
+    events: &mut sdl3::EventPump,
+    window: Option<&sdl3::video::Window>,
+) -> Result<Option<PathBuf>> {
+    use sdl3::dialog::{show_open_file_dialog, DialogError, DialogFileFilter};
     let (tx, rx) = std::sync::mpsc::channel();
     show_open_file_dialog(
-        &[DialogFileFilter {
-            name: "SMT IV Apocalypse (USA v2)",
-            pattern: "3ds;cci",
-        }],
+        &[
+            DialogFileFilter {
+                name: "SMT IV Apocalypse (USA v2)",
+                pattern: "3ds;cci",
+            },
+            DialogFileFilter {
+                name: "All files",
+                pattern: "*",
+            },
+        ],
         None::<PathBuf>,
         false,
-        None,
+        window,
         Box::new(move |res, _| {
-            let _ = tx.send(
-                res.map(|paths| paths.first().cloned())
-                    .map_err(|e| e.to_string()),
-            );
+            let _ = tx.send(match res {
+                Ok(paths) => Ok(paths.first().filter(|p| !p.as_os_str().is_empty()).cloned()),
+                Err(DialogError::Canceled) => Ok(None),
+                Err(e) => Err(e.to_string()),
+            });
         }),
     )
     .map_err(|e| e.to_string())?;

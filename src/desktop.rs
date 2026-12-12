@@ -368,6 +368,13 @@ impl Desktop {
         }
         self.typed.clear();
     }
+    pub fn choose_game(&mut self) -> Result<Option<std::path::PathBuf>> {
+        let path = crate::preferences::picker(&mut self.events, Some(self.canvas.window()))?;
+        if let Some(game) = path.as_ref() {
+            crate::engine::verify(game)?;
+        }
+        Ok(path)
+    }
     pub fn poll(&mut self, request: Option<&Request>) -> Result<bool> {
         if let Some(r) = request {
             if self.text.is_none() {

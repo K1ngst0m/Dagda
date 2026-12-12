@@ -44,6 +44,7 @@ const HELP: &str = "smt4a --game <USA v2 .3ds or .cci> [--data <directory>] [--r
     --verify   Check title and code revision without opening saves";
 struct Options {
     game: PathBuf,
+    remember_game: bool,
     data: PathBuf,
     resolution: u32,
     interpolate: bool,
@@ -165,12 +166,22 @@ impl Options {
         } else {
             preferences::Preferences::load(&data)?
         };
-        if game.is_none() && !headless && !verify && replay.is_none() {
-            game = preferences::select_game()?;
-            if game.is_none() {
+        let mut remember_game = false;
+        let game = if let Some(path) = game {
+            engine::verify(&path)?;
+            path
+        } else if headless || verify || replay.is_some() || console {
+            return Err(HELP.into());
+        } else if let Some(path) = (!safe_mode).then(|| preferences::recalled(&data)).flatten() {
+            path
+        } else {
+            let Some(path) = preferences::select_game()? else {
                 std::process::exit(0)
-            }
-        }
+            };
+            engine::verify(&path)?;
+            remember_game = !safe_mode;
+            path
+        };
         let mut aspect = aspect.unwrap_or(prefs.ratio()?);
         interpolate &= prefs.interpolation;
         fullscreen |= prefs.fullscreen;
@@ -202,7 +213,8 @@ impl Options {
             return Err("Replay requires isolated --data and uses its recorded clock".into());
         }
         Ok(Self {
-            game: game.ok_or(HELP)?,
+            game,
+            remember_game,
             data,
             prefs,
             resolution,
@@ -235,12 +247,16 @@ fn save_ppm(path: &Path, rgba: &[u8], w: u32, h: u32) -> Result<()> {
 }
 fn run() -> Result<()> {
     let mut options = Options::parse()?;
-    engine::verify(&options.game)?;
     let _session = (!options.verify)
         .then(|| saves::Session::acquire(&options.data))
         .transpose()?;
     loop {
-        let Some((restart, prefs)) = play(&options)? else {
+        if std::mem::take(&mut options.remember_game) {
+            if let Err(e) = preferences::remember(&options.data, &options.game) {
+                log::warn!("Could not remember game file: {e}");
+            }
+        }
+        let Some((restart, prefs)) = play(&mut options)? else {
             return Ok(());
         };
         // All guest handles and textures have now been dropped. Keep the
@@ -256,7 +272,7 @@ fn run() -> Result<()> {
     }
 }
 
-fn play(options: &Options) -> Result<Option<(preferences::Restart, preferences::Preferences)>> {
+fn play(options: &mut Options) -> Result<Option<(preferences::Restart, preferences::Preferences)>> {
     let mut active = mods::Active::load(options)?;
     if options.verify {
         println!("Verified USA v2");
@@ -329,6 +345,21 @@ fn play(options: &Options) -> Result<Option<(preferences::Restart, preferences::
                 if !host.poll(system.keyboard_request())? {
                     if let Some(restart) = host.menu.restart.take() {
                         if replay.is_none() {
+                            if restart == preferences::Restart::Choose {
+                                match host.choose_game() {
+                                    Ok(Some(path)) => {
+                                        options.game = path;
+                                        options.remember_game = !options.safe_mode;
+                                    }
+                                    Ok(None) => continue,
+                                    Err(e) => {
+                                        log::warn!("Cannot open game: {e}");
+                                        host.menu.notice = e.to_string();
+                                        host.menu.touch();
+                                        continue;
+                                    }
+                                }
+                            }
                             if restart == preferences::Restart::Mods {
                                 if let Err(e) = host.menu.mods.apply(options) {
                                     log::error!("Cannot apply mod profile: {e}");
