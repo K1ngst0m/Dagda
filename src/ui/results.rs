@@ -1,6 +1,19 @@
 use super::*;
 use crate::results::Summary;
 impl Ui {
+    pub(super) fn learnable(&mut self, x: i32, bottom: i32, w: i32, learnable: &[Option<u8>]) {
+        self.label(x + 8, bottom + 33, 21., AQUA, true, "Learnable", 108);
+        if learnable.is_empty() {
+            self.label(x + 130, bottom + 33, 21., PALE, true, "None", w - 134);
+        }
+        for (i, icon) in learnable.iter().enumerate() {
+            let l = x + 125 + i as i32 * 41;
+            if let Some(idx) = icon {
+                self.element(*idx, l, bottom + 14, 21);
+            }
+            self.label(l + 22, bottom + 32, 19., LIGHT, true, "?", 17);
+        }
+    }
     pub(super) fn results(
         &mut self,
         summary: &Summary,
@@ -131,9 +144,7 @@ impl Ui {
                     y += h * (group.len().div_ceil(4) as i32);
                 }
             }
-            Summary::Level {
-                list, learnable, ..
-            } => {
+            Summary::Level { list, .. } => {
                 let (x, y, w, h) = crate::controls::geometry(view);
                 let bottom = y + h * i32::from(view.count);
                 self.panel(x - 11, y - 44, w + 22, bottom - y + 98);
@@ -154,17 +165,7 @@ impl Ui {
                     self.label(x + 72, t + h - 8, 22., LIGHT, true, &e.name, w - 165);
                     self.label(x + w - 89, t + h - 8, 20., AQUA, true, &e.detail, 84);
                 }
-                self.label(x + 8, bottom + 33, 21., AQUA, true, "Learnable", 108);
-                if learnable.is_empty() {
-                    self.label(x + 130, bottom + 33, 21., PALE, true, "None", w - 134);
-                }
-                for (i, icon) in learnable.iter().enumerate() {
-                    let l = x + 125 + i as i32 * 41;
-                    if let Some(idx) = icon {
-                        self.element(*idx, l, bottom + 14, 21);
-                    }
-                    self.label(l + 22, bottom + 32, 19., LIGHT, true, "?", 17);
-                }
+                self.learnable(x, bottom, w, &list.learnable);
                 self.floating_help(x - 11, bottom + 56, w + 22, &list.help);
                 self.dialogue(mask, None);
                 return;

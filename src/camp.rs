@@ -28,6 +28,7 @@ pub fn partners(m: &Memory) -> Option<List> {
         }
         let mut list = crate::database::status_tab(m, status, 3)?;
         list.mode = crate::database::PARTNER_SKILLS;
+        list.learnable = crate::inventory::learnable(m, status)?;
         return Some(list);
     }
     let mut entries = Vec::new();

@@ -84,7 +84,6 @@ pub enum Summary {
     Level {
         slot: u8,
         list: crate::inventory::List,
-        learnable: Vec<Option<u8>>,
     },
 }
 // The preferred partner takes the first payout meter even when that
@@ -203,17 +202,8 @@ impl Summary {
                         }
                     }
                 }
-                let next = words::<16>(m, status + 0x5bc)?;
-                let learnable = (0..8)
-                    .map(|i| crate::data::half(&next, i * 2))
-                    .filter(|id| !matches!(*id, 0 | 0xffff))
-                    .map(|id| crate::inventory::skill_icon(m, id))
-                    .collect();
-                Some(Self::Level {
-                    slot,
-                    list,
-                    learnable,
-                })
+                list.learnable = crate::inventory::learnable(m, status)?;
+                Some(Self::Level { slot, list })
             }
             _ => None,
         }

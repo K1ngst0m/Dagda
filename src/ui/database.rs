@@ -34,8 +34,19 @@ impl Ui {
                 );
                 self.label(l + 273, top + 25, 22., PALE, true, &e.detail, 79);
             }
-            let help_x = if list.entries.len() > 4 { 788 } else { 450 };
-            let base = y + (633 - y) / 2;
+            let help_x = if list.entries.len() > 4 { 788 } else { 428 };
+            let base = if list.entries.len() > 4 {
+                y + 39
+            } else {
+                y + (633 - y) / 2
+            };
+            let start = if list.entries.len() > 4 { 788 } else { 820 };
+            self.learnable(
+                start,
+                base + if start == 788 { 46 } else { -26 },
+                1238 - start,
+                &list.learnable,
+            );
             for (i, line) in list.help.iter().take(2).enumerate() {
                 self.label(
                     help_x,

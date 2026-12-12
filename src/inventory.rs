@@ -16,6 +16,8 @@ pub struct Entry {
 }
 #[derive(Debug, Default, Serialize, PartialEq, Eq)]
 pub struct List {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub learnable: Vec<Option<u8>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quantity: Option<(u32, u32)>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -44,8 +46,8 @@ fn bank(m: &Memory, id: u16) -> Option<(u32, u32)> {
 }
 // uiDrawItemCategoryIcon indexes icon.ttd through requestKindToId.
 // Placement order differs from atlas order for both orbs and equipment.
+const ICONS: [u8; 16] = [0, 1, 2, 3, 4, 5, 6, 7, 9, 14, 15, 16, 17, 18, 19, 30];
 fn category_icon(kind: u32, record: &[u8; 76]) -> Option<u8> {
-    const ICONS: [u8; 16] = [0, 1, 2, 3, 4, 5, 6, 7, 9, 14, 15, 16, 17, 18, 19, 30];
     match kind {
         0 if record[0x23] == 0 => Some(28),
         0 => ICONS.get(record[0x23] as usize).copied(),
@@ -153,19 +155,25 @@ pub fn equipment(m: &Memory) -> Option<Vec<Entry>> {
 }
 
 pub fn skill_icon(m: &Memory, id: u16) -> Option<u8> {
-    let r = words::<40>(m, keyed(m, 4, id)?)?;
-    match half(&r, 38) {
-        2 => Some(7),
-        3 => Some(9),
-        4..=7 => Some(r[38] - 4),
-        8 => Some(5),
-        9 => Some(6),
-        13 => Some(13),
-        14 => Some(15),
-        15 => Some(16),
-        16 => Some(17),
-        _ => None,
+    // 0x185ed0 selects icon.ttd entry 1049 for passives. Active
+    // skills use the low five bits at +0x28, independent of affinity.
+    match id {
+        0 | 0xffff => None,
+        401.. => Some(13),
+        _ => ICONS
+            .get((m.plain_read32(keyed(m, 4, id)?.checked_add(0x28)?)? & 31) as usize)
+            .copied(),
     }
+}
+pub fn learnable(m: &Memory, status: u32) -> Option<Vec<Option<u8>>> {
+    let next = words::<16>(m, status.checked_add(0x5bc)?)?;
+    Some(
+        (0..8)
+            .map(|i| half(&next, i * 2))
+            .filter(|id| !matches!(id, 0 | 0xffff))
+            .map(|id| skill_icon(m, id))
+            .collect(),
+    )
 }
 pub fn list(m: &Memory, camp: &crate::menu::Camp) -> Option<List> {
     if camp.group == 4 && matches!(camp.state, 23 | 27 | 76) {
@@ -258,6 +266,7 @@ pub fn list(m: &Memory, camp: &crate::menu::Camp) -> Option<List> {
         }
     }
     Some(List {
+        learnable: Vec::new(),
         main_partner: None,
         quantity: None,
         mode: camp.group,
