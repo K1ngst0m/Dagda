@@ -71,6 +71,8 @@ pub struct Desktop {
     focus: bool,
     pub pointer: Option<(f32, f32)>,
     pub clicked: bool,
+    dragging: bool,
+    drag: (f32, f32),
     pub pad_prompts: bool,
     pub text: Option<String>,
     pub confirm_text: Option<usize>,
@@ -139,6 +141,8 @@ impl Desktop {
             focus: true,
             pointer: None,
             clicked: false,
+            dragging: false,
+            drag: (0., 0.),
             pad_prompts: false,
             text: None,
             confirm_text: None,
@@ -176,6 +180,13 @@ impl Desktop {
                 .find_map(|id| c.open(id).ok())
         });
     }
+    pub fn map_drag(&mut self, open: bool) -> (f32, f32) {
+        if !open {
+            self.dragging = false;
+            self.drag = (0., 0.);
+        }
+        std::mem::take(&mut self.drag)
+    }
     pub fn map_input(&mut self, map: Option<&crate::map::Map>) -> bool {
         if map.is_some_and(|m| {
             m.scanning.is_some() || (!m.open && !m.keys.exploration() && !self.clicked)
@@ -207,7 +218,7 @@ impl Desktop {
         }
         if (192.0..1086.0).contains(&x) && (588.0..648.0).contains(&y) {
             let i = ((x - 192.0) / 149.0) as usize;
-            if i < 2 && map.world.is_some() {
+            if (i < 2 && map.world.is_some()) || (map.unknown_goal && !matches!(i, 2 | 3 | 5)) {
                 return self.toggle_map;
             }
             let key = [Pad::UP, Pad::DOWN, Pad::Y, Pad::X, Pad::A, Pad::B][i.min(5)];
@@ -437,6 +448,7 @@ impl Desktop {
                             | Event::MouseButtonDown { .. }
                     )
                 {
+                    self.map_drag(false);
                     if self.menu_event(&event)? {
                         return Ok(false);
                     }
@@ -466,7 +478,10 @@ impl Desktop {
                     Event::Window {
                         win_event: WindowEvent::FocusLost,
                         ..
-                    } => self.focus = false,
+                    } => {
+                        self.focus = false;
+                        self.map_drag(false);
+                    }
                     Event::Window {
                         win_event: WindowEvent::FocusGained,
                         ..
@@ -532,13 +547,30 @@ impl Desktop {
                         y,
                         ..
                     } => {
+                        let last = self.pointer;
                         self.pointer = crate::ui::layout::Layout::new(
                             self.canvas.window().size(),
                             self.overlay_aspect,
                             self.overlay_edges,
                         )
                         .point(x, y);
-                        self.clicked |= matches!(event, Event::MouseButtonDown { .. });
+                        if matches!(event, Event::MouseButtonDown { .. }) {
+                            self.clicked = true;
+                            self.dragging = self.pointer.is_some_and(|(x, y)| {
+                                (192.0..1088.0).contains(&x) && (110.0..588.0).contains(&y)
+                            });
+                        } else if self.dragging {
+                            if let (Some((x, y)), Some((px, py))) = (self.pointer, last) {
+                                self.drag.0 += x - px;
+                                self.drag.1 += y - py;
+                            }
+                        }
+                    }
+                    Event::MouseButtonUp {
+                        mouse_btn: MouseButton::Left,
+                        ..
+                    } => {
+                        self.dragging = false;
                     }
                     Event::MouseButtonDown {
                         mouse_btn: MouseButton::Right,
@@ -572,6 +604,7 @@ impl Desktop {
             self.neutral = self.menu.open || !self.input.buttons.is_empty();
             self.input = InputState::default();
             self.clicked = false;
+            self.map_drag(false);
             self.toggle_map = false;
         }
         self.peek = self.events.keyboard_state().is_scancode_pressed(Key::F2);
@@ -774,6 +807,51 @@ fn desktop_options_round_trip() -> crate::Result<()> {
     assert_eq!(loaded.keyboard["Confirm"], "H");
     assert_eq!(loaded.keyboard["Move forward"], "T");
     assert_eq!(host.menu.movement(|k| k == Key::T), (0., 1.));
+    let layout =
+        crate::ui::layout::Layout::new(host.canvas.window().size(), host.overlay_aspect, false);
+    let (x, y) = (
+        layout.left + 640. * layout.scale,
+        layout.top + 360. * layout.scale,
+    );
+    let (dx, dy) = (42. * layout.scale, -13. * layout.scale);
+    queue.push_event(Event::MouseButtonDown {
+        timestamp: 0,
+        window_id: 0,
+        which: 0,
+        mouse_btn: MouseButton::Left,
+        clicks: 1,
+        x,
+        y,
+    })?;
+    let motion = || Event::MouseMotion {
+        timestamp: 0,
+        window_id: 0,
+        which: 0,
+        mousestate: sdl3::mouse::MouseState::from_sdl_state(1),
+        x: x + dx,
+        y: y + dy,
+        xrel: dx,
+        yrel: dy,
+    };
+    queue.push_event(motion())?;
+    assert!(host.poll(None)?);
+    let delta = host.map_drag(true);
+    assert!(
+        (delta.0 - 42.).abs() < 0.01 && (delta.1 + 13.).abs() < 0.01,
+        "{delta:?}"
+    );
+    assert_eq!(host.map_drag(true), (0., 0.));
+    queue.push_event(Event::MouseButtonUp {
+        timestamp: 0,
+        window_id: 0,
+        which: 0,
+        mouse_btn: MouseButton::Left,
+        clicks: 1,
+        x: x + dx,
+        y: y + dy,
+    })?;
+    assert!(host.poll(None)?);
+    assert!(!host.dragging);
     if host.pad.is_none() {
         virtual_pad_round_trip(&mut host)?;
     }

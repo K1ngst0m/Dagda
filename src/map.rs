@@ -232,6 +232,7 @@ pub struct Map {
     pub pan: (i32, i32),
     pub close: bool,
     pub goal: bool,
+    pub unknown_goal: bool,
     pub floor: i8,
     pub home: i8,
     pub id: u32,
@@ -506,6 +507,9 @@ impl Map {
             ),
             close,
             goal,
+            // A missing quest target leaves the previous room and player
+            // coordinates in memory. Neither belongs to the destination.
+            unknown_goal: goal && display == u32::MAX,
             floor,
             home,
             cat,

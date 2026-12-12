@@ -325,6 +325,7 @@ fn play(options: &mut Options) -> Result<Option<(preferences::Restart, preferenc
     'play: for frame in first_tick.saturating_add(1)..=frames {
         let mut input = Default::default();
         let mut toggle = false;
+        let mut drag = (0., 0.);
         if let Some(host) = &mut desktop {
             loop {
                 host.naming(
@@ -396,6 +397,9 @@ fn play(options: &mut Options) -> Result<Option<(preferences::Restart, preferenc
                 && replay.is_none()
             {
                 toggle = host.map_input(observer.map.as_ref());
+                drag = host.map_drag(observer.map.as_ref().is_some_and(|m| m.open));
+            } else {
+                host.map_drag(false);
             }
             input = host.input;
         }
@@ -445,6 +449,13 @@ fn play(options: &mut Options) -> Result<Option<(preferences::Restart, preferenc
             trace.as_mut().map(|w| w as &mut dyn std::io::Write),
         )?;
         if let Some(ui) = ui.as_mut() {
+            ui.pan_map(
+                &observer,
+                drag,
+                input
+                    .buttons
+                    .contains(zakuro_core::services::hid::PadState::Y),
+            );
             ui.motion.tick(&observer, frame, confirm);
         }
         let samples = system.take_audio();

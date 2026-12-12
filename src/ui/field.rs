@@ -1,5 +1,7 @@
+mod pan;
 use super::*;
 use crate::map::{Atlas, Map, Room};
+pub(super) use pan::Camera;
 use zakuro_core::services::hid::PadState as Pad;
 
 #[derive(Clone, Copy)]
@@ -45,7 +47,63 @@ fn source(pos: i32, span: i32, encoded: i32) -> i32 {
         texel
     }
 }
+fn expanded(map: &Map) -> Plane {
+    if map.world.is_some() {
+        Plane {
+            l: 192,
+            t: 110,
+            w: 896,
+            h: 478,
+            cx: map.x,
+            cy: map.y,
+            zoom: 2.,
+        }
+    } else {
+        let (x0, y0, x1, y1) = bounds(map);
+        let same_floor = map.floor == map.home;
+        let fit = (844. / (x1 - x0) as f32)
+            .min(464. / (y1 - y0) as f32)
+            .min(3.);
+        let (cx, cy) = if (map.close || map.goal) && same_floor {
+            (map.x, map.y)
+        } else {
+            ((x1 + x0) / 2, (y1 + y0) / 2)
+        };
+        Plane {
+            l: 192,
+            t: 110,
+            w: 896,
+            h: 478,
+            cx,
+            cy,
+            zoom: if map.close {
+                (fit * 2.).clamp(2., 5.)
+            } else {
+                fit
+            },
+        }
+    }
+}
+
 impl Ui {
+    pub fn pan_map(&mut self, game: &Game, drag: (f32, f32), recenter: bool) {
+        let Some(map) = game
+            .map
+            .as_ref()
+            .filter(|m| m.open && !m.unknown_goal && game.view.page == Page::Field)
+        else {
+            self.camera = Camera::default();
+            return;
+        };
+        let atlas = game.atlas.as_ref().filter(|a| a.id == map.id);
+        if self
+            .camera
+            .project(map, atlas, expanded(map), drag, recenter)
+        {
+            self.invalidate();
+        }
+    }
+
     fn terrain(&mut self, map: &Map, r: &Room, atlas: &Atlas, view: Plane) {
         let (left, top) = view.screen(r.x, r.y);
         let (right, bottom) = view.screen(r.x + r.w, r.y + r.h);
@@ -119,55 +177,12 @@ impl Ui {
             return;
         };
         let big = map.open;
-        let view = if let Some(region) = map.world.as_ref().filter(|_| big) {
-            // Keep a discovered tile in reach even at the limits of stick
-            // travel. The original pan and recenter state remain untouched.
-            let (mut cx, mut cy) = (map.x - map.pan.0, map.y - map.pan.1);
-            if let Some((tx, ty)) = region
-                .visible
-                .iter()
-                .map(|(x, y)| (x + 32, y + 32))
-                .min_by_key(|(x, y)| {
-                    let dx = (x - cx).abs().saturating_sub(186).max(0);
-                    let dy = (y - cy).abs().saturating_sub(81).max(0);
-                    dx + dy
-                })
-            {
-                cx = cx.clamp(tx - 186, tx + 186);
-                cy = cy.clamp(ty - 81, ty + 81);
-            }
+        let view = if big {
+            let (cx, cy) = self.camera.position();
             Plane {
-                l: 192,
-                t: 110,
-                w: 896,
-                h: 478,
                 cx,
                 cy,
-                zoom: 2.,
-            }
-        } else if big {
-            let (x0, y0, x1, y1) = bounds(map);
-            let same_floor = map.floor == map.home;
-            let fit = (844. / (x1 - x0) as f32)
-                .min(464. / (y1 - y0) as f32)
-                .min(3.);
-            let (cx, cy) = if (map.close || map.goal) && same_floor {
-                (map.x, map.y)
-            } else {
-                ((x1 + x0) / 2, (y1 + y0) / 2)
-            };
-            Plane {
-                l: 192,
-                t: 110,
-                w: 896,
-                h: 478,
-                cx: cx - map.pan.0,
-                cy: cy - map.pan.1,
-                zoom: if map.close {
-                    (fit * 2.).clamp(2., 5.)
-                } else {
-                    fit
-                },
+                ..expanded(map)
             }
         } else {
             let (l, t) = map.keys.corner();
@@ -185,6 +200,30 @@ impl Ui {
         self.panel(l - 5, t - 45, w + 10, h + if big { 105 } else { 82 });
         self.rect(l - 5, t - 45, w + 10, 2, RULE);
         self.rect(l - 5, t - 45, 49, 3, AQUA);
+        if big && map.unknown_goal {
+            self.art(
+                "mapper",
+                [32, 141, 39, 13],
+                [l + 8, t - 36, 90, 30],
+                0xffffff,
+                1.,
+            );
+            self.shade(l, t, w, h, 0x09101e, 105);
+            self.shade(l + 106, t + h / 2 - 35, w - 212, 70, 0x110300, 237);
+            for y in [t + h / 2 - 35, t + h / 2 + 34] {
+                self.rect(l + 106, y, w - 212, 2, 0x972522);
+            }
+            self.center(
+                l + 120,
+                t + h / 2 + 10,
+                w - 240,
+                30.,
+                0xff6140,
+                "Mapper Destination Unknown",
+            );
+            self.mapper_bar(map, view);
+            return;
+        }
         self.label(
             l + 7,
             t - 16,
@@ -192,7 +231,13 @@ impl Ui {
             LIGHT,
             true,
             &game.area,
-            w - 14,
+            if !big {
+                w - 14
+            } else if map.world.is_some() {
+                w - 372
+            } else {
+                w - 202
+            },
         );
         self.shade(l, t, w, h, 0x09101e, 155);
         let origin = view.screen(0, 0);
@@ -376,52 +421,7 @@ impl Ui {
             if map.world.is_some() {
                 self.hint(l + w - 353, t - 16, 154, Pad::R, "Names", true);
             }
-            for (i, (u, v, key, caption)) in [
-                (30, 286, Pad::UP, "Floor +"),
-                (30, 406, Pad::DOWN, "Floor −"),
-                (0, 286, Pad::Y, "Position"),
-                (0, 406, Pad::X, "Goal"),
-                (
-                    if map.close { 30 } else { 0 },
-                    256,
-                    Pad::A,
-                    if map.world.is_some() {
-                        "Switch"
-                    } else {
-                        "Zoom"
-                    },
-                ),
-                (30, 376, Pad::B, "Close"),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                if let Some(region) = map.world.as_ref().filter(|_| i < 2) {
-                    if i == 0 {
-                        self.label(l + 12, t + h + 36, 22., AQUA, true, "Layer", 100);
-                        for j in 0..3 {
-                            self.shade(
-                                l + 107 + 50 * j,
-                                t + h + 23,
-                                44,
-                                11,
-                                if region.layer == j as u8 { AQUA } else { MUTED },
-                                230,
-                            );
-                        }
-                    }
-                    continue;
-                }
-                let left = l + 149 * i as i32;
-                self.art(
-                    "mapper",
-                    [u, v, 30, 30],
-                    [left, t + h + 10, 37, 37],
-                    0xffffff,
-                    1.,
-                );
-                self.hint(left + 38, t + h + 36, 109, key, caption, true);
-            }
+            self.mapper_bar(map, view);
         } else if let Some((phase, _)) = map.scanning {
             let top = t + h;
             let shift = self.motion.scan_shift(w);
@@ -456,6 +456,59 @@ impl Ui {
                 }
                 self.hint(x + 4, y + 25, 118, key, caption, true);
             }
+        }
+    }
+
+    fn mapper_bar(&mut self, map: &Map, view: Plane) {
+        let Plane { l, t, h, .. } = view;
+        for (i, (u, v, key, caption)) in [
+            (30, 286, Pad::UP, "Floor +"),
+            (30, 406, Pad::DOWN, "Floor −"),
+            (0, 286, Pad::Y, "Position"),
+            (0, 406, Pad::X, "Goal"),
+            (
+                if map.close { 30 } else { 0 },
+                256,
+                Pad::A,
+                if map.world.is_some() {
+                    "Switch"
+                } else {
+                    "Zoom"
+                },
+            ),
+            (30, 376, Pad::B, "Close"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if map.unknown_goal && !matches!(i, 2 | 3 | 5) {
+                continue;
+            }
+            if let Some(region) = map.world.as_ref().filter(|_| i < 2) {
+                if i == 0 {
+                    self.label(l + 12, t + h + 36, 22., AQUA, true, "Layer", 100);
+                    for j in 0..3 {
+                        self.shade(
+                            l + 107 + 50 * j,
+                            t + h + 23,
+                            44,
+                            11,
+                            if region.layer == j as u8 { AQUA } else { MUTED },
+                            230,
+                        );
+                    }
+                }
+                continue;
+            }
+            let left = l + 149 * i as i32;
+            self.art(
+                "mapper",
+                [u, v, 30, 30],
+                [left, t + h + 10, 37, 37],
+                0xffffff,
+                1.,
+            );
+            self.hint(left + 38, t + h + 36, 109, key, caption, true);
         }
     }
 }
