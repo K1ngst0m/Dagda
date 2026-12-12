@@ -74,7 +74,7 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
         if view.partner_level {
             (47, 289, 510, 33)
         } else {
-            (786, 258, 459, (228 / i32::from(view.count.max(1))).min(34))
+            (901, 278, 345, (228 / i32::from(view.count.max(1))).min(34))
         }
     } else if view.page == Page::Stats {
         (747, 377, 310, 36)
