@@ -309,6 +309,9 @@ mod actor_tests {
     }
 }
 impl Map {
+    pub fn free_look(&self) -> bool {
+        self.keys == FieldKeys::Walking && !self.open && self.scanning.is_none()
+    }
     pub fn read(m: &Memory, base: u32) -> Option<Self> {
         if !(0x100000..0x40000000).contains(&base) {
             return None;

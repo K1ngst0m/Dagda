@@ -11,6 +11,7 @@ mod fusion;
 mod game;
 mod inventory;
 mod journal;
+mod look;
 mod map;
 mod mapper;
 mod menu;
@@ -315,6 +316,7 @@ fn play(options: &mut Options) -> Result<Option<(preferences::Restart, preferenc
         .trace
         .then(|| fs::File::create(options.data.join("state.jsonl")).map(std::io::BufWriter::new))
         .transpose()?;
+    let mut look = look::Look::default();
     let mut map_actions = mapper::Actions::default();
     #[cfg(debug_assertions)]
     let scenes = scene::Scene::begin(options, &mut system)?;
@@ -325,6 +327,7 @@ fn play(options: &mut Options) -> Result<Option<(preferences::Restart, preferenc
     'play: for frame in first_tick.saturating_add(1)..=frames {
         let mut input = Default::default();
         let mut toggle = false;
+        let mut turn = 0.;
         let mut drag = (0., 0.);
         if let Some(host) = &mut desktop {
             loop {
@@ -371,6 +374,7 @@ fn play(options: &mut Options) -> Result<Option<(preferences::Restart, preferenc
                 if !host.menu.open {
                     break;
                 }
+                look = look::Look::default();
                 let ui = ui.as_mut().unwrap();
                 ui.options(&host.menu, &system.memory);
                 host.present(
@@ -396,8 +400,14 @@ fn play(options: &mut Options) -> Result<Option<(preferences::Restart, preferenc
                 && replay.is_none()
             {
                 toggle = host.map_input(observer.map.as_ref());
+                if observer.map.as_ref().is_some_and(map::Map::free_look) {
+                    turn = host.turn_delta();
+                } else {
+                    host.stop_turning();
+                }
                 drag = host.map_drag(observer.map.as_ref().is_some_and(|m| m.open));
             } else {
+                host.stop_turning();
                 host.map_drag(false);
             }
             input = host.input;
@@ -420,6 +430,12 @@ fn play(options: &mut Options) -> Result<Option<(preferences::Restart, preferenc
             nav.apply(&observer, &mut input, frame);
             nav.title_services(&mut observer, &mut input);
             let field = observer.view.page == game::Page::Field && observer.view.choice.is_none();
+            look.update(
+                observer.map.as_ref().filter(|_| field),
+                &mut input,
+                turn,
+                toggle,
+            );
             map_actions.update(field, toggle, &mut input.buttons);
         }
         let confirm = input

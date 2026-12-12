@@ -94,6 +94,8 @@ pub struct Desktop {
     pub pointer: Option<(f32, f32)>,
     pub clicked: bool,
     dragging: bool,
+    turning: bool,
+    turn: f32,
     drag: (f32, f32),
     pub pad_prompts: bool,
     pub text: Option<String>,
@@ -165,6 +167,8 @@ impl Desktop {
             pointer: None,
             clicked: false,
             dragging: false,
+            turning: false,
+            turn: 0.,
             drag: (0., 0.),
             pad_prompts: false,
             text: None,
@@ -203,6 +207,13 @@ impl Desktop {
                 .into_iter()
                 .find_map(|id| c.open(id).ok())
         });
+    }
+    pub fn turn_delta(&mut self) -> f32 {
+        std::mem::take(&mut self.turn)
+    }
+    pub fn stop_turning(&mut self) {
+        self.turning = false;
+        self.turn = 0.;
     }
     pub fn map_drag(&mut self, open: bool) -> (f32, f32) {
         if !open {
@@ -482,6 +493,7 @@ impl Desktop {
                             | Event::MouseButtonDown { .. }
                     )
                 {
+                    self.stop_turning();
                     self.map_drag(false);
                     if self.menu_event(&event)? {
                         return Ok(false);
@@ -549,6 +561,7 @@ impl Desktop {
                         extra = Pad::empty();
                         self.clicked = false;
                         self.toggle_map = false;
+                        self.stop_turning();
                         self.map_drag(false);
                     }
                     Event::Window {
@@ -631,13 +644,19 @@ impl Desktop {
                         .point(x, y);
                         if matches!(event, Event::MouseButtonDown { .. }) {
                             self.clicked = true;
+                            self.turning = self.pointer.is_some_and(|(x, y)| {
+                                crate::map::FieldKeys::Walking.hit(x, y).is_none()
+                            });
                             self.dragging = self.pointer.is_some_and(|(x, y)| {
                                 (192.0..1088.0).contains(&x) && (110.0..588.0).contains(&y)
                             });
-                        } else if self.dragging {
-                            if let (Some((x, y)), Some((px, py))) = (self.pointer, last) {
+                        } else if let (Some((x, y)), Some((px, py))) = (self.pointer, last) {
+                            if self.dragging {
                                 self.drag.0 += x - px;
                                 self.drag.1 += y - py;
+                            }
+                            if self.turning {
+                                self.turn += x - px;
                             }
                         }
                     }
@@ -646,6 +665,7 @@ impl Desktop {
                         ..
                     } => {
                         self.dragging = false;
+                        self.turning = false;
                     }
                     Event::MouseButtonDown {
                         mouse_btn: MouseButton::Right,
@@ -684,6 +704,7 @@ impl Desktop {
             self.neutral = self.menu.open || !self.input.buttons.is_empty();
             self.input = InputState::default();
             self.clicked = false;
+            self.stop_turning();
             self.map_drag(false);
             self.toggle_map = false;
         }
@@ -934,6 +955,7 @@ fn desktop_options_round_trip() -> crate::Result<()> {
     };
     queue.push_event(motion())?;
     assert!(host.poll(None)?);
+    assert!((host.turn_delta() - 42.).abs() < 0.01);
     let delta = host.map_drag(true);
     assert!(
         (delta.0 - 42.).abs() < 0.01 && (delta.1 + 13.).abs() < 0.01,
