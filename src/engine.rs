@@ -66,6 +66,12 @@ pub fn boot(
             ..Default::default()
         },
     )?;
+    if !options.console && options.aspect > crate::projection::BASE {
+        system.gpu.immediate_transform = Some((
+            crate::projection::BASE / options.aspect,
+            crate::projection::overlay,
+        ));
+    }
     let title = system.title.as_ref().ok_or("Loader returned no title")?;
     let (code, patched) = mods::code(title, Some(mod_root.as_ref().unwrap_or(data)))?;
     let start = Instant::now();

@@ -153,7 +153,10 @@ pub struct ScreenRef {
     pub(crate) columns: u32,
 }
 
+pub type ImmediateTransform = fn(f32, &[u32], &shader::ShaderUnit, &mut [[shader::Vec4; 16]]);
 pub struct Gpu {
+    /// Optional presentation transform, applied to transient attributes only.
+    pub immediate_transform: Option<(f32, ImmediateTransform)>,
     /// external registers, 0x1EF00000 up, indexed by word
     pub external: Box<[u32]>,
     /// PICA internal registers, written by command lists
@@ -218,6 +221,7 @@ impl Gpu {
             fixed_attribute_staging: [0; 3],
             fixed_attribute_words: 0,
             immediate: Immediate::default(),
+            immediate_transform: None,
             pending_jump: None,
             framebuffers: [FramebufferConfig::default(); 2],
             command_lists: 0,
@@ -1156,7 +1160,7 @@ impl Gpu {
     /// draws the immediate mode vertices waiting, see flush_immediate
     #[inline(never)]
     fn draw_immediate<M: GpuMemory>(&mut self, memory: &mut M) {
-        let vertices = std::mem::take(&mut self.immediate.vertices);
+        let mut vertices = std::mem::take(&mut self.immediate.vertices);
         if self.scouting {
             // the real walk draws them, nothing is handed out for them
             return;
@@ -1164,6 +1168,9 @@ impl Gpu {
         self.draw_calls += 1;
         self.vertices_drawn += vertices.len() as u64;
         self.prepare_shaders();
+        if let Some((factor, transform)) = self.immediate_transform {
+            transform(factor, &self.internal, &self.vertex_shader, &mut vertices);
+        }
         raster::draw_immediate(
             &self.internal,
             &self.vertex_shader,

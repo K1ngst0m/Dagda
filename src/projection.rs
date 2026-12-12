@@ -60,3 +60,91 @@ mod tests {
         }
     }
 }
+
+/// The game's orthographic top matrix is pivoted. Its second row maps
+/// horizontal pixel positions to 1 - x/200. Screen captures, scene resolves
+/// and fades need the whole viewport. Text and sprites use a centred plane.
+pub fn overlay(
+    inverse: f32,
+    regs: &[u32],
+    vs: &zakuro_gpu::shader::ShaderUnit,
+    vertices: &mut [[zakuro_gpu::shader::Vec4; 16]],
+) {
+    use zakuro_gpu::registers::REG_TEXTURE_CONFIG;
+    if vertices.len() != 4 || vs.float_uniforms[1] != [-0.005, 0., 0., 1.] {
+        return;
+    }
+    let (mut min_x, mut max_x, mut min_y, mut max_y) = (
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+    );
+    for v in &*vertices {
+        min_x = min_x.min(v[0][0]);
+        max_x = max_x.max(v[0][0]);
+        min_y = min_y.min(v[0][1]);
+        max_y = max_y.max(v[0][1]);
+    }
+    let solid = regs[REG_TEXTURE_CONFIG] & 1 == 0;
+    let full = min_x <= 0. && max_x >= 400.;
+    if full {
+        // Full-screen renders may be sampled sideways from the previous
+        // render target. Only adjust the UV span of textured horizontal bars.
+        if !solid && max_y - min_y < 239. {
+            let center = vertices.iter().map(|v| v[2][0]).sum::<f32>() * 0.25;
+            for v in vertices {
+                v[2][0] = center + (v[2][0] - center) * inverse;
+            }
+        }
+        return;
+    }
+    // Edge-anchored gradients continue right to the side of the window.
+    // Grid effects and their scissors are already in viewport coordinates.
+    if max_y - min_y > 238. && (max_x - min_x < 2. || max_x - min_x >= 400.) {
+        return;
+    }
+    for v in vertices {
+        let x = v[0][0];
+        if solid && (x <= 0. || x >= 400.) && max_x - min_x > 12. {
+            continue;
+        }
+        v[0][0] = 200. + (x - 200.) * inverse;
+    }
+}
+
+#[cfg(test)]
+mod planes {
+    use super::*;
+    use zakuro_gpu::{registers::REG_TEXTURE_CONFIG, shader::ShaderUnit};
+    #[test]
+    fn compensate_glyphs_but_keep_scene_and_other_projections() {
+        let mut vs = ShaderUnit::default();
+        let mut regs = [0; 1024];
+        regs[REG_TEXTURE_CONFIG] = 1;
+        let quad = |w: f32, h: f32| {
+            [(0., 0.), (w, 0.), (0., h), (w, h)].map(|(x, y)| {
+                let mut v = [[0.; 4]; 16];
+                v[0] = [x, y, 0., 1.];
+                v[2] = [x / w, y / h, 0., 1.];
+                v
+            })
+        };
+        let mut glyph = quad(12., 16.);
+        overlay(BASE / ULTRA, &regs, &vs, &mut glyph);
+        assert_eq!(glyph, quad(12., 16.));
+        vs.float_uniforms[1] = [-0.005, 0., 0., 1.];
+        for aspect in [WIDE, ULTRA] {
+            let mut glyph = quad(12., 16.);
+            overlay(BASE / aspect, &regs, &vs, &mut glyph);
+            assert!(((glyph[1][0][0] - glyph[0][0][0]) * aspect / BASE - 12.).abs() < 0.0001);
+            let mut capture = quad(400., 240.);
+            overlay(BASE / aspect, &regs, &vs, &mut capture);
+            assert_eq!(capture, quad(400., 240.));
+            let mut bar = quad(400., 16.);
+            overlay(BASE / aspect, &regs, &vs, &mut bar);
+            assert_eq!(bar[1][0][0], 400.);
+            assert!((bar[1][2][0] - bar[0][2][0] - BASE / aspect).abs() < 0.0001);
+        }
+    }
+}
