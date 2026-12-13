@@ -1055,7 +1055,7 @@ impl Ui {
                 self.rect(l + w - 5, y + 2, 3, h - 8, LIGHT);
             }
             let bubble = c.speech.as_ref().filter(|s| s.rows & (1 << i) != 0);
-            if let Some(s) = bubble {
+            if bubble.is_some() {
                 let scale = ((h - 4) / 22).clamp(1, 2);
                 let x = l + w - 17 - 32 * scale;
                 let y = y + (h - 3 - 22 * scale) / 2;
@@ -1066,13 +1066,13 @@ impl Ui {
                     0xffffff,
                     1.,
                 );
-                for (dot, &alpha) in s.dots.iter().enumerate() {
+                for (dot, alpha) in self.motion.speech_dots().into_iter().enumerate() {
                     self.shade(
                         x + (9 + dot as i32 * 6) * scale,
                         y + 7 * scale,
                         2 * scale,
                         2 * scale,
-                        0,
+                        0x4a4a4a,
                         alpha,
                     );
                 }

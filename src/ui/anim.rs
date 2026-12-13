@@ -20,6 +20,7 @@ pub struct Motion {
     defeated: Option<u64>,
     scan_exit: Option<u64>,
     trapped: bool,
+    dots: [[u8; 3]; 4],
     bars: HashMap<u16, Bar>,
 }
 #[derive(Clone, Copy)]
@@ -74,9 +75,22 @@ impl Motion {
             };
         }
     }
+    pub fn speech_dots(&self) -> [u8; 3] {
+        self.dots[0]
+    }
     pub fn tick(&mut self, game: &Game, now: u64, down: bool) {
         self.now = now;
         let v = game.view;
+        // Both guest screens present the room clock three vblanks after
+        // it advances. Delay only the dots, never the selected actor or input.
+        if let Some(s) = game.choices.as_ref().and_then(|c| c.speech.as_ref()) {
+            if !self.last.speakers || self.last.epoch != v.epoch {
+                self.dots.fill(s.dots);
+            } else {
+                self.dots.rotate_left(1);
+                self.dots[3] = s.dots;
+            }
+        }
         if v.page == Page::Field
             && game
                 .map
