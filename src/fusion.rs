@@ -140,7 +140,7 @@ fn inheritance(m: &Memory, ptr: u32) -> Option<List> {
     let species = m.plain_read32(status.checked_add(0x598)?)? as u16;
     let mut slots = skills(m, species, &s[..16], count, row, 0, false)?;
     slots.mode = INHERIT;
-    slots.heading = "Inheriting".into();
+    slots.heading = crate::i18n::INHERITING.into();
     let parents = skills(
         m,
         species,
