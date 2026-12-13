@@ -327,13 +327,21 @@ impl Ui {
             if !open && hover == Some(i as u8) {
                 self.outline(left, top, edge, edge, 3, 0xffffff);
             }
+            // Full-height glyphs need room below the bright bottom edge,
+            // including when the selected command is raised.
+            let name = names[j as usize];
+            let (baseline, size) = if self.strings.get(name).is_ascii() {
+                (11, if current { 26. } else { 23. })
+            } else {
+                (20, if current { 23. } else { 21. })
+            };
             self.center(
                 left - 4,
-                top + edge + 11,
+                top + edge + baseline,
                 w - 2,
-                if current { 26. } else { 23. },
+                size,
                 if current { AQUA } else { LIGHT },
-                names[j as usize],
+                name,
             );
         }
     }
