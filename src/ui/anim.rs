@@ -25,6 +25,7 @@ pub struct Motion {
 #[derive(Clone, Copy)]
 struct Bar {
     start: u64,
+    recovered: Option<u64>,
     source: [f32; 2],
     target: [f32; 2],
 }
@@ -48,12 +49,18 @@ impl Motion {
         let target = [u.hp as f32, u.mp as f32];
         let b = self.bars.entry(u.id).or_insert(Bar {
             start: now,
+            recovered: None,
             source: target,
             target,
         });
         if target != b.target {
             *b = Bar {
                 start: now,
+                recovered: if target[0] > b.target[0] {
+                    Some(now)
+                } else {
+                    b.recovered
+                },
                 source: [b.at(now, 0), b.at(now, 1)],
                 target,
             };
@@ -149,6 +156,15 @@ impl Motion {
         self.last = v;
         self.live = visible;
     }
+    /// Only a gain in HP produces the cyan flash. A later MP debit
+    /// by the caster must not restart it.
+    pub fn recovery(&self, id: u16) -> u8 {
+        let Some(start) = self.bars.get(&id).and_then(|b| b.recovered) else {
+            return 0;
+        };
+        let age = self.now.saturating_sub(start);
+        (146. * eased(age.saturating_sub(4), 4) * (1. - eased(age.saturating_sub(26), 12))) as u8
+    }
     pub fn hit_progress(&self, id: u16) -> f32 {
         self.bars
             .get(&id)
@@ -243,11 +259,46 @@ impl Motion {
 mod tests {
     use super::*;
     #[test]
+    fn second_heal_flashes_only_the_injured_member() {
+        let mut m = Motion::default();
+        let mut caster = Unit {
+            id: 4,
+            hp: 232,
+            mp: 73,
+            ..Unit::default()
+        };
+        let mut hero = Unit {
+            hp: 291,
+            ..Unit::default()
+        };
+        m.update_unit(&caster);
+        m.update_unit(&hero);
+        m.now = 10;
+        caster.hp = 268;
+        hero.hp = 419;
+        m.update_unit(&caster);
+        m.update_unit(&hero);
+        m.now = 29;
+        caster.mp = 49;
+        m.update_unit(&caster);
+        assert_eq!(m.recovery(4), m.recovery(0));
+        assert!(m.recovery(4) > 0);
+        m.now = 180;
+        caster.mp = 25;
+        hero.hp = 420;
+        m.update_unit(&caster);
+        m.update_unit(&hero);
+        m.now = 200;
+        assert_eq!(m.recovery(4), 0);
+        assert!(m.recovery(0) > 0);
+    }
+    #[test]
     fn damage_is_smooth_and_converges() {
         let b = Bar {
             source: [121., 29.],
             target: [125., 24.],
             start: 9,
+            recovered: None,
         };
         assert_eq!(b.at(9, 0), 121.);
         assert!((24.0..29.0).contains(&b.at(17, 1)));

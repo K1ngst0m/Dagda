@@ -25,6 +25,16 @@ pub const fn list_geometry(page: Page) -> (i32, i32, i32, i32) {
         _ => (10, 642, 252, 70),
     }
 }
+pub fn compact_slot(index: usize) -> (i32, i32, i32, i32) {
+    let row = index as i32 / 4;
+    (
+        604 + index as i32 % 4 * 162,
+        213 + row * 47 + if row == 0 { 0 } else { 18 },
+        159,
+        43,
+    )
+}
+
 pub fn teach_geometry(right: bool) -> (i32, i32, i32, i32) {
     (if right { 888 } else { 30 }, 112, 362, 38)
 }
@@ -531,6 +541,15 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
                     crate::fusion::SHORTCUTS[(x as usize - l as usize) / w as usize].0,
                 ));
             }
+        } else if view.group_zoom {
+            for i in 0..view.count.min(28) {
+                let (l, t, w, h) = compact_slot(i as usize);
+                if (l as f32..(l + w) as f32).contains(&x)
+                    && (t as f32..(t + h) as f32).contains(&y)
+                {
+                    return (view.group_targets & (1 << i) != 0).then_some(Intent::Confirm);
+                }
+            }
         } else if (604.0..1252.0).contains(&x) {
             let col = ((x - 604.) / 162.) as u8;
             let offset = view.row.saturating_sub(4) / 8 * 8;
@@ -541,6 +560,10 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
                 _ => None,
             };
             if let Some(i) = index.filter(|i| *i < view.count) {
+                if view.group_targets != 0 {
+                    return (view.group_targets & (1 << i) != 0 && (x - 604.) % 162. < 159.)
+                        .then_some(Intent::Confirm);
+                }
                 return Some(Intent::Row(i));
             }
         }
@@ -758,6 +781,55 @@ impl Navigation {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn group_cast_selects_the_whole_grid_without_cursor_navigation() {
+        let unit = |id| {
+            Some(crate::battle::Unit {
+                id,
+                ..Default::default()
+            })
+        };
+        let roster = vec![
+            unit(0),
+            unit(81),
+            None,
+            unit(14),
+            unit(14),
+            unit(90),
+            unit(81),
+        ];
+        let mask = crate::menu::group_slots(&roster);
+        assert_eq!(mask, 0b0101011);
+        let mut g = Game::default();
+        g.view = View {
+            page: Page::Units,
+            mode: 2,
+            ready: true,
+            count: 12,
+            group_targets: mask,
+            ..View::default()
+        };
+        let mut nav = Navigation::default();
+        assert!(hit_test(g.view, (635., 420.)).is_none());
+        assert!(hit_test(g.view, (780., 511.)).is_none());
+        assert!(hit_test(g.view, (764., 420.)).is_none());
+        let click = hit_test(g.view, (780., 420.)).unwrap();
+        assert!(matches!(click, Intent::Confirm));
+        assert!(!nav.command(&g, g.view, click, 10));
+        g.view.shortcuts = crate::actions::CONFIRM;
+        assert!(nav.command(&g, g.view, click, 11));
+        let mut input = InputState::default();
+        nav.apply(&g, &mut input, 11);
+        assert_eq!(input.buttons, Pad::A);
+        let before = g.view;
+        g.view.group_zoom = true;
+        assert!(!nav.command(&g, before, click, 25));
+        assert!(hit_test(g.view, (635., 290.)).is_none());
+        assert!(matches!(
+            hit_test(g.view, (780., 290.)),
+            Some(Intent::Confirm)
+        ));
+    }
     #[test]
     fn title_services_capture_clicks_and_wait_for_release() {
         for row in [3, 4] {

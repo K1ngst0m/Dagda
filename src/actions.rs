@@ -14,7 +14,9 @@ fn decode(slots: &[u8; 60]) -> u16 {
     }
     let mut mask = 0;
     for (i, &(slot, code, _, _)) in COMMANDS.iter().enumerate() {
-        if word(slots, slot * 4) == code {
+        let active = word(slots, slot * 4);
+        // Zoom in and zoom out occupy the same Y slot.
+        if active == code || (code == 0x70004 && active == 0x80004) {
             mask |= 1 << i;
         }
     }

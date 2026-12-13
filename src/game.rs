@@ -73,6 +73,8 @@ pub struct View {
     pub choice: Option<u8>,
     pub partner_level: bool,
     pub partner_line: bool,
+    pub group_targets: u32,
+    pub group_zoom: bool,
     pub price_visible: bool,
     pub skill_change: bool,
     pub ready: bool,
@@ -366,6 +368,16 @@ impl Game {
                     next.ready = true;
                 }
             }
+            if next.page == Page::Camp && matches!(next.mode, 2 | 3) {
+                if let Some((count, zoom, ready)) = crate::menu::group_panel(mem) {
+                    next.page = Page::Units;
+                    next.count = count;
+                    next.row = 0;
+                    next.ready = ready;
+                    next.group_targets = crate::menu::group_slots(&self.roster);
+                    next.group_zoom = zoom || count > 12;
+                }
+            }
             changed |= self.camp != camp;
             self.camp = camp;
         }
@@ -406,6 +418,8 @@ impl Game {
                     mode => mode,
                 };
                 self.install_list(Some(list), &mut next, &mut changed);
+                next.group_targets = 0;
+                next.group_zoom = false;
             }
         }
         let source = if next.page == Page::Units && matches!(next.mode, 2 | 4 | 26) {
@@ -638,6 +652,7 @@ impl Game {
         changed |= self.choices != choices;
         self.choices = choices;
         if old.page != next.page
+            || (old.group_targets != 0) != (next.group_targets != 0)
             || modal_changed
             || (matches!(
                 next.page,
@@ -703,6 +718,9 @@ impl Game {
         self.list = list;
     }
     pub fn can_confirm(&self) -> bool {
+        if self.view.group_targets != 0 && self.view.choice.is_none() {
+            return self.view.ready && self.view.shortcuts & crate::actions::CONFIRM != 0;
+        }
         if self.view.page == Page::List && self.view.choice.is_none() {
             match self.view.mode {
                 crate::camp::PARTNER => {

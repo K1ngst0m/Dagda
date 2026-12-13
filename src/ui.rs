@@ -469,6 +469,36 @@ impl Ui {
             220,
         );
     }
+    fn group_overview(&mut self, game: &Game) {
+        self.metal_row(604, 171, 645, 38);
+        self.label(618, 199, 25., LIGHT, true, "Party", 145);
+        if let Some(u) = game
+            .unit_source
+            .and_then(|i| game.roster.get(i))
+            .and_then(Option::as_ref)
+        {
+            self.label(879, 199, 23., PALE, true, "Caster", 102);
+            self.label(990, 199, 23., AQUA, true, &u.name, 242);
+        }
+        for i in 0..game.view.count.min(28) as usize {
+            let (x, y, w, h) = crate::controls::compact_slot(i);
+            self.metal_row(x, y, w, h);
+            let Some(Some(u)) = game.roster.get(i) else {
+                continue;
+            };
+            self.bust(u.portrait, x + 2, y + 2, h - 4);
+            if game.view.group_targets & (1 << i) == 0 {
+                self.shade(x, y, w, h, 0x07111a, 171);
+                self.center(x + 40, y + 30, w - 40, 23., LIGHT, "Party");
+            } else {
+                self.shade(x + 2, y + 2, w - 4, h - 4, 0x02cfee, 88);
+                self.outline(x, y, w, h, 2, 0x56edff);
+                self.label(x + 44, y + 28, 20., LIGHT, true, &u.name, w - 49);
+                self.shade(x, y, w, h, 0x31f6ff, self.motion.recovery(u.id));
+            }
+        }
+    }
+
     fn camp(&mut self, game: &Game, hover: Option<u8>) {
         let empty = crate::menu::Camp::default();
         let c = game.camp.as_ref().unwrap_or(&empty);
@@ -501,7 +531,10 @@ impl Ui {
         } else {
             0
         };
-        let special = !targeting && self.camp_contents(c);
+        if targeting && game.view.group_zoom {
+            self.group_overview(game);
+        }
+        let special = game.view.group_zoom || (!targeting && self.camp_contents(c));
         for i in 0..if special { 0 } else { 12 } {
             let index = if i < 4 { i } else { i + first };
             let Some(slot) = game
@@ -558,8 +591,13 @@ impl Ui {
                         330,
                     );
                 }
-                let source = game.unit_source == Some(index);
-                let current = game.view.row as usize == index;
+                let group = game.view.group_targets;
+                let source = group == 0 && game.unit_source == Some(index);
+                let current = if group == 0 {
+                    game.view.row as usize == index
+                } else {
+                    group & (1 << index) != 0
+                };
                 self.metal_row(left, top, 159, 80);
                 if source || current {
                     self.shade(
@@ -623,6 +661,11 @@ impl Ui {
                         if current { LIGHT } else { 0x49e5ff },
                     );
                     self.outline(left + 3, top + 3, 153, 74, 1, 0x0bdcff);
+                    if group != 0 {
+                        if let Some(u) = slot {
+                            self.shade(left, top, 159, 80, 0x31f6ff, self.motion.recovery(u.id));
+                        }
+                    }
                 }
                 continue;
             }
