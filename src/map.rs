@@ -151,6 +151,7 @@ pub enum FieldKeys {
     Story,
     World,
     Confirm,
+    Crawl,
     Trap { remaining: u8, effort: u8 },
     Off,
 }
@@ -158,10 +159,9 @@ impl FieldKeys {
     fn read(mem: &Memory) -> Option<Self> {
         // The sprite outlives the input window. Scene 31 also owns the
         // tutorial (phase 99) and recovery, which have no escape action.
-        if let Some(scene) = mem
-            .plain_read32(0x581288)
-            .filter(|&p| mem.plain_read32(p) == Some(31))
-        {
+        let scene = mem.plain_read32(0x581288);
+        let kind = scene.and_then(|p| mem.plain_read32(p));
+        if let Some(scene) = scene.filter(|_| kind == Some(31)) {
             let phase = mem.plain_read32(scene.checked_add(4)?)?;
             let tick = mem.plain_read32(scene.checked_add(8)?)?;
             if phase != 2 || tick == 0 {
@@ -178,12 +178,14 @@ impl FieldKeys {
         if b[52] != 1 || b[55] != 0 {
             return None;
         }
-        Some(Self::decode(
-            word(&b, 8),
-            word(&b, 12),
-            word(&b, 16),
-            word(&b, 20),
-        ))
+        let keys = Self::decode(word(&b, 8), word(&b, 12), word(&b, 16), word(&b, 20));
+        // The crawl camera frames the player on the left and the entry
+        // arrow across the top. Only move the map during the B/A prompt.
+        Some(if keys == Self::Confirm && kind == Some(9) {
+            Self::Crawl
+        } else {
+            keys
+        })
     }
     fn trap(tick: u32, score: u32, limit: u16, goal: u16) -> Self {
         let limit = u32::from(limit).max(1);
@@ -210,10 +212,10 @@ impl FieldKeys {
     }
     pub fn corner(self) -> (i32, i32) {
         // Relic totals occupy the right side until the player dismisses them.
-        if self == Self::Confirm {
-            (34, 62)
-        } else {
-            (994, 123)
+        match self {
+            Self::Confirm => (34, 62),
+            Self::Crawl => (994, 465),
+            _ => (994, 123),
         }
     }
     pub fn slots(self) -> impl Iterator<Item = (i32, i32, Pad, &'static str)> {
@@ -236,7 +238,9 @@ impl FieldKeys {
                 (Pad::B, crate::i18n::CAMERA),
                 (Pad::A, crate::i18n::OK),
             ],
-            Self::Confirm => &[(Pad::B, crate::i18n::BACK), (Pad::A, crate::i18n::OK)],
+            Self::Confirm | Self::Crawl => {
+                &[(Pad::B, crate::i18n::BACK), (Pad::A, crate::i18n::OK)]
+            }
             Self::Trap { .. } => &[(Pad::X, crate::i18n::TAP_RAPIDLY)],
             Self::Off => &[],
         };
@@ -729,6 +733,16 @@ mod tests {
         assert_eq!(prompts.hit(201., 263.), Some(Pad::A));
         assert_eq!(prompts.hit(1100., 250.), None);
         assert_eq!(prompts.hit(1170., 370.), None);
+    }
+    #[test]
+    fn crawl_prompt_moves_both_buttons_clear_of_the_actor_and_entry_arrow() {
+        let keys = FieldKeys::Crawl;
+        assert!(!keys.exploration());
+        assert_eq!(keys.hit(74., 263.), None);
+        assert_eq!(keys.hit(201., 263.), None);
+        assert_eq!(keys.hit(1050., 674.), Some(Pad::B));
+        assert_eq!(keys.hit(1170., 674.), Some(Pad::A));
+        assert_eq!(keys.hit(1170., 600.), None);
     }
     #[test]
     fn crossing_allows_camera_and_map_without_camp_or_attack() {
