@@ -18,7 +18,8 @@ No game files are included. Supply your own legally obtained, decrypted USA v2 `
 
 | | | |
 | :---: | :---: | :---: |
-| ![Shesha Boss Battle](media/screenshots/boss-shesha.webp)<br>Shesha Boss Battle | ![Medusa Boss Battle](media/screenshots/boss-medusa.webp)<br>Medusa Boss Battle | ![Metropolitan Government Plaza](media/screenshots/explore-plaza.webp)<br>Metropolitan Government Plaza |
+| ![Shesha Boss Battle](media/screenshots/boss-shesha.webp)<br>Shesha Boss Battle | ![Medusa Boss Battle](media/screenshots/boss-medusa.webp)<br>Medusa Boss Battle | ![Odin Boss Battle](media/screenshots/boss-odin.webp)<br>Odin Boss Battle |
+| ![Toki Boss Battle](media/screenshots/boss-toki.webp)<br>Toki Boss Battle | ![Zhong Kui Boss Challenge](media/screenshots/boss-zhong-kui.webp)<br>Zhong Kui Boss Challenge | ![Metropolitan Government Plaza](media/screenshots/explore-plaza.webp)<br>Metropolitan Government Plaza |
 | ![Shinjuku Exploration](media/screenshots/explore-shinjuku.webp)<br>Shinjuku Exploration | ![Battle Target Selection](media/screenshots/battle-targeting.webp)<br>Battle Target Selection | ![Camp & Party Overview](media/screenshots/camp-menu.webp)<br>Camp & Party Overview |
 | ![Field Skills & Ailments](media/screenshots/field-skills.webp)<br>Field Skills & Ailments | ![Cathedral of Shadows Fusion Search](media/screenshots/fusion-search.webp)<br>Cathedral of Shadows Fusion Search | ![Five-Slot Save & Load](media/screenshots/save-load.webp)<br>Five-Slot Save & Load |
 | ![Hunter Association Bar](media/screenshots/hunter-association.webp)<br>Hunter Association Bar | ![Tokyo Overworld Mapper](media/screenshots/tokyo-mapper.webp)<br>Tokyo Overworld Mapper | ![Tokyo Overworld Exploration](media/screenshots/tokyo-overworld.webp)<br>Tokyo Overworld Exploration |
