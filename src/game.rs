@@ -520,6 +520,12 @@ impl Game {
             }
         }
         if let Some(dialog) = &choices {
+            // Elevators and world interactions keep the map task alive.
+            // Retire its input epoch and use the standard choice controls.
+            if next.page == Page::Field {
+                next.page = Page::Hidden;
+                next.mode = 0;
+            }
             if next.page == Page::Hidden {
                 next.shortcuts = crate::actions::read(mem).unwrap_or_default();
                 let help = crate::menu::choice_help(mem);
