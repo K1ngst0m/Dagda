@@ -15,6 +15,7 @@ pub const COMMANDS: [(Pad, &str); 7] = [
 // text, while the guest maps both A and B to advance.
 pub const TUTORIAL: u8 = 0x80;
 pub const BATTLE_TUTORIAL: u8 = 0x81;
+const NOTICE: u8 = 0x82;
 pub fn width(mask: u8) -> i32 {
     // Quest and battle results leave a narrow gap between title and Macca.
     if mask == 12 {
@@ -25,7 +26,7 @@ pub fn width(mask: u8) -> i32 {
 }
 pub fn top(mask: u8) -> i32 {
     // Quest updates use the entire top line for the request title.
-    if mask == 8 || mask & 0x30 != 0 {
+    if matches!(mask, 8 | NOTICE) || mask & 0x30 != 0 {
         656
     } else {
         6
@@ -38,7 +39,9 @@ pub fn actions(mask: u8) -> impl Iterator<Item = (Pad, &'static str)> {
     let tutorial = matches!(mask, TUTORIAL | BATTLE_TUTORIAL);
     const SCROLL: [(Pad, &str); 3] = [(Pad::Y, "Down"), (Pad::X, "Up"), (Pad::A, "Next")];
     [0, 1, 2, 4, 5, 3, 6].into_iter().filter_map(move |i| {
-        if tutorial {
+        if mask == NOTICE {
+            (i == 0).then_some((Pad::A, "OK"))
+        } else if tutorial {
             SCROLL.get(i).copied()
         } else {
             (mask & (1 << i) != 0).then_some(COMMANDS[i])
@@ -56,10 +59,15 @@ fn decode(b: &[u8; 60]) -> Option<u8> {
     if b[52] != 1 || b[55] != 0 {
         return None;
     }
+    let blank = [18, 0, 0x51, 0];
+    // The road notice owns the entire screen while the world map is
+    // still alive. Its only command is OK, in the last slot.
+    if b[..20].chunks_exact(4).all(|s| s == blank) && b[20..24] == [1, 0, 1, 0] {
+        return Some(NOTICE);
+    }
     // Unlike a two-button request sheet, the quest stamp can only
     // advance with A. Terminal announcements also permit R to hide
     // the window, but never offer fast-forward or auto-play.
-    let blank = [18, 0, 0x51, 0];
     if b[..4] == blank
         && b[8..20].chunks_exact(4).all(|s| s == blank)
         && b[20..24] == [1, 0, 0x25, 0]
@@ -102,6 +110,23 @@ fn decode(b: &[u8; 60]) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn field_notices_exclude_walk_and_door_prompts() {
+        let mut b = [0; 60];
+        b[52] = 1;
+        for slot in b[..20].chunks_exact_mut(4) {
+            slot.copy_from_slice(&[18, 0, 0x51, 0]);
+        }
+        b[20..24].copy_from_slice(&[1, 0, 1, 0]);
+        let mask = decode(&b).unwrap();
+        assert_eq!(actions(mask).collect::<Vec<_>>(), [(Pad::A, "OK")]);
+        assert_eq!(top(mask), 656);
+        b[16..20].copy_from_slice(&[2, 0, 2, 0]);
+        assert_eq!(decode(&b), None);
+        b[16..20].copy_from_slice(&[2, 0, 0x51, 0]);
+        b[8..12].copy_from_slice(&[4, 0, 0x1e, 0]);
+        assert_eq!(decode(&b), None);
+    }
     #[test]
     fn quest_completion_has_one_next_action_until_dismissed() {
         let mut b = [0; 60];

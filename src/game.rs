@@ -491,7 +491,14 @@ impl Game {
         // The completion message can wait indefinitely for Next. Don't
         // leave a disabled slot selector on top of its action bar.
         let file_message = matches!(next.page, Page::Load | Page::Save) && !next.ready;
+        // The field controller survives full-page announcements and
+        // conversations with overworld NPCs. A hidden map cannot take clicks.
+        let field_message = next.page == Page::Field
+            && self.map.as_ref().is_some_and(|map| {
+                !map.open && map.scanning.is_none() && map.keys == crate::map::FieldKeys::Off
+            });
         if (matches!(next.page, Page::Hidden | Page::Battle)
+            || field_message
             || difficulty_message
             || file_message
             || dds)
@@ -526,6 +533,7 @@ impl Game {
         self.dds_message = dds;
         let results = (next.page == Page::Dialogue
             && !dds
+            && !field_message
             && !difficulty_message
             && !file_message
             && next.mode < crate::dialogue::TUTORIAL)
