@@ -270,16 +270,22 @@ pub(super) fn profile(m: &Memory, id: u16, title: &str, count: u32, start: u32) 
 }
 // A new story partner publishes the skill sheet without opening Camp.
 // The status cursor underneath the Yes/No window does not own input.
-fn offer_sheet(task: u32, key: u32) -> bool {
-    task == 3 && key == 6 << 16
+fn offer_sheet(task: u32, key: u32, count: u32) -> bool {
+    // Here the upper half reports the populated skill count. The
+    // lower half is empty, unlike a demon's level-up skill sheet.
+    task == 3 && (1..=8).contains(&count) && key == count << 16
 }
 
 #[test]
-fn story_partner_sheet_excludes_demon_growth_and_camp_tabs() {
-    assert!(offer_sheet(3, 6 << 16));
-    assert!(!offer_sheet(3, (6 << 16) | 155));
-    assert!(!offer_sheet(3, 4 << 16));
-    assert!(!offer_sheet(14, 6 << 16));
+fn story_partner_sheet_checks_the_actual_skill_count_and_owner() {
+    for n in 1..=8 {
+        assert!(offer_sheet(3, n << 16, n));
+    }
+    assert!(!offer_sheet(3, (6 << 16) | 155, 6));
+    assert!(!offer_sheet(3, 6 << 16, 7));
+    assert!(!offer_sheet(3, 0, 0));
+    assert!(!offer_sheet(3, 9 << 16, 9));
+    assert!(!offer_sheet(14, 6 << 16, 6));
 }
 
 pub fn partner_offer(m: &Memory) -> Option<List> {
@@ -287,6 +293,7 @@ pub fn partner_offer(m: &Memory) -> Option<List> {
     if !offer_sheet(
         m.plain_read32(status + 0x518)?,
         m.plain_read32(status + 0x598)?,
+        m.plain_read32(status + 0x608)?,
     ) {
         return None;
     }
@@ -294,11 +301,7 @@ pub fn partner_offer(m: &Memory) -> Option<List> {
     list.learnable = crate::inventory::learnable(m, status)?;
     list.ready = false;
     list.help.clear();
-    for (entry, info) in list.entries.iter().zip(&mut list.skills) {
-        if entry.id >= 401 {
-            info.cost = None;
-        }
-    }
+    // This sheet also displays a 0 MP badge for passive abilities.
     Some(list)
 }
 
