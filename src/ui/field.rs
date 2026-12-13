@@ -548,19 +548,33 @@ impl Ui {
                 }
             }
         } else {
-            for (x, y, key, caption) in map.keys.slots() {
-                let width = map.keys.slot_width();
-                if let crate::map::FieldKeys::Trap { remaining, effort } = map.keys {
-                    let wave = self.motion.pulse();
-                    self.shade(x, y, width, 37, 0x781a28, 182 + (70. * wave) as u8);
-                    self.rect(x, y, width * i32::from(remaining) / 100, 3, 0xffbe55);
-                    self.rect(x, y + 34, width * i32::from(effort) / 100, 3, AQUA);
-                } else if y > t + h {
-                    self.shade(x, y, 125, 37, BG, 210);
-                    self.rect(x, y, 125, 1, RULE);
+            self.field_keys(map.keys, t + h);
+        }
+    }
+
+    fn field_keys(&mut self, keys: crate::map::FieldKeys, top: i32) {
+        for (x, y, key, caption) in keys.slots() {
+            let width = keys.slot_width();
+            if let crate::map::FieldKeys::Trap { remaining, effort } = keys {
+                let wave = self.motion.pulse();
+                // The scene text names the 3DS X button even when the
+                // player uses a different key or controller layout.
+                self.rect(x, y, width, 40, 0x20090c);
+                self.shade(x, y + 3, 72, 34, 0xa32337, 155 + (97. * wave) as u8);
+                self.center(x, y + 26, 72, 19., LIGHT, "3DS X");
+                self.hint(x + 72, y + 25, width - 72, key, caption, true);
+                // Draw the gauges last. The keycap backing extends
+                // above and below the hit area.
+                for (dy, fill, color) in [(0, remaining, 0xffbe55), (34, effort, AQUA)] {
+                    self.rect(x, y + dy, width, 4, 0x071421);
+                    self.rect(x, y + dy, width * i32::from(fill) / 100, 4, color);
                 }
-                self.hint(x + 4, y + 25, width - 8, key, caption, true);
+                continue;
+            } else if y > top {
+                self.shade(x, y, 125, 37, BG, 210);
+                self.rect(x, y, 125, 1, RULE);
             }
+            self.hint(x + 4, y + 25, width - 8, key, caption, true);
         }
     }
 
@@ -642,4 +656,45 @@ fn flipped_gates_keep_their_atlas_proportions() {
     assert_eq!(marker_size(0x8006, 16, 17), (6, 17));
     assert_eq!(marker_size(16, 0x8006, 23), (23, 9));
     assert_eq!(marker_size(14, 14, 17), (17, 17));
+}
+
+#[test]
+fn escape_prompt_tracks_bindings_and_keeps_both_gauges_visible() -> crate::Result<()> {
+    use crate::preferences::{Menu, ACTIONS};
+    let Some(path) = std::env::var_os("SMT4A_TEST_GAME") else {
+        return Ok(());
+    };
+    let root = tempfile::tempdir()?;
+    let title = zakuro_fs::Title::load(std::path::Path::new(&path))?;
+    let mut ui = Ui::new(root.path(), &title, &Default::default(), false)?;
+    let mut menu = Menu::new(Default::default(), root.path().to_owned());
+    let index = ACTIONS.iter().position(|a| a.1 == Pad::X).unwrap();
+    let keys = crate::map::FieldKeys::Trap {
+        remaining: 75,
+        effort: 25,
+    };
+    let (x, y, key, _) = keys.slots().next().unwrap();
+    for (pad, label) in [(false, "H"), (true, "Y")] {
+        menu.keys[index] = sdl3::keyboard::Scancode::H;
+        menu.pad_prompts = pad;
+        ui.input_source(&menu);
+        assert_eq!(ui.binding(key), label);
+        ui.field_keys(keys, y);
+        for (offset, width, color) in [(1, 189, 0xffbe55), (35, 63, AQUA)] {
+            let pixel = |i: i32| {
+                ui.canvas
+                    .pixel((x + i) as u32, (y + offset) as u32)
+                    .unwrap()
+            };
+            assert_eq!(
+                pixel(width - 1),
+                super::color(color).to_color_u8().premultiply()
+            );
+            assert_eq!(
+                pixel(width),
+                super::color(0x071421).to_color_u8().premultiply()
+            );
+        }
+    }
+    Ok(())
 }
