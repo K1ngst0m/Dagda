@@ -283,7 +283,11 @@ impl Ui {
             }
             if skill_page(view.mode) || view.mode == ORDER {
                 let mut top = y + height + 19;
-                if !list.learnable.is_empty() || matches!(view.mode, DEMON | crate::fusion::PREVIEW)
+                if !list.learnable.is_empty()
+                    || matches!(
+                        view.mode,
+                        DEMON | crate::fusion::PREVIEW | crate::fusion::combat::SKILLS
+                    )
                 {
                     self.panel(x - 15, top, w + 30, 47);
                     self.learnable(x, top, w, &list.learnable);

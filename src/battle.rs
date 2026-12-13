@@ -317,6 +317,7 @@ pub enum Command {
     Talk,
     Swap,
     Flee,
+    Fusion,
     Next,
 }
 
@@ -329,6 +330,7 @@ impl Command {
             Self::Talk => i18n::TALK_LABEL,
             Self::Swap => i18n::SWAP,
             Self::Flee => i18n::FLEE,
+            Self::Fusion => i18n::FUSION,
             Self::Next => i18n::NEXT,
         }
     }
@@ -339,6 +341,7 @@ impl Command {
         use Command::*;
         match (actor, count) {
             (0, 6) => &[Skill, Item, Talk, Swap, Flee, Next],
+            (0, 7) => &[Skill, Item, Talk, Swap, Flee, Fusion, Next],
             (1..=3, 4) => &[Skill, Swap, Flee, Next],
             (1..=3, 3) => &[Skill, Flee, Next],
             _ => &[],
@@ -909,6 +912,10 @@ mod tests {
         assert_eq!(Command::strip(3, 3), [Skill, Flee, Next]);
         assert_eq!(Command::strip(3, 4), [Skill, Swap, Flee, Next]);
         assert_eq!(Command::strip(0, 6), [Skill, Item, Talk, Swap, Flee, Next]);
+        assert_eq!(
+            Command::strip(0, 7),
+            [Skill, Item, Talk, Swap, Flee, Fusion, Next]
+        );
         assert!(Command::strip(4, 3).is_empty());
     }
 

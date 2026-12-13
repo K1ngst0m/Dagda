@@ -254,6 +254,7 @@ catalog! {
     FULLSCREEN => "Fullscreen", "フルスクリーン", "全屏";
     FUNDRAISE => "Fundraise", "ファンド", "筹款";
     MACCA => "Macca", "マッカ", "魔币";
+    FUSE => "Fuse", "合体", "合体";
     FUSION => "Fusion", "合体", "合体";
     FUSION_SEARCH => "Fusion search", "検索合体", "搜索合体";
     FUSION_SKILLS => "Fusion skills", "合体スキル", "合体技能";

@@ -37,6 +37,7 @@ pub fn skill_page(mode: u8) -> bool {
             | HERO
             | crate::status::QUICK
             | crate::status::VIEW_HERO
+            | crate::fusion::combat::SKILLS
             | crate::fusion::PREVIEW
     )
 }
@@ -445,6 +446,12 @@ pub fn actions(mode: u8) -> &'static [(Pad, &'static str)] {
             (Pad::R, crate::i18n::SKILL_LABEL),
             (Pad::X, crate::i18n::SORT),
             (Pad::B, crate::i18n::BACK),
+        ],
+        crate::fusion::combat::SKILLS => &[
+            (Pad::L, crate::i18n::PROFILE),
+            (Pad::R, crate::i18n::PROFILE),
+            (Pad::B, crate::i18n::CANCEL),
+            (Pad::A, crate::i18n::FUSION),
         ],
         crate::fusion::PREVIEW => &[
             (Pad::L, crate::i18n::PROFILE),

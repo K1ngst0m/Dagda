@@ -550,7 +550,10 @@ impl Ui {
                 continue;
             };
             self.bust(u.portrait, u.ailments, x + 2, y + 2, h - 4);
-            if i >= 4 && game.roster.iter().take(4).flatten().any(|a| a.id == u.id) {
+            if u.id != 0 && game.fusion_parents.contains(&u.id) {
+                self.shade(x, y, w, h, 0x07111a, 171);
+                self.center(x + 40, y + 30, w - 40, 23., 0xb9fa4d, crate::i18n::FUSE);
+            } else if i >= 4 && game.roster.iter().take(4).flatten().any(|a| a.id == u.id) {
                 self.shade(x, y, w, h, 0x07111a, 171);
                 self.center(x + 40, y + 30, w - 40, 23., LIGHT, crate::i18n::PARTY);
             } else {
@@ -643,7 +646,9 @@ impl Ui {
                         AQUA,
                         true,
                         if i == 0 {
-                            if game.view.mode == 26 {
+                            if crate::fusion::combat::picking(game.view.mode) {
+                                crate::i18n::FUSION
+                            } else if game.view.mode == 26 {
                                 crate::i18n::SWAP
                             } else {
                                 crate::i18n::PARTY
@@ -703,7 +708,10 @@ impl Ui {
                         112 - status_width,
                     );
                     self.gauges(left + 10, top + 34, 143, u);
-                    if i >= 4 && game.roster.iter().take(4).flatten().any(|a| a.id == u.id) {
+                    if u.id != 0 && game.fusion_parents.contains(&u.id) {
+                        self.shade(left + 2, top + 2, 155, 76, 0x07111a, 181);
+                        self.center(left + 4, top + 50, 151, 29., 0xb9fa4d, crate::i18n::FUSE);
+                    } else if i >= 4 && game.roster.iter().take(4).flatten().any(|a| a.id == u.id) {
                         self.shade(left + 2, top + 2, 155, 76, 0x07111a, 181);
                         self.center(left + 4, top + 50, 151, 29., LIGHT, crate::i18n::PARTY);
                     } else if matches!(game.view.mode, 2 | 3) {
@@ -816,7 +824,9 @@ impl Ui {
                 156
             };
             self.floating_help(603, help_y, 649, &game.help);
-            self.action_footer(game);
+            if game.view.mode != crate::fusion::combat::PLACE {
+                self.action_footer(game);
+            }
             return;
         }
         self.art(

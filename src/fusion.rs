@@ -1,3 +1,4 @@
+pub mod combat;
 mod search;
 use crate::{
     battle::{demon_model, demon_name},

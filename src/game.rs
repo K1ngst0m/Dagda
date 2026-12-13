@@ -134,6 +134,7 @@ pub struct Game {
     pub atlas: Option<crate::map::Atlas>,
     pub roster: Vec<Option<crate::battle::Unit>>,
     pub unit_source: Option<usize>,
+    pub fusion_parents: [u16; 2],
     pub list: Option<crate::inventory::List>,
     pub help: Vec<String>,
     pub settings: Option<crate::menu::Settings>,
@@ -417,8 +418,11 @@ impl Game {
                 .or_else(|| crate::shop::read(mem));
             self.install_list(list, &mut next, &mut changed);
         }
+        let mut parents = [0; 2];
         if matches!(next.page, Page::Hidden | Page::Battle) {
-            if let Some((row, count, zoom)) = crate::menu::panel_cursor(mem) {
+            if let Some(list) = crate::fusion::combat::preview(mem) {
+                self.install_list(Some(list), &mut next, &mut changed);
+            } else if let Some((row, count, zoom)) = crate::menu::panel_cursor(mem) {
                 let roster = crate::menu::roster(mem);
                 changed |= roster != self.roster;
                 self.roster = roster;
@@ -433,11 +437,20 @@ impl Game {
                     Some(20) => 2,
                     Some(21) => 3,
                     Some(7) => 4,
-                    _ => 26,
+                    _ => {
+                        if let Some((mode, ids)) = crate::fusion::combat::picker(mem) {
+                            parents = ids;
+                            mode
+                        } else {
+                            26
+                        }
+                    }
                 };
                 next.unit_zoom = zoom;
             }
         }
+        changed |= self.fusion_parents != parents;
+        self.fusion_parents = parents;
         // L/R temporarily routes input to Status without closing the unit grid.
         if next.page == Page::Units
             && mem

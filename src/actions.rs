@@ -314,7 +314,9 @@ pub fn actions(v: View) -> impl Iterator<Item = (i32, i32, Pad, &'static str)> {
     const TALK: &[usize] = &[10, 11, 12, 13, 14, 9];
     const NORMAL: &[usize] = &[0, 1, 2, 3, 6, 4, 7, 8, 5, 9];
     let indices = if talking { TALK } else { NORMAL };
-    let upper = talking || assist_strip(v);
+    // Mido's placement instructions use the bottom of the scene.
+    let placing = units && v.mode == crate::fusion::combat::PLACE;
+    let upper = talking || assist_strip(v) || placing;
     let base = if upper {
         1258 - KEY_WIDTH
             * indices
@@ -352,7 +354,8 @@ pub fn actions(v: View) -> impl Iterator<Item = (i32, i32, Pad, &'static str)> {
         .copied()
         .filter_map(move |i| {
             let (_, _, key, label) = COMMANDS[i];
-            let inline = talking
+            let inline = placing
+                || talking
                 || v.page == Page::Battle && (v.mode == 19 || v.count == 0 || v.partner_line)
                 || key != Pad::A && (key != Pad::B || (!units && (v.count == 0 || v.mode == 6)));
             (v.shortcuts & (1 << i) != 0 && inline).then_some((key, label))

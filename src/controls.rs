@@ -28,7 +28,7 @@ pub const fn list_geometry(page: Page) -> (i32, i32, i32, i32) {
 pub fn compact_slot(view: View, index: usize) -> (i32, i32, i32, i32) {
     let row = index as i32 / 4;
     // Keep the upper portrait visible for short summon and swap grids.
-    let offset = if matches!(view.mode, 4 | 26) {
+    let offset = if matches!(view.mode, 4 | 26) || crate::fusion::combat::picking(view.mode) {
         47 * (5 - i32::from(view.overview_slots().div_ceil(4))).max(0)
     } else {
         0
@@ -433,7 +433,9 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
             return None;
         }
         if view.choice.is_none() && (632.0..707.0).contains(&y) && (860.0..1250.0).contains(&x) {
-            if matches!(view.page, Page::Battle) && matches!(view.mode, 6 | 19) {
+            if view.page == Page::Battle && matches!(view.mode, 6 | 19)
+                || view.page == Page::Units && view.mode == crate::fusion::combat::PLACE
+            {
                 return None;
             }
             let (btn, intent) = if x > 1050. {
@@ -1641,7 +1643,7 @@ mod tests {
     }
     #[test]
     fn horizontal_command_rail_has_no_hidden_rows() {
-        for count in [3, 4, 6] {
+        for count in [3, 4, 6, 7] {
             let view = View {
                 page: Page::Battle,
                 mode: 1,
@@ -1738,6 +1740,37 @@ mod tests {
         v.ready = false;
         assert!(hit_test(v, (1123., 670.)).is_none());
     }
+    #[test]
+    fn battle_fusion_keeps_clicks_away_from_the_placement_instructions() {
+        let mut v = View {
+            page: Page::Units,
+            mode: crate::fusion::combat::PLACE,
+            ready: true,
+            count: 12,
+            shortcuts: 0x2a0,
+            ..Default::default()
+        };
+        assert!(hit_test(v, (1100., 675.)).is_none());
+        let buttons: Vec<_> = crate::actions::actions(v).collect();
+        assert_eq!(buttons.len(), 3);
+        for (x, y, key, _) in buttons {
+            assert!(y < 60);
+            let intent = hit_test(v, ((x + 10) as f32, (y + 12) as f32));
+            if key == Pad::A {
+                assert!(matches!(intent, Some(Intent::Confirm)));
+            } else {
+                assert!(matches!(intent, Some(Intent::Shortcut(k)) if k == key));
+            }
+        }
+        v.page = Page::List;
+        v.mode = crate::fusion::combat::SKILLS;
+        let back = crate::database::actions_left(v.mode) + 2 * 155 + 40;
+        assert!(matches!(
+            hit_test(v, (back as f32, 687.)),
+            Some(Intent::Back)
+        ));
+    }
+
     #[test]
     fn skill_controls_follow_the_context_of_the_open_tab() {
         let mut v = View {

@@ -376,6 +376,7 @@ impl Ui {
                 Command::Talk => ("war", [153, 25, 22, 22]),
                 Command::Swap => ("war", [128, 49, 23, 22]),
                 Command::Flee => ("war", [153, 49, 22, 22]),
+                Command::Fusion => ("war", [153, 72, 23, 23]),
                 Command::Next => ("war", [128, 72, 23, 23]),
             };
             let sz = edge * 2 / 3;
@@ -710,7 +711,9 @@ impl Ui {
         if b.mode == 8 || b.mode == 1 {
             if b.mode == 8 {
                 let count = b.commands.len() as i32;
-                self.commands(b, 1050 - count * 34, 519, 68, None);
+                // Keep the seventh tile and its panel rim in the viewport.
+                let left = (1050 - count * 34).min(1254 - count * 68);
+                self.commands(b, left, 519, 68, None);
                 self.ability_picker(b, hover, (x, t, w, h));
             } else {
                 self.commands(b, x, t, w, hover);
