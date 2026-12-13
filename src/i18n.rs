@@ -224,7 +224,7 @@ catalog! {
     ITEM => "ITEM", "アイテム", "道具";
     ICE => "Ice", "氷結", "冰冻";
     IMAGE => "Image", "画像", "图片";
-    IMPORT_SMTIV_SAVE => "Import SMTIV Save", "前作のセーブデータを引き継ぐ", "继承《真女神转生IV》存档";
+    IMPORT_SMTIV_SAVE => "Import SMTIV Save", "前作データ引継ぎ", "继承前作存档";
     INBOX => "Inbox", "受信箱", "收件箱";
     INFO => "Info", "詳細", "详情";
     INHERITING => "Inheriting", "継承中", "继承中";
