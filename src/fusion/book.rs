@@ -40,9 +40,9 @@ pub fn book(m: &Memory, register: bool) -> Option<List> {
         let id = m.plain_read32(status + 0x598)? as u16;
         if !register && !registered(m, id)? {
             return Some(if tab == 3 {
-                database::grid(database::SKILLS, "Skills", 0, 0, 0)
+                database::grid(database::SKILLS, crate::i18n::SKILLS, 0, 0, 0)
             } else {
-                database::profile(m, id, "Profile", 0, 0)
+                database::profile(m, id, crate::i18n::PROFILE, 0, 0)
             });
         }
         if tab == 0x18 {
@@ -56,20 +56,20 @@ pub fn book(m: &Memory, register: bool) -> Option<List> {
         return Some(result);
     }
     let (mode, title) = if current {
-        (REGISTER, "Register")
+        (REGISTER, crate::i18n::REGISTER)
     } else if register {
-        (PREVIOUS, "Registered data")
+        (PREVIOUS, crate::i18n::REGISTERED_DATA)
     } else if all {
-        (BOOK, "All Demons")
+        (BOOK, crate::i18n::ALL_DEMONS)
     } else {
-        (BOOK, "Registered")
+        (BOOK, crate::i18n::REGISTERED)
     };
     let mut list = database::grid(mode, title, total, first, row);
     if !register {
         let count = m.plain_read32(p + 0xa86c)?;
         let capacity = m.plain_read32(p + 0xa868)? >> 16;
         if capacity > 0 && count <= capacity {
-            list.heading = format!("Compendium    {}%   /   {title}", count * 100 / capacity);
+            list.heading = crate::i18n::compendium(count * 100 / capacity, title);
         }
     }
     for i in first..total.min(first + 10) {

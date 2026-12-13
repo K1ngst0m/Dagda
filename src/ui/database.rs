@@ -25,7 +25,15 @@ impl Ui {
             let current = view.mode == crate::fusion::REGISTER;
             self.panel(x - 16, y - 50, w + 32, height + 66);
             self.label(x, y - 16, 28., AQUA, true, &list.heading, w - 158);
-            self.label(x + w - 148, y - 16, 22., LIGHT, true, "Summon cost", 148);
+            self.label(
+                x + w - 148,
+                y - 16,
+                22.,
+                LIGHT,
+                true,
+                crate::i18n::SUMMON_COST,
+                148,
+            );
             self.list_frame(x, y, w, h, list, true);
             for (i, e) in list.entries.iter().enumerate() {
                 let top = y + i as i32 * h;

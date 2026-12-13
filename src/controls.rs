@@ -184,8 +184,14 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
 pub fn difficulty_buttons(view: View) -> [(i32, i32, Intent, Pad, &'static str); 2] {
     let (x, y, w, _) = geometry(view);
     [
-        (x + w - 260, y - 55, Intent::Back, Pad::B, "Back"),
-        (x + w - 130, y - 55, Intent::Confirm, Pad::A, "OK"),
+        (x + w - 260, y - 55, Intent::Back, Pad::B, crate::i18n::BACK),
+        (
+            x + w - 130,
+            y - 55,
+            Intent::Confirm,
+            Pad::A,
+            crate::i18n::OK,
+        ),
     ]
 }
 pub fn prompt_keys(view: View) -> impl Iterator<Item = (i32, i32, Pad, &'static str)> {

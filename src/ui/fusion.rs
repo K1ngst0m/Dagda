@@ -12,7 +12,15 @@ impl Ui {
         hover: Option<u8>,
     ) {
         self.panel(x - 9, top - 54, w + 18, 54 + 94 * c.pairs.len() as i32);
-        self.label(x + 14, top - 17, 29., AQUA, true, "Recommended", w - 28);
+        self.label(
+            x + 14,
+            top - 17,
+            29.,
+            AQUA,
+            true,
+            crate::i18n::RECOMMENDED,
+            w - 28,
+        );
         for (i, pair) in c.pairs.iter().enumerate() {
             let y = top + 94 * i as i32;
             if row == Some(i as u8) {

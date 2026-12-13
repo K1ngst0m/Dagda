@@ -177,7 +177,7 @@ pub fn recommended(m: &Memory, camp: &crate::menu::Camp) -> Option<List> {
         6 => {
             let mut list = crate::database::grid(
                 RECOMMENDED,
-                "Recommended",
+                crate::i18n::RECOMMENDED,
                 camp.pairs.len() as u32,
                 0,
                 camp.selected_unit.into(),

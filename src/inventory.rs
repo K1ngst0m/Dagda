@@ -14,7 +14,6 @@ pub enum Marker {
     Moving,
     Fresh,
     Purchased,
-    Free,
     Checked,
 }
 #[derive(Debug, Default, Serialize, PartialEq, Eq)]

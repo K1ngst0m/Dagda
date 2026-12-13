@@ -85,6 +85,12 @@ impl Catalog {
 }
 
 catalog! {
+    BOOK_OLD => "Old", "登録済み", "原记录";
+    REGISTER_ALL => "Register all", "一括登録", "全部登记";
+    REGISTERED_DATA => "Registered data", "登録データ", "已登记数据";
+    ALL_DEMONS => "All Demons", "全悪魔", "全部恶魔";
+    REGISTERED => "Registered", "登録済み", "已登记";
+    SUMMON_COST => "Summon cost", "召喚費用", "召唤费用";
     GEAR_SWORD => "Sword", "剣", "剑";
     GEAR_BULLET => "Bullet", "弾丸", "子弹";
     GEAR_HEAD => "Head", "頭", "头部";
@@ -504,6 +510,9 @@ pub fn error_line(line: &str) -> String {
 
 pub fn area(kind: u16, sub: u16) -> String {
     format!("{AREA} {kind:03} / {sub:02}")
+}
+pub fn compendium(percent: u32, title: &str) -> String {
+    format!("{COMPENDIUM}    {percent}%   /   {title}")
 }
 pub fn skill(id: u16) -> String {
     format!("{SKILL} {id}")
