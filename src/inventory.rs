@@ -38,6 +38,8 @@ pub struct List {
     pub learnable: Vec<Option<u8>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quantity: Option<(u32, u32)>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fitting: Option<crate::shop::Fitting>,
     pub confirming: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub main_partner: Option<u8>,
@@ -157,6 +159,19 @@ fn item_record(m: &Memory, kind: u32, id: u16) -> Option<u32> {
         _ => return None,
     };
     find(m, 8, section, at, id)
+}
+
+// The dressing room compares the individual piece, not the hero's
+// combined attack (gun + ammunition) or total HP / MP.
+pub(crate) fn gear_value(m: &Memory, id: u16, slot: u32) -> Option<i32> {
+    let (kind, _) = bank(m, id)?;
+    let r = words::<60>(m, item_record(m, kind, id)?)?;
+    match slot {
+        0..=2 => Some(i32::from(half(&r, 36))),
+        3..=5 => Some(i32::from(half(&r, 54) as i16)),
+        6 => Some(i32::from(half(&r, 56) as i16)),
+        _ => None,
+    }
 }
 
 pub fn gear_page(mode: u8) -> bool {
@@ -385,6 +400,7 @@ pub fn list(m: &Memory, camp: &crate::menu::Camp) -> Option<List> {
         main_partner: None,
         other_skills: None,
         quantity: None,
+        fitting: None,
         confirming: false,
         mode: camp.group,
         secondary: vec![],

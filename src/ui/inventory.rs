@@ -22,25 +22,35 @@ impl Ui {
             self.hint(580 + dx, 67, 142, Pad::X, "Sort", true);
             self.hint(722 + dx, 67, 124, Pad::R, "Next", true);
         }
+        let header = if narrow { 71 } else { 53 };
         self.panel(
             x - 12,
-            y - 53,
+            y - header,
             w + 24,
-            h * list.entries.len().max(1) as i32 + 68,
+            h * list.entries.len().max(1) as i32 + header + 15,
         );
-        self.label(x + 8, y - 18, 25., AQUA, true, &list.heading, w - 73);
+        self.label(
+            x + 8,
+            y - header + 28,
+            24.,
+            AQUA,
+            true,
+            &list.heading,
+            w - 73,
+        );
         if !narrow {
             self.center(x + w - 244, y - 18, 120, 22., LIGHT, "Price");
             self.center(x + w - 120, y - 18, 94, 22., LIGHT, "Have");
-        } else {
+        } else if let Some(fit) = &list.fitting {
             self.center(
-                x + w - 64,
-                y - 18,
-                64,
+                x + w - 101,
+                y - 43,
+                100,
                 20.,
-                PALE,
-                &format!("{}/{}", list.start + list.row as u16 + 1, list.total),
+                LIGHT,
+                &format!("{} {}", fit.stat, fit.value),
             );
+            self.label(x + 8, y - 14, 22., PALE, true, &fit.current, w - 16);
         }
         self.list_frame(x, y, w, h, list, true);
         for (i, e) in list.entries.iter().enumerate() {
@@ -59,7 +69,13 @@ impl Ui {
                 };
                 self.affinity_icon(
                     icon,
-                    x + if selected { -8 } else { 7 },
+                    x + if selected {
+                        -8
+                    } else if narrow {
+                        4
+                    } else {
+                        7
+                    },
                     top + if narrow { 3 } else { (h - side) / 2 },
                     side,
                     0,
@@ -69,16 +85,33 @@ impl Ui {
             let (value, amount) = e.detail.split_once('×').unwrap_or(("", &e.detail));
             let col = if selected { AQUA } else { LIGHT };
             if narrow {
-                self.label(x + 39, top + 19, 20., col, true, &e.name, w - 42);
-                self.label(x + 41, top + 42, 20., PALE, true, value.trim(), 85);
                 self.label(
-                    x + 132,
-                    top + 42,
+                    x + 30,
+                    top + 20,
+                    if selected { 25. } else { 22. },
+                    col,
+                    true,
+                    &e.name,
+                    w - 35,
+                );
+                if let Some(fit) = &list.fitting {
+                    if let Some(&Some(v)) = fit.preview.get(i) {
+                        let tint = match v.cmp(&fit.value) {
+                            std::cmp::Ordering::Greater => 0x9cef3b,
+                            std::cmp::Ordering::Less => 0xff6750,
+                            std::cmp::Ordering::Equal => PALE,
+                        };
+                        self.center(x + 3, top + 43, 58, 21., tint, &v.to_string());
+                    }
+                }
+                self.center(x + 60, top + 43, 88, 21., LIGHT, value.trim());
+                self.center(
+                    x + w - 62,
+                    top + 43,
+                    60,
                     20.,
                     PALE,
-                    true,
                     &format!("×{}", amount.trim()),
-                    69,
                 );
             } else {
                 self.label(

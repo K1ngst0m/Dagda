@@ -126,7 +126,7 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
         let h = (345 / rows).min(44);
         (721, 612 - h * rows, 515, h)
     } else if view.page == Page::List && crate::shop::fitting(view.mode) {
-        (698, 158, 207, 50)
+        (704, 172, 212, 50)
     } else if view.page == Page::List && (crate::shop::APPRAISE..=139).contains(&view.mode) {
         (653, 192, 585, 37)
     } else if view.page == Page::List && view.mode == crate::camp::PARTNER {
@@ -1429,6 +1429,27 @@ mod tests {
             hit_test(view, (1178., 600.)),
             Some(Intent::Shortcut(Pad::X))
         ));
+    }
+    #[test]
+    fn shop_sort_overlay_owns_the_cursor_until_dismissed() {
+        let mut v = View {
+            page: Page::List,
+            mode: crate::shop::BUY + 3,
+            ready: true,
+            count: 9,
+            ..Default::default()
+        };
+        assert!(matches!(
+            hit_test(v, (640., 55.)),
+            Some(Intent::Shortcut(Pad::X))
+        ));
+        assert!(matches!(hit_test(v, (806., 595.)), Some(Intent::Row(8))));
+        v.mode = 106;
+        v.count = 5;
+        assert!(hit_test(v, (640., 55.)).is_none());
+        assert!(matches!(hit_test(v, (806., 595.)), Some(Intent::Row(4))));
+        v.ready = false;
+        assert!(hit_test(v, (806., 595.)).is_none());
     }
     #[test]
     fn shop_script_can_advance_but_cannot_change_count() {
