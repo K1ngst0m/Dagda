@@ -298,6 +298,25 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
         return ((508.0..772.0).contains(&x) && (413.0..472.0).contains(&y))
             .then_some(Intent::Back);
     }
+    if view.item_scroll
+        && view.count != 0
+        && view.choice.is_none()
+        && matches!(
+            (view.page, view.mode),
+            (Page::List, crate::database::INBOX) | (Page::Battle, 10)
+        )
+    {
+        let (l, t, w, h) = geometry(view);
+        if ((l + w) as f32..(l + w + 33) as f32).contains(&x) {
+            let bottom = t + h * i32::from(view.count);
+            if (t as f32..(t + 32) as f32).contains(&y) {
+                return Some(Intent::Shortcut(Pad::UP));
+            }
+            if ((bottom - 32) as f32..bottom as f32).contains(&y) {
+                return Some(Intent::Shortcut(Pad::DOWN));
+            }
+        }
+    }
     if matches!(view.page, Page::Battle | Page::Units)
         && view.mode < crate::fusion::FIRST
         && (view.choice.is_none() || crate::actions::speaking(view))
@@ -321,15 +340,6 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
         }
         if view.page == Page::Battle && view.mode == 10 && view.choice.is_none() {
             let (l, t, w, h) = geometry(view);
-            if view.item_scroll && ((l + w) as f32..(l + w + 33) as f32).contains(&x) {
-                let bottom = t + h * i32::from(view.count);
-                if (t as f32..(t + 32) as f32).contains(&y) {
-                    return Some(Intent::Shortcut(Pad::UP));
-                }
-                if ((bottom - 32) as f32..bottom as f32).contains(&y) {
-                    return Some(Intent::Shortcut(Pad::DOWN));
-                }
-            }
             // The selected plate overlaps its neighbors and extends beyond the grid.
             let top = t + h * i32::from(view.row);
             if ((l - 18) as f32..(l + w) as f32).contains(&x)
@@ -1399,6 +1409,32 @@ mod tests {
         assert!(matches!(hit(v, l + 4, t + h + 3), Some(Intent::Row(1))));
         v.item_scroll = false;
         assert!(hit(v, l + w + 12, t + 6).is_none());
+    }
+    #[test]
+    fn inbox_fourth_letter_and_scroll_buttons_have_distinct_targets() {
+        let mut v = View {
+            page: Page::List,
+            mode: crate::database::INBOX,
+            count: 4,
+            row: 2,
+            item_scroll: true,
+            ready: true,
+            ..Default::default()
+        };
+        let (x, y, w, h) = geometry(v);
+        let arrow = |v, dy: i32| hit_test(v, ((x + w + 12) as f32, (y + dy) as f32));
+        assert!(matches!(
+            hit_test(v, ((x + 80) as f32, (y + 3 * h + 28) as f32)),
+            Some(Intent::Row(3))
+        ));
+        assert!(matches!(arrow(v, 7), Some(Intent::Shortcut(Pad::UP))));
+        assert!(matches!(
+            arrow(v, 4 * h - 7),
+            Some(Intent::Shortcut(Pad::DOWN))
+        ));
+        v.item_scroll = false;
+        v.count = 3;
+        assert!(arrow(v, 7).is_none());
     }
     #[test]
     fn all_battle_commands_remain_clickable_after_scrolling() {

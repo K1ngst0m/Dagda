@@ -751,6 +751,9 @@ impl Game {
             next.page = Page::List;
             next.mode = l.mode;
             next.count = l.entries.len() as u8;
+            if l.mode == crate::database::INBOX {
+                next.item_scroll = l.total > u16::from(next.count);
+            }
             next.ready = l.ready;
             next.confirming = l.confirming;
             if next.confirming != self.view.confirming {

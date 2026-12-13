@@ -211,8 +211,45 @@ impl Ui {
                 } else if biography(view.mode) {
                     self.label(x + 12, top + 27, 25., LIGHT, false, &e.name, w - 24);
                 } else if view.mode == INBOX {
-                    self.label(x + 20, top + 34, 23., PALE, true, &e.detail, w - 35);
-                    self.label(x + 37, top + 74, 27., color, true, &e.name, w - 35);
+                    let fresh = e.marker == crate::inventory::Marker::Fresh;
+                    let offset = if let Some(sender) = e.icon.and_then(mail_sender) {
+                        self.rect(x + 32, top + 9, 38, 38, 0x0b1015);
+                        self.partner_face(sender, x + 33, top + 10, 36);
+                        self.outline(x + 32, top + 9, 38, 38, 1, PALE);
+                        80
+                    } else {
+                        37
+                    };
+                    self.label(
+                        x + offset,
+                        top + 37,
+                        24.,
+                        LIGHT,
+                        true,
+                        &e.detail,
+                        w - offset - 110,
+                    );
+                    if fresh {
+                        self.rect(x + w - 91, top + 15, 72, 28, 0x161707);
+                        self.outline(x + w - 91, top + 15, 72, 28, 2, 0xe7fb27);
+                        self.center(x + w - 88, top + 36, 66, 21., 0xf4ff36, crate::i18n::NEW);
+                    }
+                    self.rect(
+                        x + 33,
+                        top + 51,
+                        w - 51,
+                        2,
+                        if selected { AQUA } else { 0x636970 },
+                    );
+                    self.label(
+                        x + 35,
+                        top + 86,
+                        if selected { 30. } else { 27. },
+                        color,
+                        true,
+                        &e.name,
+                        w - 52,
+                    );
                 } else if view.mode == LOG {
                     self.label(x + 16, top + 31, 24., AQUA, true, &e.name, w - 30);
                     self.label(x + 81, top + 64, 27., LIGHT, true, &e.detail, w - 104);

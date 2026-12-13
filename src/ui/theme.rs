@@ -204,8 +204,8 @@ impl Ui {
             0x31c => "hallelujah",
             0x31d => "hallelujah2",
             0x31e => "toki",
-            0x31f => "flynn",
-            0x32f => "toki2",
+            0x29d | 0x31f => "flynn",
+            0x316 | 0x32f => "toki2",
             _ => return,
         };
         let Some(img) = self.art.sheets.get(key) else {

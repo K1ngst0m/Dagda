@@ -146,6 +146,15 @@ fn catalog(m: &Memory, tutorial: bool) -> Option<List> {
     list.ready = state == 3;
     Some(list)
 }
+// PartnerTopic sender codes take a different order from the party.
+// USA v2 0x3f74a8 dispatch, resolved through GuestParamData section 0.
+// The two portraits of both Toki and Hallelujah have distinct IDs.
+pub fn mail_sender(code: u8) -> Option<u16> {
+    [792, 796, 794, 795, 798, 791, 790, 797, 793, 669]
+        .get(usize::from(code))
+        .copied()
+}
+
 fn inbox(m: &Memory) -> Option<List> {
     let p = root(m, 0x57f258)?;
     let t = table(m, 68, 0).filter(|t| t.stride == 52)?;
@@ -154,31 +163,39 @@ fn inbox(m: &Memory) -> Option<List> {
         return Some(reading(crate::i18n::INBOX, false));
     }
     let save = root(m, 0x57f69c)?;
-    let total = m.plain_read32(p + 0x4c)?;
-    let start = m.plain_read32(p + 0x40)?;
+    // The grid recentres the cursor as it scrolls. +0x40 is a flag,
+    // +0x4c is the number of visible rows, and +0x54 is the message ID.
+    let total = m.plain_read32(p + 0x74)?;
+    let start = m.plain_read32(p + 0x48)?;
     let row = m.plain_read32(p + 0x44)?;
+    let visible = m.plain_read32(p + 0x4c)?;
     let mut list = grid(INBOX, crate::i18n::INBOX, total, start, row);
-    for i in window(total, start, row, 3, 128)? {
-        // The first halfword in this controller is padding.
+    for i in window(total, start, row, visible.min(4), 100)? {
+        // Halfword zero is reserved. The message number printed on a
+        // subject can repeat across routes, so key read state by record ID.
         let n = i + 1;
         let id = (m.plain_read32(p + 0x5e4 + (n & !1) * 2)? >> (16 * (n & 1))) as u16;
-        if id as u32 >= t.count {
+        if id >= 100 || u32::from(id) >= t.count {
             return None;
         }
         let r = words::<52>(m, t.base + 52 * u32::from(id))?;
-        let sender = if r[3] < 12 {
-            let ptr = save + 0x1e68 + 0x134 * r[3] as u32;
-            let demon = (m.plain_read32(ptr + 0x60)? >> 16) as u16;
-            demon_name(m, demon).unwrap_or_default()
-        } else {
-            String::new()
+        let sender = match r[3] {
+            10 => text(&m.text_codec, &words::<8>(m, 0x52d3e8)?),
+            code => mail_sender(code)
+                .and_then(|id| demon_name(m, id))
+                .unwrap_or_default(),
         };
+        let unread = marked(m, save + 0x28060 + u32::from(id));
         list.entries.push(Entry {
-            marker: Default::default(),
+            marker: if unread {
+                crate::inventory::Marker::Fresh
+            } else {
+                Default::default()
+            },
             id,
             name: format!("No.{:02}  {}", r[2], text(&m.text_codec, &r[4..50])),
             detail: sender,
-            icon: None,
+            icon: Some(r[3]),
         });
     }
     list.ready = state == 3;
