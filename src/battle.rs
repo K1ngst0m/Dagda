@@ -185,8 +185,57 @@ fn horde(m: &Memory, id: u16) -> Option<[u16; 5]> {
     horde_icons(&words(m, battle.checked_add(0x1ec0)?)?)
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum ScoutResource {
+    Macca,
+    Item(u16),
+}
+
+fn scout_resource(prompt: u32, kind: u32, value: u32) -> Option<ScoutResource> {
+    // Prompt 2 deliberately hides what the demon wants. Prompt 3
+    // still shows the holding, even though the player has none.
+    match (prompt, kind) {
+        (1 | 3, 1 | 7) if value > 0 => Some(ScoutResource::Item(value.try_into().ok()?)),
+        (1 | 3, 2) => Some(ScoutResource::Macca),
+        _ => None,
+    }
+}
+
+// During Scout the message text names the price on the main screen.
+// The separate "talk" task identifies which holding to show alongside it.
+// The script keeps its previous request in memory between prompts.
+fn holding(m: &Memory, root: u32) -> Option<crate::inventory::Entry> {
+    let task = m.plain_read32(0x588e38)?;
+    if m.plain_read32(task)? != u32::from_le_bytes(*b"talk") {
+        return None;
+    }
+    let offer = m.plain_read32(task.checked_add(0xe8)?)?;
+    if offer == 0 {
+        return None;
+    }
+    // +4 is overloaded. It can hold an item ID, the price in Macca or
+    // an HP/MP cost. Check both the live and scripted request.
+    let request = words::<16>(m, offer)?;
+    let active = words::<8>(m, offer.checked_add(0x298)?)?;
+    let kind = m.plain_read32(offer.checked_add(0x7c)?)?;
+    if word(&request, 0) == 0 || kind != word(&active, 4) || word(&request, 4) != word(&active, 0) {
+        return None;
+    }
+    match scout_resource(word(&request, 12), kind, word(&request, 4))? {
+        ScoutResource::Item(id) => return crate::inventory::item(m, id),
+        ScoutResource::Macca => {}
+    }
+    Some(crate::inventory::Entry {
+        name: "Macca".into(),
+        detail: m.plain_read32(root.checked_add(0x8c)?)?.to_string(),
+        ..Default::default()
+    })
+}
+
 #[derive(Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Battle {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub holding: Option<crate::inventory::Entry>,
     pub mode: u8,
     pub actor: u8,
     pub party: [Option<Unit>; 4],
@@ -370,6 +419,9 @@ impl Battle {
             ..Default::default()
         };
         b.read_effects(m, root);
+        if mode == 29 {
+            b.holding = holding(m, root);
+        }
         // The fifth actor is the partner. The command object keeps this
         // index throughout the subsequent enemy phase, with no input grid.
         if actor >= 4 {
@@ -552,6 +604,18 @@ impl Battle {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn scout_resource_depends_on_request_kind_not_on_the_number() {
+        use super::{scout_resource, ScoutResource::*};
+        assert_eq!(scout_resource(1, 7, 2), Some(Item(2)));
+        assert_eq!(scout_resource(1, 1, 16), Some(Item(16)));
+        assert_eq!(scout_resource(3, 1, 7), Some(Item(7)));
+        assert_eq!(scout_resource(1, 2, 505), Some(Macca));
+        assert_eq!(scout_resource(1, 3, 116), None);
+        assert_eq!(scout_resource(2, 1, 13), None);
+        assert_eq!(scout_resource(0, 1, 16), None);
+        assert_eq!(scout_resource(1, 1, 65538), None);
+    }
     #[test]
     fn horde_faces_keep_the_battle_order_and_repeated_members() {
         let mut record = [0u8; 20];

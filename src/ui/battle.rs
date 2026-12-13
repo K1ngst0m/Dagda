@@ -445,6 +445,31 @@ impl Ui {
             // Some negotiators lean into the left of the scene. Keep faces
             // and resource costs within the same top strip as the controls.
             self.compact_party(b, 22, 7);
+            if let Some(item) = b.holding.as_ref().filter(|_| game.view.choice.is_some()) {
+                let start = 22
+                    + 125
+                        * (b.party.iter().flatten().count() as i32
+                            + i32::from(b.partner.is_some()))
+                    + 6;
+                let end = crate::actions::actions(game.view)
+                    .map(|(x, _, _, _)| x)
+                    .min()
+                    .unwrap_or(1258);
+                let (x, y) = if end - start >= 295 {
+                    (start, 7)
+                } else {
+                    (22, 65)
+                };
+                self.metal_row(x, y, 286, 50);
+                let inset = if let Some(icon) = item.icon {
+                    self.element(icon, x + 9, y + 10, 30);
+                    46
+                } else {
+                    14
+                };
+                self.label(x + inset, y + 33, 25., AQUA, true, &item.name, 187 - inset);
+                self.center(x + 187, y + 33, 94, 24., LIGHT, &item.detail);
+            }
             return;
         }
         if b.mode != 6 {
