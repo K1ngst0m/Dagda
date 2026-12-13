@@ -1,5 +1,6 @@
 //! Only verified RomFS extents cross the revision boundary.
 use super::*;
+use crate::i18n;
 use crate::{engine::JP, preferences::Preferences};
 use zakuro_fs::{layered::Donor, romfs::FileEntry};
 const VOICE: &str = include_str!("../../profiles/ja-voice.paths");
@@ -36,13 +37,40 @@ fn index(t: &Title) -> Result<BTreeMap<String, FileEntry>> {
     Ok(map)
 }
 
-pub fn open(path: &Path) -> Result<Title> {
-    let t = Title::load(path).map_err(|e| format!("Cannot read Japanese donor: {e}"))?;
+fn error(p: &Preferences, key: &str) -> Box<dyn std::error::Error> {
+    i18n::Catalog::new(&p.ui_locale, Default::default())
+        .get(key)
+        .into_owned()
+        .into()
+}
+
+fn open(p: &Preferences) -> Result<Title> {
+    use zakuro_fs::FsError;
+    let path = p
+        .jp_donor
+        .as_deref()
+        .ok_or_else(|| error(p, i18n::CHOOSE_A_JAPANESE_DONOR_FILE_FIRST))?;
+    let t = Title::load(path).map_err(|e| {
+        log::warn!("Japanese donor: {e}");
+        error(
+            p,
+            match e {
+                FsError::UnknownFormat => i18n::DONOR_FORMAT,
+                FsError::Encrypted(_) | FsError::EncryptedCia => i18n::DONOR_ENCRYPTED,
+                FsError::NotAGame(_) => i18n::EXPECTED_A_DECRYPTED_JAPANESE_BASE,
+                FsError::Io(_) => i18n::DONOR_READ,
+                _ => i18n::DONOR_DAMAGED,
+            },
+        )
+    })?;
     if t.program_id() != JP.id
         || t.ncch.product_code != JP.product
-        || format!("{:x}", Sha256::digest(t.code()?)) != JP.code
+        || format!(
+            "{:x}",
+            Sha256::digest(t.code().map_err(|_| error(p, i18n::DONOR_DAMAGED))?)
+        ) != JP.code
     {
-        return Err("Expected a decrypted Japanese base game (CTR-P-BG4J)".into());
+        return Err(error(p, i18n::EXPECTED_A_DECRYPTED_JAPANESE_BASE));
     }
     Ok(t)
 }
@@ -56,13 +84,19 @@ pub fn mount(
     content: &mut BTreeMap<String, Vec<u8>>,
     names: &mut Option<(Vec<u8>, Vec<u8>)>,
 ) -> Result<Donor> {
-    let jp = open(
-        p.jp_donor
-            .as_deref()
-            .ok_or("Choose a Japanese donor file first")?,
-    )?;
-    let src = index(&jp)?;
-    let dst = index(base)?;
+    let jp = open(p)?;
+    let src = index(&jp).map_err(|_| error(p, i18n::DONOR_DAMAGED))?;
+    let dst = index(base).map_err(|_| error(p, i18n::BASE_DAMAGED))?;
+    let damaged = |i: usize| {
+        error(
+            p,
+            if i == 0 {
+                i18n::BASE_DAMAGED
+            } else {
+                i18n::DONOR_DAMAGED
+            },
+        )
+    };
     let mut donor = Donor {
         image: jp.shared_image(),
         files: BTreeMap::new(),
@@ -86,10 +120,10 @@ pub fn mount(
         let mut hashes = [Sha256::new(), Sha256::new()];
         for path in paths.clone() {
             for (i, (t, map)) in [(base, &dst), (&jp, &src)].into_iter().enumerate() {
-                let f = map.get(path).ok_or_else(|| format!("Missing {path}"))?;
+                let f = map.get(path).ok_or_else(|| damaged(i))?;
                 let data = t
                     .read_romfs(f, 0, f.data_size.try_into()?)
-                    .ok_or("Invalid file extent")?;
+                    .ok_or_else(|| damaged(i))?;
                 hashes[i].update(path.as_bytes());
                 hashes[i].update([0]);
                 hashes[i].update(Sha256::digest(data));
@@ -98,11 +132,11 @@ pub fn mount(
         for (i, h) in hashes.into_iter().enumerate() {
             let actual = format!("{:x}", h.finalize());
             if actual != expected[i] {
-                return Err(format!(
+                log::warn!(
                     "{} {name} files do not match the original",
                     ["USA", "Japanese"][i]
-                )
-                .into());
+                );
+                return Err(damaged(i));
             }
             digest.update(actual);
         }

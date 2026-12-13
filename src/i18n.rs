@@ -102,6 +102,10 @@ catalog! {
     LANGUAGE_ES => "Spanish", "スペイン語", "西班牙语";
     LANGUAGE_IT => "Italian", "イタリア語", "意大利语";
     PACKAGE_REQUIRED => "Install a matching text package or select English.", "対応する言語パックを導入するか英語を選択してください。", "请安装对应语言包或选择英语。";
+    DONOR_FORMAT => "Unrecognized Japanese donor format. Choose a CIA, 3DS or CCI file.", "ファイル形式を認識できません。日本版の CIA・3DS・CCI ファイルを選んでください。", "无法识别日版文件格式。请选择 CIA、3DS 或 CCI 文件。";
+    DONOR_ENCRYPTED => "Choose a decrypted Japanese base game.", "復号済みの日本版本編を選んでください。", "请选择已解密的日版游戏本篇。";
+    DONOR_DAMAGED => "The Japanese game is incomplete or damaged.", "日本版のゲームデータが不足しているか、破損しています。", "日版游戏数据不完整或已损坏。";
+    BASE_DAMAGED => "The USA v2 game is incomplete or modified.", "北米版 v2 のゲームデータが不足しているか、変更されています。", "美版 v2 游戏数据不完整或已被修改。";
     DONOR_READ => "Cannot read Japanese donor", "日本版ファイルを読み込めません", "无法读取日版游戏文件";
     DONOR_WRONG_SLOT => "Use the Japanese game with --jp-donor and the USA v2 game with --game", "日本版は --jp-donor、美版 v2 は --game で指定してください。", "请用 --jp-donor 指定日版，用 --game 指定美版 v2。";
     KEY_ESCAPE => "Escape", "Esc", "Esc";
