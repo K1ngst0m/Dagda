@@ -271,6 +271,8 @@ impl FieldKeys {
 pub struct Map {
     pub keys: FieldKeys,
     pub world: Option<crate::region::Region>,
+    #[serde(skip)]
+    pub(super) caption: Option<[u8; 128]>,
     pub open: bool,
     pub scanning: Option<(u8, bool)>,
     pub pan: (i32, i32),
@@ -290,6 +292,17 @@ pub struct Map {
     pub markers: Vec<Marker>,
     pub explored: BTreeSet<(u8, i32, i32)>,
 }
+// The current floor can have a story-specific name. The caption stays
+// in memory when browsing other floors or a quest destination.
+fn floor_caption(mut raw: [u8; 128]) -> Option<[u8; 128]> {
+    let end = raw.iter().position(|&b| b == 0)?;
+    if end == 0 {
+        return None;
+    }
+    raw[end..].fill(0);
+    Some(raw)
+}
+
 fn float(raw: &[u8], i: usize) -> Option<i32> {
     let v = f32::from_bits(word(raw, i));
     (v.is_finite() && v.abs() < 32768.).then_some(v.round() as i32)
@@ -545,6 +558,11 @@ impl Map {
         Some(Self {
             scanning,
             keys: FieldKeys::read(m).unwrap_or(FieldKeys::Off),
+            caption: if !is_region && !goal && !alt && floor == home {
+                words(m, base.checked_add(0x205ac)?).and_then(floor_caption)
+            } else {
+                None
+            },
             world,
             id,
             section,
@@ -586,6 +604,12 @@ impl Map {
             }
             return place(m, self.id as u16, self.section as u16);
         }
+        if let Some(raw) = &self.caption {
+            let name = crate::data::text(raw);
+            if !name.is_empty() {
+                return name;
+            }
+        }
         let mut section = self.section;
         if !self.rooms.iter().any(|r| r.cat == self.cat) {
             if let (Some(room), Some(t)) = (
@@ -609,6 +633,18 @@ impl Map {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn floor_caption_ignores_stale_bytes_after_a_shorter_label() {
+        let mut raw = [0; 128];
+        raw[..9].copy_from_slice(b"Sky Tower");
+        let expected = floor_caption(raw);
+        raw[10..].fill(b'X');
+        assert_eq!(floor_caption(raw), expected);
+        assert_eq!(crate::data::text(&expected.unwrap()), "Sky Tower");
+        assert_eq!(floor_caption([0; 128]), None);
+        assert_eq!(floor_caption([b'X'; 128]), None);
+    }
+
     #[test]
     fn field_clicks_switch_with_the_help_controller() {
         let walk = FieldKeys::decode(0x1e0004, 0x490003, 0x510002, 0x10001);

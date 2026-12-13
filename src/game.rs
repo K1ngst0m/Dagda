@@ -304,6 +304,7 @@ impl Game {
                 if self.map.as_ref().is_none_or(|last| {
                     last.id != info.id
                         || last.section != info.section
+                        || last.caption != info.caption
                         || last.goal != info.goal
                         || last.world.as_ref().map(|w| &w.area)
                             != info.world.as_ref().map(|w| &w.area)
