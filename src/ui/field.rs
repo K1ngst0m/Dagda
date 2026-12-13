@@ -54,6 +54,14 @@ fn bounds(map: &Map) -> (i32, i32, i32, i32) {
     }
     (x0, y0, x1, y1)
 }
+// The two high bits in the atlas dimensions encode independent flips.
+// Scale the long edge to the HUD icon size without widening narrow seals.
+fn marker_size(w: i32, h: i32, edge: i32) -> (i32, i32) {
+    let (w, h) = (w & 0x7fff, h & 0x7fff);
+    let divisor = w.max(h).max(1);
+    let scale = |n: i32| ((n * edge + divisor / 2) / divisor).max(1);
+    (scale(w), scale(h))
+}
 fn source(pos: i32, span: i32, encoded: i32) -> i32 {
     let size = encoded & 0x7fff;
     let texel = pos * size / span;
@@ -303,7 +311,11 @@ impl Ui {
             .markers
             .iter()
             .find(|m| m.kind == 7122)
-            .filter(|_| !big && map.world.is_some() && !map.goal && !map.unknown_goal)
+            // A local map can carry a flag for a different building. Give
+            // bearings only inside the destination room or out on the world.
+            .filter(|m| {
+                !big && !map.goal && !map.unknown_goal && (map.world.is_some() || m.cat == map.cat)
+            })
             .map(|m| view.destination(m.x, m.y));
         let radius = if big { 11 } else { 8 };
         for marker in &map.markers {
@@ -321,14 +333,16 @@ impl Ui {
                 continue;
             }
             if let Some((u, v, w, h)) = marker.sprite {
-                let size = r * 2 + 1;
-                self.shade(x - r - 1, y - r - 1, size + 2, size + 2, BG, 218);
+                let (width, height) = marker_size(w, h, r * 2 + 1);
+                let (left, top) = (x - width / 2, y - height / 2);
+                self.shade(left - 1, top - 1, width + 2, height + 2, BG, 218);
                 self.art(
                     "map",
                     [u, v, w, h],
-                    [x - r, y - r, size, size],
+                    [left, top, width, height],
                     match marker.kind {
-                        7001..=7005 => 0x39baff,
+                        7001..=7004 => 0x218ed6,
+                        7005 => 0x39baff,
                         7012 => 0x38e292,
                         7013 => 0xff2336,
                         7015 => 0x54e294,
@@ -336,7 +350,7 @@ impl Ui {
                         // directions of a traversable crossing share a tint.
                         7108 => 0x00be73,
                         7131 | 7182 => 0x10aaff,
-                        7185 => 0xe7cb21,
+                        7008 | 7185 => 0xe7cb21,
                         7006..=7018 => 0xffce2a,
                         7130 => 0xe9344f,
                         _ => 0xffffff,
@@ -621,4 +635,11 @@ fn world_minimap_points_along_the_bearing_until_the_goal_is_visible() {
     assert_eq!((x, y), (90, 170));
     assert!((angle.unwrap() - 25.72).abs() < 0.1);
     assert_eq!(view.destination(390, 246), (143, 132, None));
+}
+
+#[test]
+fn flipped_gates_keep_their_atlas_proportions() {
+    assert_eq!(marker_size(0x8006, 16, 17), (6, 17));
+    assert_eq!(marker_size(16, 0x8006, 23), (23, 9));
+    assert_eq!(marker_size(14, 14, 17), (17, 17));
 }
