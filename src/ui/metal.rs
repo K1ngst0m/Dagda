@@ -313,7 +313,7 @@ impl Ui {
         left += size + 14;
         if entry.marker == crate::inventory::Marker::Moving {
             right -= 80;
-            self.center(right, mid + 8, 78, 22., 0xffdb60, "Move");
+            self.center(right, mid + 8, 78, 22., 0xffdb60, crate::i18n::MOVE);
         } else if let Some(cost) = info.cost {
             let big = on && tall;
             right -= if big { 96 } else { 84 };

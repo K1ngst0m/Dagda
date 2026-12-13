@@ -59,7 +59,7 @@ impl Whisper {
                     half(&work, 0xc8 + i * 2)
                 };
                 let name = if end {
-                    "End".into()
+                    crate::i18n::END.into()
                 } else if id == 0 {
                     "—".into()
                 } else {

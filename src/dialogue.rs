@@ -3,13 +3,13 @@
 use crate::game::{words, View};
 use zakuro_core::{memory::Memory, services::hid::PadState as Pad};
 pub const COMMANDS: [(Pad, &str); 7] = [
-    (Pad::L, "Auto"),
-    (Pad::R, "Hide text"),
-    (Pad::X, "FFWD"),
-    (Pad::A, "Next"),
-    (Pad::R, "Info"),
-    (Pad::R, "Note"),
-    (Pad::X, "Skip"),
+    (Pad::L, crate::i18n::AUTO),
+    (Pad::R, crate::i18n::HIDE_TEXT),
+    (Pad::X, crate::i18n::FFWD),
+    (Pad::A, crate::i18n::NEXT),
+    (Pad::R, crate::i18n::INFO),
+    (Pad::R, crate::i18n::NOTE),
+    (Pad::X, crate::i18n::SKIP),
 ];
 // Automatic tutorials have no row cursor. Y/X scroll the illustrated
 // text, while the guest maps both A and B to advance.
@@ -77,33 +77,37 @@ pub fn alternate(mask: u8, key: Pad) -> Option<Pad> {
 }
 pub fn actions(mask: u8) -> impl Iterator<Item = (Pad, &'static str)> {
     let tutorial = matches!(mask, TUTORIAL | BATTLE_TUTORIAL);
-    const SCROLL: [(Pad, &str); 3] = [(Pad::Y, "Down"), (Pad::X, "Up"), (Pad::A, "Next")];
+    const SCROLL: [(Pad, &str); 3] = [
+        (Pad::Y, crate::i18n::DOWN),
+        (Pad::X, crate::i18n::UP),
+        (Pad::A, crate::i18n::NEXT),
+    ];
     [0, 1, 2, 4, 5, 6, 3].into_iter().filter_map(move |i| {
         if matches!(mask, SERVICE_EXIT | SERVICE_CANCEL) {
             match i {
-                0 => Some((Pad::R, "Hide text")),
+                0 => Some((Pad::R, crate::i18n::HIDE_TEXT)),
                 1 => Some((
                     Pad::B,
                     if mask == SERVICE_EXIT {
-                        "Exit"
+                        crate::i18n::EXIT
                     } else {
-                        "Cancel"
+                        crate::i18n::CANCEL
                     },
                 )),
-                2 => Some((Pad::A, "OK")),
+                2 => Some((Pad::A, crate::i18n::OK)),
                 _ => None,
             }
         } else if mask == NOTICE {
-            (i == 0).then_some((Pad::A, "OK"))
+            (i == 0).then_some((Pad::A, crate::i18n::OK))
         } else if mask == REQUEST {
-            (i == 0).then_some((Pad::A, "Next"))
+            (i == 0).then_some((Pad::A, crate::i18n::NEXT))
         } else if tutorial {
             SCROLL.get(i).copied()
         } else {
             // Movies offer Skip alone on X. In a skippable conversation X
             // stays bound to fast-forward, with Skip on B alongside Next.
             let action = if i == 6 && mask != SKIP {
-                (Pad::B, "Skip")
+                (Pad::B, crate::i18n::SKIP)
             } else {
                 COMMANDS[i]
             };
@@ -199,12 +203,16 @@ mod tests {
         {
             b[i * 4..i * 4 + 4].copy_from_slice(&c.to_le_bytes());
         }
-        for (code, name) in [(0x46, "Exit"), (0x2c, "Cancel")] {
+        for (code, name) in [(0x46, crate::i18n::EXIT), (0x2c, crate::i18n::CANCEL)] {
             b[18] = code;
             let mask = decode(&b).unwrap();
             assert_eq!(
                 actions(mask).collect::<Vec<_>>(),
-                [(Pad::R, "Hide text"), (Pad::B, name), (Pad::A, "OK")]
+                [
+                    (Pad::R, crate::i18n::HIDE_TEXT),
+                    (Pad::B, name),
+                    (Pad::A, crate::i18n::OK)
+                ]
             );
             let v = View {
                 page: crate::game::Page::Dialogue,
@@ -237,7 +245,10 @@ mod tests {
         }
         b[20..24].copy_from_slice(&[1, 0, 1, 0]);
         let mask = decode(&b).unwrap();
-        assert_eq!(actions(mask).collect::<Vec<_>>(), [(Pad::A, "OK")]);
+        assert_eq!(
+            actions(mask).collect::<Vec<_>>(),
+            [(Pad::A, crate::i18n::OK)]
+        );
         assert_eq!(top(mask), 656);
         b[16..20].copy_from_slice(&[2, 0, 2, 0]);
         assert_eq!(decode(&b), None);
@@ -255,7 +266,7 @@ mod tests {
         b[20..24].copy_from_slice(&[1, 0, 0x25, 0]);
         assert_eq!(
             actions(decode(&b).unwrap()).collect::<Vec<_>>(),
-            [(Pad::A, "Next")]
+            [(Pad::A, crate::i18n::NEXT)]
         );
         b[55] = 1;
         assert_eq!(decode(&b), None);
@@ -263,7 +274,10 @@ mod tests {
         b[4..8].copy_from_slice(&[6, 0, 0x3b, 0]);
         assert_eq!(
             actions(decode(&b).unwrap()).collect::<Vec<_>>(),
-            [(Pad::R, "Hide text"), (Pad::A, "Next")]
+            [
+                (Pad::R, crate::i18n::HIDE_TEXT),
+                (Pad::A, crate::i18n::NEXT)
+            ]
         );
         b[8] = 3;
         assert_eq!(decode(&b), None);
@@ -292,7 +306,11 @@ mod tests {
         let mask = decode(&b).unwrap();
         assert_eq!(
             actions(mask).collect::<Vec<_>>(),
-            [(Pad::Y, "Down"), (Pad::X, "Up"), (Pad::A, "Next")]
+            [
+                (Pad::Y, crate::i18n::DOWN),
+                (Pad::X, crate::i18n::UP),
+                (Pad::A, crate::i18n::NEXT)
+            ]
         );
         assert_eq!(left(mask), 1260 - 3 * width(mask));
         b[16] = 2;
@@ -306,13 +324,19 @@ mod tests {
         b[16..20].copy_from_slice(&[20, 0, 37, 0]);
         assert_eq!(
             actions(decode(&b).unwrap()).collect::<Vec<_>>(),
-            [(Pad::R, "Info"), (Pad::A, "Next")]
+            [(Pad::R, crate::i18n::INFO), (Pad::A, crate::i18n::NEXT)]
         );
         b[2] = 47;
-        assert_eq!(actions(decode(&b).unwrap()).next(), Some((Pad::R, "Note")));
+        assert_eq!(
+            actions(decode(&b).unwrap()).next(),
+            Some((Pad::R, crate::i18n::NOTE))
+        );
         b[..4].copy_from_slice(&[18, 0, 0x51, 0]);
         let next = decode(&b).unwrap();
-        assert_eq!(actions(next).collect::<Vec<_>>(), [(Pad::A, "Next")]);
+        assert_eq!(
+            actions(next).collect::<Vec<_>>(),
+            [(Pad::A, crate::i18n::NEXT)]
+        );
         assert_eq!(top(next), 656);
         assert_eq!(alternate(next, Pad::A), Some(Pad::B));
         assert_eq!(alternate(next, Pad::R), None);
@@ -327,17 +351,21 @@ mod tests {
         b[20..24].copy_from_slice(&[18, 0, 0x51, 0]);
         assert_eq!(
             actions(decode(&b).unwrap()).collect::<Vec<_>>(),
-            [(Pad::X, "Skip")]
+            [(Pad::X, crate::i18n::SKIP)]
         );
         b[12..24].copy_from_slice(&[3, 0, 0x42, 0, 2, 0, 0x24, 0, 1, 0, 0x25, 0]);
         assert_eq!(
             actions(decode(&b).unwrap()).collect::<Vec<_>>(),
-            [(Pad::X, "FFWD"), (Pad::B, "Skip"), (Pad::A, "Next")]
+            [
+                (Pad::X, crate::i18n::FFWD),
+                (Pad::B, crate::i18n::SKIP),
+                (Pad::A, crate::i18n::NEXT)
+            ]
         );
         b[16..20].copy_from_slice(&[18, 0, 0x51, 0]);
         assert_eq!(
             actions(decode(&b).unwrap()).collect::<Vec<_>>(),
-            [(Pad::X, "FFWD"), (Pad::A, "Next")]
+            [(Pad::X, crate::i18n::FFWD), (Pad::A, crate::i18n::NEXT)]
         );
     }
     #[test]

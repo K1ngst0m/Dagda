@@ -308,7 +308,7 @@ impl Ui {
                 w - 240,
                 30.,
                 0xff6140,
-                "Mapper Destination Unknown",
+                crate::i18n::MAPPER_DESTINATION_UNKNOWN,
             );
             self.mapper_bar(map, view);
             return;
@@ -456,11 +456,7 @@ impl Ui {
         if let Some(region) = map.world.as_ref().filter(|r| r.names) {
             let (px, py) = view.screen(map.x, map.y);
             let mut occupied = vec![(px - 16, py - 16, px + 16, py + 16)];
-            let (font, height, advance, pad) = if big {
-                (21, 29, 12, 14)
-            } else {
-                (15, 20, 7, 9)
-            };
+            let (font, height, pad) = if big { (21, 29, 14) } else { (15, 20, 9) };
             let mut labels = Vec::new();
             let mut pins = pins.into_iter();
             for mark in &map.markers {
@@ -494,7 +490,7 @@ impl Ui {
                 if placed.contains(&name) {
                     continue;
                 }
-                let width = (name.chars().count() as i32 * advance + 10).clamp(46, 224);
+                let width = (self.pixels(name, font as f32) + 10).clamp(46, 224);
                 let left = x - width / 2;
                 let above = y - gap - height;
                 let below = y + gap;
@@ -585,11 +581,11 @@ impl Ui {
                 AQUA,
                 true,
                 if map.world.is_some() {
-                    "Tokyo"
+                    crate::i18n::TOKYO
                 } else if map.goal {
-                    "Goal"
+                    crate::i18n::GOAL
                 } else if map.floor == map.home {
-                    "Current"
+                    crate::i18n::CURRENT
                 } else {
                     ""
                 },
@@ -603,7 +599,7 @@ impl Ui {
                 1.,
             );
             if map.world.is_some() {
-                self.hint(l + w - 353, t - 16, 154, Pad::R, "Names", true);
+                self.hint(l + w - 353, t - 16, 154, Pad::R, crate::i18n::NAMES, true);
             }
             self.mapper_bar(map, view);
         } else if let Some((phase, _)) = map.scanning {
@@ -612,7 +608,7 @@ impl Ui {
             self.rect(l, top, w, 36, 0x03080a);
             self.rect(l, top, w, 2, AQUA);
             self.rect(l, top + 34, w, 2, AQUA);
-            self.center(l + 22, top + 26, 157, 23., AQUA, "Activating...");
+            self.center(l + 22, top + 26, 157, 23., AQUA, crate::i18n::ACTIVATING);
             for (i, offset) in [0, 1, 2, 5, 8, 7, 6, 3].into_iter().enumerate() {
                 let c = match phase.wrapping_sub(i as u8) & 3 {
                     0 => 0x20d7ff,
@@ -666,21 +662,21 @@ impl Ui {
     fn mapper_bar(&mut self, map: &Map, view: Plane) {
         let Plane { l, t, h, .. } = view;
         for (i, (u, v, key, caption)) in [
-            (30, 286, Pad::UP, "Floor +"),
-            (30, 406, Pad::DOWN, "Floor −"),
-            (0, 286, Pad::Y, "Position"),
-            (0, 406, Pad::X, "Goal"),
+            (30, 286, Pad::UP, crate::i18n::FLOOR_UP),
+            (30, 406, Pad::DOWN, crate::i18n::FLOOR_DOWN),
+            (0, 286, Pad::Y, crate::i18n::POSITION),
+            (0, 406, Pad::X, crate::i18n::GOAL),
             (
                 if map.close { 30 } else { 0 },
                 256,
                 Pad::A,
                 if map.world.is_some() {
-                    "Switch"
+                    crate::i18n::SWITCH
                 } else {
-                    "Zoom"
+                    crate::i18n::ZOOM
                 },
             ),
-            (30, 376, Pad::B, "Close"),
+            (30, 376, Pad::B, crate::i18n::CLOSE),
         ]
         .into_iter()
         .enumerate()
@@ -690,7 +686,7 @@ impl Ui {
             }
             if let Some(region) = map.world.as_ref().filter(|_| i < 2) {
                 if i == 0 {
-                    self.label(l + 12, t + h + 36, 22., AQUA, true, "Layer", 100);
+                    self.label(l + 12, t + h + 36, 22., AQUA, true, crate::i18n::LAYER, 100);
                     for j in 0..3 {
                         self.shade(
                             l + 107 + 50 * j,
@@ -799,6 +795,7 @@ fn escape_prompt_tracks_bindings_and_keeps_both_gauges_visible() -> crate::Resul
         &Default::default(),
         false,
         &Default::default(),
+        "en",
     )?;
     let mut menu = Menu::new(Default::default(), root.path().to_owned());
     let index = ACTIONS.iter().position(|a| a.1 == Pad::X).unwrap();

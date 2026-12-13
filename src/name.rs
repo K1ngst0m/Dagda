@@ -37,7 +37,12 @@ impl Form {
         let mut keys = (0..90)
             .map(|i| text(&m.text_codec, &half(&codes, 2 * i).to_be_bytes()))
             .collect::<Vec<_>>();
-        keys.extend(["Space".into(), "Back".into(), "Next".into(), "Enter".into()]);
+        keys.extend([
+            crate::i18n::SPACE.into(),
+            crate::i18n::BACK.into(),
+            crate::i18n::NEXT.into(),
+            crate::i18n::ENTER.into(),
+        ]);
         Some(Self {
             keys,
             phase,

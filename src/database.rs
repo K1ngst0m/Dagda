@@ -78,9 +78,9 @@ fn marked(m: &Memory, addr: u32) -> bool {
 fn catalog(m: &Memory, tutorial: bool) -> Option<List> {
     let save = root(m, 0x57f69c)?;
     let (root_addr, slot, mode, title) = if tutorial {
-        (0x57f240, 70, TUTORIAL, "How to")
+        (0x57f240, 70, TUTORIAL, crate::i18n::HOW_TO)
     } else {
-        (0x57f244, 69, NOTES, "Notes")
+        (0x57f244, 69, NOTES, crate::i18n::NOTES)
     };
     let p = root(m, root_addr)?;
     let t = table(m, slot, 0)?;
@@ -126,9 +126,9 @@ fn catalog(m: &Memory, tutorial: bool) -> Option<List> {
             return Some(reading(title, image));
         }
         let detail = match (new, image) {
-            (true, true) => "NEW    Image",
-            (true, false) => "NEW",
-            (false, true) => "Image",
+            (true, true) => crate::i18n::NEW_IMAGE,
+            (true, false) => crate::i18n::NEW,
+            (false, true) => crate::i18n::IMAGE,
             _ => "",
         };
         list.entries.push(Entry {
@@ -151,13 +151,13 @@ fn inbox(m: &Memory) -> Option<List> {
     let t = table(m, 68, 0).filter(|t| t.stride == 52)?;
     let state = m.plain_read32(p + 0x14)?;
     if state == 7 {
-        return Some(reading("Inbox", false));
+        return Some(reading(crate::i18n::INBOX, false));
     }
     let save = root(m, 0x57f69c)?;
     let total = m.plain_read32(p + 0x4c)?;
     let start = m.plain_read32(p + 0x40)?;
     let row = m.plain_read32(p + 0x44)?;
-    let mut list = grid(INBOX, "Inbox", total, start, row);
+    let mut list = grid(INBOX, crate::i18n::INBOX, total, start, row);
     for i in window(total, start, row, 3, 128)? {
         // The first halfword in this controller is padding.
         let n = i + 1;
@@ -189,7 +189,7 @@ fn log(m: &Memory) -> Option<List> {
     let t = table(m, 55, 0).filter(|t| t.stride == 64)?;
     let total = m.plain_read32(p + 0x2f8)?;
     let start = m.plain_read32(p + 0x300)?;
-    let mut list = grid(LOG, "Play Log", total, start, 0);
+    let mut list = grid(LOG, crate::i18n::PLAY_LOG, total, start, 0);
     for i in window(total, start, 0, 5, 46)? {
         let id = (m.plain_read32(p + 0x688 + (i & !1) * 2)? >> (16 * (i & 1))) as u16;
         if id as u32 >= t.count {
@@ -231,9 +231,9 @@ fn rotating_ids(buf: &[u8], selected: u16, row: usize, n: usize) -> Option<Vec<u
 }
 fn alignment(value: u8) -> Option<&'static str> {
     match value {
-        1 => Some("NEUTRAL"),
-        4 => Some("LAW"),
-        5 => Some("CHAOS"),
+        1 => Some(crate::i18n::NEUTRAL),
+        4 => Some(crate::i18n::LAW),
+        5 => Some(crate::i18n::CHAOS),
         _ => None,
     }
 }
@@ -274,7 +274,7 @@ pub fn status_tab(m: &Memory, status: u32, tab: u16) -> Option<List> {
     }
     let total = m.plain_read32(status + 0x608)?;
     let row = m.plain_read32(status + 0x60c)?;
-    let mut list = grid(SKILLS, "Skills", total, 0, row);
+    let mut list = grid(SKILLS, crate::i18n::SKILLS, total, 0, row);
     let skills = words::<16>(m, status + 0x59c)?;
     for i in window(total, 0, row, 8, 8)? {
         let skill = half(&skills, i as usize * 2);
@@ -300,7 +300,7 @@ fn analyze(m: &Memory) -> Option<List> {
     let total = word(&ctl, 0x4c);
     let start = word(&ctl, 0x54);
     let row = word(&ctl, 0x50);
-    let mut list = grid(ANALYZE, "Analyze", total, start, row);
+    let mut list = grid(ANALYZE, crate::i18n::ANALYZE_LABEL, total, start, row);
     let status = root(m, 0x588fe8)?;
     let key = m.plain_read32(status + 0x598)?;
     if word(&ctl, 0x14) == 4 {
@@ -335,9 +335,9 @@ pub fn read(m: &Memory, state: u32) -> Option<List> {
 mod tests {
     #[test]
     fn profile_alignment_uses_the_demon_table_codes() {
-        assert_eq!(super::alignment(1), Some("NEUTRAL"));
-        assert_eq!(super::alignment(4), Some("LAW"));
-        assert_eq!(super::alignment(5), Some("CHAOS"));
+        assert_eq!(super::alignment(1), Some(crate::i18n::NEUTRAL));
+        assert_eq!(super::alignment(4), Some(crate::i18n::LAW));
+        assert_eq!(super::alignment(5), Some(crate::i18n::CHAOS));
         assert_eq!(super::alignment(0), None);
     }
     #[test]
@@ -401,64 +401,92 @@ pub fn actions(mode: u8) -> &'static [(Pad, &'static str)] {
             (Pad::A, "Register"),
         ],
         ILLUSTRATED => &[
-            (Pad::L, "Image"),
-            (Pad::Y, "Down"),
-            (Pad::X, "Up"),
-            (Pad::B, "Back"),
+            (Pad::L, crate::i18n::IMAGE),
+            (Pad::Y, crate::i18n::DOWN),
+            (Pad::X, crate::i18n::UP),
+            (Pad::B, crate::i18n::BACK),
         ],
-        READING => &[(Pad::Y, "Down"), (Pad::X, "Up"), (Pad::B, "Back")],
-        LOG => &[(Pad::UP, "Prev"), (Pad::DOWN, "Next"), (Pad::B, "Back")],
+        READING => &[
+            (Pad::Y, crate::i18n::DOWN),
+            (Pad::X, crate::i18n::UP),
+            (Pad::B, crate::i18n::BACK),
+        ],
+        LOG => &[
+            (Pad::UP, crate::i18n::PREV),
+            (Pad::DOWN, crate::i18n::NEXT),
+            (Pad::B, crate::i18n::BACK),
+        ],
         PARTNER_SKILLS => &[
-            (Pad::LEFT, "Prev"),
-            (Pad::RIGHT, "Next"),
-            (Pad::L, "All"),
-            (Pad::R, "All"),
-            (Pad::B, "Back"),
+            (Pad::LEFT, crate::i18n::PREV),
+            (Pad::RIGHT, crate::i18n::NEXT),
+            (Pad::L, crate::i18n::ALL),
+            (Pad::R, crate::i18n::ALL),
+            (Pad::B, crate::i18n::BACK),
         ],
         ANALYZE => &[
-            (Pad::L, "Profile"),
-            (Pad::R, "Skill"),
-            (Pad::X, "Sort"),
-            (Pad::B, "Back"),
+            (Pad::L, crate::i18n::PROFILE),
+            (Pad::R, crate::i18n::SKILL_LABEL),
+            (Pad::X, crate::i18n::SORT),
+            (Pad::B, crate::i18n::BACK),
         ],
         crate::fusion::PREVIEW => &[
-            (Pad::L, "Profile"),
-            (Pad::R, "Profile"),
-            (Pad::X, "Change skills"),
-            (Pad::B, "Cancel"),
-            (Pad::A, "Fusion"),
+            (Pad::L, crate::i18n::PROFILE),
+            (Pad::R, crate::i18n::PROFILE),
+            (Pad::X, crate::i18n::CHANGE_SKILLS),
+            (Pad::B, crate::i18n::CANCEL),
+            (Pad::A, crate::i18n::FUSION),
         ],
         crate::fusion::BIO => &[
-            (Pad::L, "Skill"),
-            (Pad::R, "Skill"),
-            (Pad::B, "Back"),
-            (Pad::A, "Fusion"),
+            (Pad::L, crate::i18n::SKILL_LABEL),
+            (Pad::R, crate::i18n::SKILL_LABEL),
+            (Pad::B, crate::i18n::BACK),
+            (Pad::A, crate::i18n::FUSION),
         ],
         crate::status::QUICK => &[
-            (Pad::L, "All"),
-            (Pad::R, "All"),
-            (Pad::Y, "Order"),
-            (Pad::B, "Back"),
+            (Pad::L, crate::i18n::ALL),
+            (Pad::R, crate::i18n::ALL),
+            (Pad::Y, crate::i18n::ORDER),
+            (Pad::B, crate::i18n::BACK),
         ],
-        crate::status::VIEW_HERO => &[(Pad::L, "All"), (Pad::R, "Equip"), (Pad::B, "Back")],
+        crate::status::VIEW_HERO => &[
+            (Pad::L, crate::i18n::ALL),
+            (Pad::R, crate::i18n::EQUIP),
+            (Pad::B, crate::i18n::BACK),
+        ],
         DEMON => &[
-            (Pad::L, "All"),
-            (Pad::R, "Profile"),
-            (Pad::Y, "Order"),
-            (Pad::B, "Back"),
+            (Pad::L, crate::i18n::ALL),
+            (Pad::R, crate::i18n::PROFILE),
+            (Pad::Y, crate::i18n::ORDER),
+            (Pad::B, crate::i18n::BACK),
         ],
         HERO => &[
-            (Pad::L, "All"),
-            (Pad::R, "Equip"),
-            (Pad::Y, "Order"),
-            (Pad::B, "Back"),
+            (Pad::L, crate::i18n::ALL),
+            (Pad::R, crate::i18n::EQUIP),
+            (Pad::Y, crate::i18n::ORDER),
+            (Pad::B, crate::i18n::BACK),
         ],
-        EQUIPMENT => &[(Pad::L, "Skills"), (Pad::R, "All"), (Pad::B, "Back")],
-        ORDER => &[(Pad::B, "Cancel"), (Pad::A, "OK")],
-        PROFILE => &[(Pad::L, "Skill"), (Pad::R, "All"), (Pad::B, "Back")],
-        SKILLS => &[(Pad::L, "All"), (Pad::R, "Profile"), (Pad::B, "Back")],
-        NOTES => &[(Pad::X, "Sort"), (Pad::B, "Back"), (Pad::A, "OK")],
-        _ => &[(Pad::B, "Back"), (Pad::A, "OK")],
+        EQUIPMENT => &[
+            (Pad::L, crate::i18n::SKILLS),
+            (Pad::R, crate::i18n::ALL),
+            (Pad::B, crate::i18n::BACK),
+        ],
+        ORDER => &[(Pad::B, crate::i18n::CANCEL), (Pad::A, crate::i18n::OK)],
+        PROFILE => &[
+            (Pad::L, crate::i18n::SKILL_LABEL),
+            (Pad::R, crate::i18n::ALL),
+            (Pad::B, crate::i18n::BACK),
+        ],
+        SKILLS => &[
+            (Pad::L, crate::i18n::ALL),
+            (Pad::R, crate::i18n::PROFILE),
+            (Pad::B, crate::i18n::BACK),
+        ],
+        NOTES => &[
+            (Pad::X, crate::i18n::SORT),
+            (Pad::B, crate::i18n::BACK),
+            (Pad::A, crate::i18n::OK),
+        ],
+        _ => &[(Pad::B, crate::i18n::BACK), (Pad::A, crate::i18n::OK)],
     }
 }
 

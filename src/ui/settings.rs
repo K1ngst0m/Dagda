@@ -25,9 +25,9 @@ impl Ui {
             AQUA,
             true,
             if c.levels.is_some() {
-                "Sound"
+                crate::i18n::SOUND
             } else {
-                "Difficulty"
+                crate::i18n::DIFFICULTY
             },
             if view.page == Page::Difficulty {
                 w - 280

@@ -416,8 +416,12 @@ impl Desktop {
                 return Ok(true);
             }
             if std::mem::take(&mut self.menu.pick_donor) {
-                match crate::preferences::picker(&mut self.events, Some(self.canvas.window()), true)
-                {
+                match crate::preferences::picker(
+                    &mut self.events,
+                    Some(self.canvas.window()),
+                    true,
+                    &self.menu.prefs.ui_locale,
+                ) {
                     Ok(Some(path)) => self.menu.staged.jp_donor = Some(path),
                     Ok(None) => {}
                     Err(e) => self.menu.notice = e.to_string(),
@@ -447,7 +451,12 @@ impl Desktop {
         self.typed.clear();
     }
     pub fn choose_game(&mut self) -> Result<Option<std::path::PathBuf>> {
-        let path = crate::preferences::picker(&mut self.events, Some(self.canvas.window()), false)?;
+        let path = crate::preferences::picker(
+            &mut self.events,
+            Some(self.canvas.window()),
+            false,
+            &self.menu.prefs.ui_locale,
+        )?;
         if let Some(game) = path.as_ref() {
             crate::engine::verify(game)?;
         }
@@ -565,7 +574,7 @@ impl Desktop {
                         if !self.menu.open {
                             self.menu.toggle();
                         }
-                        self.menu.notice = "Resume to finish file access before quitting.".into();
+                        self.menu.notice = crate::i18n::RESUME_TO_FINISH_FILE_ACCESS.into();
                         self.menu.touch();
                         self.neutral = true;
                         self.mouse_pulse = Default::default();
@@ -868,6 +877,7 @@ fn desktop_options_round_trip() -> crate::Result<()> {
         &Default::default(),
         false,
         &Default::default(),
+        &std::env::var("SMT4A_TEST_LOCALE").unwrap_or_else(|_| "en".into()),
     )?;
     let memory = zakuro_core::memory::Memory::new(false, 0x4000);
     let queue = host._sdl.event()?;
@@ -1078,7 +1088,7 @@ fn desktop_options_round_trip() -> crate::Result<()> {
     })?;
     queue.push_event(Event::Quit { timestamp: 0 })?;
     assert!(host.poll(None)?);
-    assert!(host.menu.open && host.menu.notice.contains("Resume"));
+    assert!(host.menu.open && host.menu.notice == crate::i18n::RESUME_TO_FINISH_FILE_ACCESS);
     key(Key::Return)?;
     assert!(host.poll(None)?);
     assert!(!host.menu.open);

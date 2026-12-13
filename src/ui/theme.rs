@@ -266,15 +266,7 @@ impl Ui {
         }
     }
     pub(super) fn center(&mut self, x: i32, y: i32, w: i32, px: f32, c: u32, s: &str) {
-        let label = self.strings.get(s).map(String::as_str).unwrap_or(s);
-        let size = Self::type_size(px);
-        let width = self
-            .art
-            .font
-            .as_ref()
-            .and_then(|f| f.span(label))
-            .map(|n| n as f32 * size / 20.)
-            .unwrap_or_else(|| label.chars().count() as f32 * size * 0.75);
+        let width = self.pixels(s, px) as f32;
         self.label(
             x + (w - width.round() as i32).max(0) / 2,
             y,

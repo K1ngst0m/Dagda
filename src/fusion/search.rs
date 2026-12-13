@@ -7,28 +7,28 @@ pub const SEARCH: u8 = 104;
 pub const OPTIONS: u8 = 105;
 
 const TYPES: [&str; 20] = [
-    "Phys",
-    "Gun",
-    "Fire",
-    "Ice",
-    "Elec",
-    "Force",
-    "Almighty",
-    "Light",
-    "Dark",
-    "Healing",
-    "Special",
-    "Status Ailment",
-    "Strengthen",
-    "Weaken",
-    "Other",
-    "Affinity",
-    "Pleroma",
-    "Auto-Life Aid",
-    "Auto-Mana Aid",
-    "Auto-Item",
+    crate::i18n::PHYS,
+    crate::i18n::GUN,
+    crate::i18n::FIRE,
+    crate::i18n::ICE,
+    crate::i18n::ELEC,
+    crate::i18n::FORCE,
+    crate::i18n::ALMIGHTY,
+    crate::i18n::LIGHT,
+    crate::i18n::DARK,
+    crate::i18n::HEALING,
+    crate::i18n::SPECIAL,
+    crate::i18n::STATUS_AILMENT,
+    crate::i18n::STRENGTHEN,
+    crate::i18n::WEAKEN,
+    crate::i18n::OTHER,
+    crate::i18n::AFFINITY,
+    crate::i18n::PLEROMA,
+    crate::i18n::AUTO_LIFE_AID,
+    crate::i18n::AUTO_MANA_AID,
+    crate::i18n::AUTO_ITEM,
 ];
-pub const ANY: &str = "Don't specify";
+pub const ANY: &str = crate::i18n::DON_T_SPECIFY;
 
 fn level(i: usize) -> Option<String> {
     match i {
@@ -80,9 +80,9 @@ fn selected(id: u32, f: &[u8; 36]) -> bool {
 fn detail(m: &Memory, id: u32, f: &[u8; 36]) -> Option<String> {
     let toggle = |on| {
         if on {
-            "On".to_owned()
+            crate::i18n::ON.to_owned()
         } else {
-            "Off".to_owned()
+            crate::i18n::OFF.to_owned()
         }
     };
     match id {
@@ -217,7 +217,7 @@ pub(super) fn read(m: &Memory, ptr: u32, state: u32) -> Option<List> {
                 ..Default::default()
             });
         }
-        format!("Fusion search    Lv. {}", limit(m)?)
+        format!("{}    Lv. {}", crate::i18n::FUSION_SEARCH, limit(m)?)
     };
     Some(List {
         mode: if drop { OPTIONS } else { SEARCH },
@@ -246,7 +246,7 @@ mod tests {
         assert!(grid(&g, 65).is_none());
         assert_eq!(level(2).as_deref(), Some("10–19"));
         assert_eq!(level(10).as_deref(), Some("90–99"));
-        assert_eq!(kind(6, false).as_deref(), Some("Almighty"));
-        assert_eq!(kind(6, true).as_deref(), Some("Light"));
+        assert_eq!(kind(6, false).as_deref(), Some(crate::i18n::ALMIGHTY));
+        assert_eq!(kind(6, true).as_deref(), Some(crate::i18n::LIGHT));
     }
 }

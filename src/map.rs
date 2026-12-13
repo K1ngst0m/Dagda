@@ -219,21 +219,25 @@ impl FieldKeys {
     pub fn slots(self) -> impl Iterator<Item = (i32, i32, Pad, &'static str)> {
         let keys: &[(Pad, &str)] = match self {
             Self::Walking => &[
-                (Pad::ZL, "Map"),
-                (Pad::Y, "Camp"),
-                (Pad::X, "Attack"),
-                (Pad::B, "Camera"),
-                (Pad::A, "OK"),
+                (Pad::ZL, crate::i18n::MAP),
+                (Pad::Y, crate::i18n::CAMP),
+                (Pad::X, crate::i18n::ATTACK),
+                (Pad::B, crate::i18n::CAMERA),
+                (Pad::A, crate::i18n::OK),
             ],
-            Self::Story => &[(Pad::ZL, "Map"), (Pad::B, "Camera"), (Pad::A, "OK")],
+            Self::Story => &[
+                (Pad::ZL, crate::i18n::MAP),
+                (Pad::B, crate::i18n::CAMERA),
+                (Pad::A, crate::i18n::OK),
+            ],
             Self::World => &[
-                (Pad::ZL, "Map"),
-                (Pad::Y, "Camp"),
-                (Pad::B, "Camera"),
-                (Pad::A, "OK"),
+                (Pad::ZL, crate::i18n::MAP),
+                (Pad::Y, crate::i18n::CAMP),
+                (Pad::B, crate::i18n::CAMERA),
+                (Pad::A, crate::i18n::OK),
             ],
-            Self::Confirm => &[(Pad::B, "Back"), (Pad::A, "OK")],
-            Self::Trap { .. } => &[(Pad::X, "Tap rapidly")],
+            Self::Confirm => &[(Pad::B, crate::i18n::BACK), (Pad::A, crate::i18n::OK)],
+            Self::Trap { .. } => &[(Pad::X, crate::i18n::TAP_RAPIDLY)],
             Self::Off => &[],
         };
         let (l, t) = self.corner();

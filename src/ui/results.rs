@@ -45,9 +45,25 @@ fn learnable_icons_stay_inside_their_panel() {
 
 impl Ui {
     pub(super) fn learnable(&mut self, x: i32, bottom: i32, w: i32, learnable: &[Option<u8>]) {
-        self.label(x + 8, bottom + 33, 21., AQUA, true, "Learnable", 108);
+        self.label(
+            x + 8,
+            bottom + 33,
+            21.,
+            AQUA,
+            true,
+            crate::i18n::LEARNABLE,
+            108,
+        );
         if learnable.is_empty() {
-            self.label(x + 130, bottom + 33, 21., PALE, true, "None", w - 134);
+            self.label(
+                x + 130,
+                bottom + 33,
+                21.,
+                PALE,
+                true,
+                crate::i18n::NONE,
+                w - 134,
+            );
         }
         let (cols, stride, _) = learnable_grid(w, learnable.len());
         for (i, icon) in learnable.iter().enumerate() {
@@ -68,7 +84,7 @@ impl Ui {
         match summary {
             Summary::Points(total) => {
                 self.panel(728, 283, 422, 69);
-                self.label(752, 327, 28., LIGHT, true, "App Points", 268);
+                self.label(752, 327, 28., LIGHT, true, crate::i18n::APP_POINTS, 268);
                 self.center(1010, 327, 129, 31., AQUA, &total.to_string());
             }
             Summary::Stock {
@@ -82,7 +98,7 @@ impl Ui {
                 if !rewards.is_empty() {
                     self.rect(0, 510, 1280, 210, 0x01060b);
                     self.panel(18, 518, 574, 190);
-                    self.label(38, 554, 26., AQUA, true, "Obtained", 528);
+                    self.label(38, 554, 26., AQUA, true, crate::i18n::OBTAINED, 528);
                     let cols = if rewards.len() <= 3 { 1 } else { 2 };
                     let w = 552 / cols;
                     for (i, item) in rewards.iter().enumerate() {
@@ -128,9 +144,10 @@ impl Ui {
                 let mut y = 700 - rows * h;
                 self.panel(610, y - 9, 650, rows * h + 19);
                 let mut offset = 0;
-                for (group, label, human) in
-                    [(entries, "Stock", false), (partners, "Partner", true)]
-                {
+                for (group, label, human) in [
+                    (entries, crate::i18n::STOCK, false),
+                    (partners, crate::i18n::PARTNER, true),
+                ] {
                     if group.is_empty() {
                         continue;
                     }
@@ -199,7 +216,7 @@ impl Ui {
                 let bottom = y + h * i32::from(view.count);
                 let (_, _, extra) = learnable_grid(w, list.learnable.len());
                 self.panel(x - 11, y - 44, w + 22, bottom - y + 98 + extra);
-                self.label(x + 10, y - 13, 24., AQUA, true, "Skills", w - 20);
+                self.label(x + 10, y - 13, 24., AQUA, true, crate::i18n::SKILLS, w - 20);
                 for (i, e) in list.entries.iter().enumerate() {
                     let t = y + i as i32 * h;
                     let selected = i == usize::from(list.row);
@@ -237,7 +254,7 @@ impl Ui {
         }
         let (x, y, w, h) = crate::controls::geometry(game.view);
         self.panel(x - 11, y - 121, w + 22, h * 5 + 136);
-        self.label(x + 7, y - 85, 24., AQUA, true, "Remaining", 165);
+        self.label(x + 7, y - 85, 24., AQUA, true, crate::i18n::REMAINING, 165);
         self.center(
             x + 172,
             y - 85,
@@ -266,7 +283,15 @@ impl Ui {
                 24.,
                 c,
                 true,
-                ["HP", "MP", "St", "Dx", "Ma", "Ag", "Lu"][j],
+                [
+                    "HP",
+                    "MP",
+                    crate::i18n::ST,
+                    crate::i18n::DX,
+                    crate::i18n::MA,
+                    crate::i18n::AG,
+                    crate::i18n::LU,
+                ][j],
                 66,
             );
             self.center(x + 82, b, 77, 24., PALE, &prev.to_string());
@@ -284,8 +309,8 @@ impl Ui {
             self.panel(705, 579, 534, 48);
             self.label(719, 610, 22., LIGHT, false, &s.help.join(" "), 501);
             self.panel(858, 642, 384, 59);
-            self.hint(869, 679, 164, Pad::B, "Reset", true);
-            self.hint(1055, 679, 173, Pad::A, "Allot", true);
+            self.hint(869, 679, 164, Pad::B, crate::i18n::RESET, true);
+            self.hint(1055, 679, 173, Pad::A, crate::i18n::ALLOT, true);
         }
     }
 }

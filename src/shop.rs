@@ -81,15 +81,15 @@ pub fn read(m: &Memory) -> Option<List> {
     let panel = words::<32>(m, base + 0xb40)?;
     let slot = if appraise { 0 } else { word(&panel, 0) };
     let labels = [
-        "Weapon",
-        "Gun",
-        "Ammo",
-        "Headgear",
-        "Armor",
-        "Legs",
-        "Accessory",
-        "Items",
-        "Sell",
+        crate::i18n::WEAPON,
+        crate::i18n::GUN,
+        crate::i18n::AMMO,
+        crate::i18n::HEADGEAR,
+        crate::i18n::ARMOR,
+        crate::i18n::LEGS,
+        crate::i18n::ACCESSORY,
+        crate::i18n::ITEMS,
+        crate::i18n::SELL,
     ];
     let label = labels.get(slot as usize)?;
     let cursor = words::<0x74>(
@@ -154,7 +154,7 @@ pub fn read(m: &Memory) -> Option<List> {
         }
     }
     let heading = if appraise {
-        "Appraisal".to_owned()
+        crate::i18n::APPRAISAL.to_owned()
     } else {
         label.to_string()
     };

@@ -23,22 +23,22 @@ fn decode(slots: &[u8; 60]) -> u16 {
     mask
 }
 const COMMANDS: [(usize, u32, Pad, &str); 16] = [
-    (1, 0x50006, Pad::R, "Auto"),
-    (2, 0x40004, Pad::Y, "Analyze"),
-    (3, 0x30003, Pad::X, "Effects"),
-    (0, 0x190005, Pad::L, "Profile"),
-    (1, 0x150006, Pad::R, "Skill"),
-    (4, 0x20002, Pad::B, "Back"),
-    (0, 0x160005, Pad::L, "Equip"),
-    (2, 0x70004, Pad::Y, "Zoom"),
-    (3, 0xb0003, Pad::X, "Sort"),
-    (5, 0x10001, Pad::A, "OK"),
-    (0, 0x50005, Pad::L, "Auto"),
-    (1, 0x3b0006, Pad::R, "Hide text"),
-    (3, 0x420003, Pad::X, "FFWD"),
-    (5, 0x250001, Pad::A, "Next"),
-    (4, 0x2c0002, Pad::B, "Cancel"),
-    (4, 0x460002, Pad::B, "Exit"),
+    (1, 0x50006, Pad::R, crate::i18n::AUTO),
+    (2, 0x40004, Pad::Y, crate::i18n::ANALYZE_LABEL),
+    (3, 0x30003, Pad::X, crate::i18n::EFFECTS),
+    (0, 0x190005, Pad::L, crate::i18n::PROFILE),
+    (1, 0x150006, Pad::R, crate::i18n::SKILL_LABEL),
+    (4, 0x20002, Pad::B, crate::i18n::BACK),
+    (0, 0x160005, Pad::L, crate::i18n::EQUIP),
+    (2, 0x70004, Pad::Y, crate::i18n::ZOOM),
+    (3, 0xb0003, Pad::X, crate::i18n::SORT),
+    (5, 0x10001, Pad::A, crate::i18n::OK),
+    (0, 0x50005, Pad::L, crate::i18n::AUTO),
+    (1, 0x3b0006, Pad::R, crate::i18n::HIDE_TEXT),
+    (3, 0x420003, Pad::X, crate::i18n::FFWD),
+    (5, 0x250001, Pad::A, crate::i18n::NEXT),
+    (4, 0x2c0002, Pad::B, crate::i18n::CANCEL),
+    (4, 0x460002, Pad::B, crate::i18n::EXIT),
 ];
 pub const CONFIRM: u16 = 1 << 9;
 pub const NEXT: u16 = 1 << 13;
@@ -99,7 +99,7 @@ pub fn camp_keys(v: View) -> impl Iterator<Item = (i32, i32, i32, Pad, &'static 
             19,
             168,
             Pad::Y,
-            "Current",
+            crate::i18n::CURRENT,
         ),
         (
             gear && v.shortcuts & 0x200 != 0,
@@ -107,7 +107,7 @@ pub fn camp_keys(v: View) -> impl Iterator<Item = (i32, i32, i32, Pad, &'static 
             19,
             138,
             Pad::X,
-            "Sort",
+            crate::i18n::SORT,
         ),
         (
             v.page == Page::List && v.mode == 3 && enabled(v, Pad::X),
@@ -115,10 +115,47 @@ pub fn camp_keys(v: View) -> impl Iterator<Item = (i32, i32, i32, Pad, &'static 
             22,
             147,
             Pad::X,
-            "Sort",
+            crate::i18n::SORT,
         ),
-        (camp && enabled(v, Pad::Y), 860, 602, 183, Pad::Y, "Zoom"),
-        (camp && enabled(v, Pad::X), 1047, 602, 187, Pad::X, "Sort"),
+        (
+            camp && enabled(v, Pad::Y),
+            860,
+            602,
+            183,
+            Pad::Y,
+            crate::i18n::ZOOM,
+        ),
+        (
+            camp && enabled(v, Pad::X),
+            1047,
+            602,
+            187,
+            Pad::X,
+            crate::i18n::SORT,
+        ),
+        (cast, 675, 595, 128, Pad::L, crate::i18n::USER),
+        (cast, 805, 595, 128, Pad::R, crate::i18n::USER),
+        (
+            cast && enabled(v, Pad::X),
+            935,
+            595,
+            128,
+            Pad::X,
+            crate::i18n::SORT,
+        ),
+        (results, 36, 653, 201, Pad::R, crate::i18n::HIDE_TEXT),
+        (results, 241, 653, 176, Pad::Y, crate::i18n::SWITCH),
+        (results, 421, 653, 152, Pad::X, crate::i18n::SORT),
+        (combine, 36, 653, 173, Pad::L, crate::i18n::PROFILE),
+        (combine, 212, 653, 160, Pad::R, crate::i18n::SKILL_LABEL),
+        (
+            combine && v.mode == 109,
+            376,
+            653,
+            153,
+            Pad::X,
+            crate::i18n::SORT,
+        ),
         (
             v.page == Page::List
                 && matches!(v.mode, crate::fusion::INHERIT | crate::fusion::PARENTS),
@@ -126,17 +163,8 @@ pub fn camp_keys(v: View) -> impl Iterator<Item = (i32, i32, i32, Pad, &'static 
             576,
             280,
             Pad::X,
-            "Recs.",
+            crate::i18n::RECOMMENDATIONS,
         ),
-        (results, 36, 653, 201, Pad::R, "Hide text"),
-        (results, 241, 653, 176, Pad::Y, "Switch"),
-        (results, 421, 653, 152, Pad::X, "Sort"),
-        (combine, 36, 653, 173, Pad::L, "Profile"),
-        (combine, 212, 653, 160, Pad::R, "Skill"),
-        (combine && v.mode == 109, 376, 653, 153, Pad::X, "Sort"),
-        (cast, 675, 595, 128, Pad::L, "User"),
-        (cast, 805, 595, 128, Pad::R, "User"),
-        (cast && enabled(v, Pad::X), 935, 595, 128, Pad::X, "Sort"),
     ]
     .into_iter()
     .filter_map(move |(ok, x, y, w, k, name)| {
@@ -279,7 +307,7 @@ mod tests {
             super::actions(v)
                 .map(|(_, _, _, name)| name)
                 .collect::<Vec<_>>(),
-            ["Hide text", "Cancel", "OK"]
+            [crate::i18n::HIDE_TEXT, crate::i18n::CANCEL, crate::i18n::OK]
         );
     }
     #[test]

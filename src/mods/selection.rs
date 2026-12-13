@@ -61,11 +61,11 @@ impl Selection {
     }
     pub fn summary(&self) -> String {
         if self.failure.is_some() {
-            return "Skipped".into();
+            return crate::i18n::SKIPPED.into();
         }
         let count = self.packages.len();
         if count == 0 {
-            return "No packages".into();
+            return crate::i18n::NO_PACKAGES.into();
         }
         let enabled = self
             .packages
@@ -80,9 +80,9 @@ impl Selection {
     }
     pub fn rows(&self) -> Vec<(String, String)> {
         let mut v = vec![(
-            "Apply and restart".into(),
+            crate::i18n::APPLY_AND_RESTART.into(),
             if self.changed() {
-                "Pending".into()
+                crate::i18n::PENDING.into()
             } else {
                 String::new()
             },
@@ -91,18 +91,18 @@ impl Selection {
             v.push((
                 id.clone(),
                 if self.staged.disabled.contains(id) {
-                    "Off"
+                    crate::i18n::OFF
                 } else {
-                    "On"
+                    crate::i18n::ON
                 }
                 .into(),
             ));
         }
         if self.offset + PAGE < self.packages.len() {
-            v.push(("Next page".into(), String::new()));
+            v.push((crate::i18n::NEXT_PAGE.into(), String::new()));
         }
         if self.offset > 0 {
-            v.push(("Previous page".into(), String::new()));
+            v.push((crate::i18n::PREVIOUS_PAGE.into(), String::new()));
         }
         v
     }
@@ -188,7 +188,7 @@ mod tests {
         m.action(Down);
         m.action(Accept);
         assert!(!m.open);
-        assert_eq!(m.mods.summary(), "Skipped");
+        assert_eq!(m.mods.summary(), crate::i18n::SKIPPED);
         assert!(!dir.path().join("mod-profiles").exists());
         fs::write(&profile, "packages = [")?;
         m.install_mods(Selection::recover(dir.path(), &profile, "Bad TOML".into()));
@@ -209,7 +209,7 @@ mod tests {
         selection.toggle(9);
         selection.toggle(1);
         selection.toggle(2);
-        assert_eq!(selection.rows()[8], ("15".into(), "Off".into()));
+        assert_eq!(selection.rows()[8], ("15".into(), crate::i18n::OFF.into()));
         let mut plan = Profile {
             packages: selection.packages.clone(),
         };

@@ -372,9 +372,9 @@ pub fn replacement(m: &Memory) -> Option<crate::inventory::List> {
     let mut list = List {
         mode: REPLACE,
         heading: if pending {
-            "Select skill to forget"
+            crate::i18n::SELECT_SKILL_TO_FORGET
         } else {
-            "Skills"
+            crate::i18n::SKILLS
         }
         .into(),
         entries,
@@ -392,7 +392,7 @@ pub fn replacement(m: &Memory) -> Option<crate::inventory::List> {
         },
         help: crate::menu::help(m),
         secondary: if pending {
-            vec!["New skill".into()]
+            vec![crate::i18n::NEW_SKILL.into()]
         } else {
             vec![]
         },

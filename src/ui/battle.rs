@@ -139,7 +139,7 @@ impl Ui {
         );
         self.center(x + 179, y + 23, 103, 22., LIGHT, &u.name);
         self.gauge(x + 99, y + 33, 180, u, 0, 28);
-        self.label(x + 99, y + 84, 18., LIGHT, true, "Assist", 53);
+        self.label(x + 99, y + 84, 18., LIGHT, true, crate::i18n::ASSIST, 53);
         let pulse = self.motion.pulse();
         for n in 0..8 {
             let on = n < assist;
@@ -170,13 +170,13 @@ impl Ui {
             }
         }
         if assist == 8 {
-            self.center(x + 175, y + 84, 85, 20., LIGHT, "MAX");
+            self.center(x + 175, y + 84, 85, 20., LIGHT, crate::i18n::MAX);
         }
     }
     fn impact(&mut self, u: &Unit, y: i32, value: i32) {
         if u.hp == 0 && u.max_mp > 0 {
             self.shade(23, y, 81, 81, BG, 171);
-            self.center(23, y + 48, 81, 26., 0xff564f, "KO");
+            self.center(23, y + 48, 81, 26., 0xff564f, crate::i18n::KO);
         }
         if value == 0 {
             return;
@@ -275,7 +275,14 @@ impl Ui {
             0xffffff,
             1.,
         );
-        let names = ["Skill", "Item", "Talk", "Swap", "Flee", "Next"];
+        let names = [
+            crate::i18n::SKILL_LABEL,
+            crate::i18n::ITEM_LABEL,
+            crate::i18n::TALK_LABEL,
+            crate::i18n::SWAP,
+            crate::i18n::FLEE,
+            crate::i18n::NEXT,
+        ];
         for i in 0..count {
             let current = active == i as u8;
             let j = if count == 4 && i > 0 { i + 2 } else { i };
@@ -623,7 +630,7 @@ impl Ui {
             // The game's own pointer and lower-left name stay unobscured.
             let span = w * b.rows.len() as i32;
             self.panel(x - 5, t - 43, span + 10, h + 51);
-            self.label(x + 5, t - 12, 22., CYAN, true, "TARGET", 100);
+            self.label(x + 5, t - 12, 22., CYAN, true, crate::i18n::TARGET, 100);
             if let Some(skill) = b.skill.as_deref() {
                 if let Some(icon) = b.skill_icon {
                     self.affinity_icon(icon, x + 104, t - 38, 30, b.skill_rank, true);
@@ -718,12 +725,12 @@ impl Ui {
             return;
         }
         let heading = match b.mode {
-            4 => "STATUS",
-            6 => "ANALYZE",
-            22 | 34 | 45 => "TARGET",
-            10 => "ITEM",
-            12 => "TALK",
-            _ => "SKILL",
+            4 => crate::i18n::STATUS,
+            6 => crate::i18n::ANALYZE,
+            22 | 34 | 45 => crate::i18n::TARGET,
+            10 => crate::i18n::ITEM,
+            12 => crate::i18n::TALK,
+            _ => crate::i18n::SKILL,
         };
         self.panel(x - 9, t - 41, w + 18, h * b.rows.len() as i32 + 47);
         self.rect(x - 9, t - 41, w + 18, 2, CYAN);

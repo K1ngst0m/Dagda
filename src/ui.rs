@@ -15,6 +15,7 @@ mod preferences;
 mod results;
 mod settings;
 mod theme;
+mod typography;
 mod whisper;
 use crate::{
     controls::{hit_test, list_geometry, Intent},
@@ -101,7 +102,7 @@ pub struct Ui {
     hints: hints::Hints,
     camera: field::Camera,
     fallback: Option<FontArc>,
-    strings: std::collections::HashMap<String, String>,
+    strings: crate::i18n::Catalog,
     key: Option<(u64, Option<u8>, Option<String>, u64)>,
     pub motion: anim::Motion,
     pub generation: u64,
@@ -114,6 +115,7 @@ impl Ui {
         overrides: &std::collections::BTreeMap<String, String>,
         safe_mode: bool,
         codec: &zakuro_core::memory::TextCodec,
+        locale: &str,
     ) -> Result<Self> {
         let fallback = [
             data.join("fonts/Fallback.ttf"),
@@ -141,7 +143,7 @@ impl Ui {
             hints: Default::default(),
             camera: Default::default(),
             fallback,
-            strings,
+            strings: crate::i18n::Catalog::new(locale, strings),
             key: None,
             motion: Default::default(),
             generation: 0,
@@ -163,7 +165,9 @@ impl Ui {
             return;
         }
         let px = Self::type_size(px);
-        let s = self.strings.get(s).map(String::as_str).unwrap_or(s);
+        let translated = self.strings.get(s);
+        let short = self.fit(&translated, px, bold, max);
+        let s = short.as_deref().unwrap_or(&translated);
         if self
             .art
             .font
@@ -220,7 +224,7 @@ impl Ui {
         }
     }
     fn footer(&mut self, back: bool, can: bool) {
-        self.command_strip(back.then_some("Back"), can);
+        self.command_strip(back.then_some(crate::i18n::BACK), can);
     }
     fn command_strip(&mut self, back: Option<&str>, can: bool) {
         self.art(
@@ -234,15 +238,15 @@ impl Ui {
         if let Some(label) = back {
             self.hint(877, 682, 155, Pad::B, label, true);
         }
-        self.hint(1050, 682, 180, Pad::A, "OK", can);
+        self.hint(1050, 682, 180, Pad::A, crate::i18n::OK, can);
     }
     fn title(&mut self, game: &Game, hover: Option<u8>) {
         let items = [
-            "New Game",
-            "Load Game",
-            "Audio Settings",
-            "Add-On Content",
-            "Import SMTIV Save",
+            crate::i18n::NEW_GAME,
+            crate::i18n::LOAD_GAME,
+            crate::i18n::AUDIO_SETTINGS,
+            crate::i18n::ADD_ON_CONTENT,
+            crate::i18n::IMPORT_SMTIV_SAVE,
         ];
         let (x, t, w, h) = list_geometry(Page::Title);
         self.art(
@@ -288,15 +292,15 @@ impl Ui {
         use zakuro_core::services::hid::PadState as Pad;
         let (title, reason, detail) = if row == 3 {
             (
-                "Add-On Content",
-                "The Nintendo 3DS shop is unavailable in this port.",
-                "The base game is playable offline.",
+                crate::i18n::ADD_ON_CONTENT,
+                crate::i18n::THE_NINTENDO_3DS_SHOP_IS,
+                crate::i18n::THE_BASE_GAME_IS_PLAYABLE_OFFLINE,
             )
         } else {
             (
-                "Import SMTIV Save",
-                "SMT IV save bonuses require the original 3DS transfer.",
-                "This port cannot read a second Game Card.",
+                crate::i18n::IMPORT_SMTIV_SAVE,
+                crate::i18n::SMT_IV_SAVE_BONUSES_REQUIRE,
+                crate::i18n::THIS_PORT_CANNOT_READ_A,
             )
         };
         self.panel(226, 220, 828, 276);
@@ -305,7 +309,7 @@ impl Ui {
         self.center(246, 333, 788, 27., LIGHT, reason);
         self.center(246, 374, 788, 24., PALE, detail);
         self.cursor(508, 413, 264, 59);
-        self.hint(553, 451, 168, Pad::B, "Back", true);
+        self.hint(553, 451, 168, Pad::B, crate::i18n::BACK, true);
     }
     fn slots(&mut self, game: &Game, hover: Option<u8>) {
         let view = game.view;
@@ -324,16 +328,20 @@ impl Ui {
             29.,
             AQUA,
             true,
-            if save { "Save" } else { "Load" },
+            if save {
+                crate::i18n::SAVE
+            } else {
+                crate::i18n::LOAD
+            },
             140,
         );
         let status = match (view.mode, game.slots[current].as_ref()) {
-            (0..=3, _) => "Reading save files…",
-            (7..=9, _) if !save => "Loading…",
+            (0..=3, _) => crate::i18n::READING_SAVE_FILES,
+            (7..=9, _) if !save => crate::i18n::LOADING,
             (_, Some(slot)) if slot.valid => slot.place.as_str(),
-            (_, None) if save => "Choose a slot to save your progress.",
-            (_, None) => "There is no saved game in this slot.",
-            _ => "This save file is unavailable.",
+            (_, None) if save => crate::i18n::CHOOSE_A_SLOT_TO_SAVE_YOUR_PROGRESS,
+            (_, None) => crate::i18n::THERE_IS_NO_SAVED_GAME_IN_THIS_SLOT,
+            _ => crate::i18n::THIS_SAVE_FILE_IS_UNAVAILABLE,
         };
         let details = if let Some(slot) = game.slots[current]
             .as_ref()
@@ -352,8 +360,8 @@ impl Ui {
         };
         self.center(145, 31, 763, 25., LIGHT, &details);
         use zakuro_core::services::hid::PadState as Pad;
-        self.hint(932, 31, 133, Pad::B, "Back", true);
-        self.hint(1089, 31, 154, Pad::A, "OK", game.can_confirm());
+        self.hint(932, 31, 133, Pad::B, crate::i18n::BACK, true);
+        self.hint(1089, 31, 154, Pad::A, crate::i18n::OK, game.can_confirm());
         self.shade(0, t - 7, 1280, h + 14, 0x01050b, 223);
         self.art(
             "title",
@@ -389,7 +397,7 @@ impl Ui {
                 17.,
                 PALE,
                 true,
-                if i == 0 { "Card" } else { "SD" },
+                if i == 0 { crate::i18n::CARD } else { "SD" },
                 46,
             );
             match slot {
@@ -422,11 +430,11 @@ impl Ui {
                 }
                 _ => {
                     let name = if view.mode < 3 {
-                        "Reading…"
+                        crate::i18n::READING
                     } else if slot.is_some() {
-                        "Unavailable"
+                        crate::i18n::UNAVAILABLE
                     } else {
-                        "No Data"
+                        crate::i18n::NO_DATA
                     };
                     self.center(l + 69, t + 43, w - 92, 24., MUTED, name);
                 }
@@ -443,7 +451,7 @@ impl Ui {
             LIGHT,
             true,
             if req.hint.is_empty() {
-                "Enter a name"
+                crate::i18n::ENTER_A_NAME
             } else {
                 &req.hint
             },
@@ -466,7 +474,7 @@ impl Ui {
             23.,
             if req.accepts(text) { AQUA } else { MUTED },
             true,
-            "Enter    Confirm",
+            crate::i18n::ENTER_CONFIRM,
             220,
         );
     }
@@ -520,19 +528,19 @@ impl Ui {
         let (x, t, w, h) = crate::controls::geometry(game.view);
         let targeting = game.view.page == Page::Units;
         let title = match if targeting { game.view.mode } else { c.group } {
-            26 => "Swap",
-            2 => "Skill",
-            3 => "Item",
-            4 => "Party",
-            5 | 14 => "Equipment",
-            6 => "Quests",
-            7 => "Database",
-            8 => "Cathedral of Shadows",
-            9 => "System",
-            10 => "Fusion",
-            11 => "Compendium",
+            26 => crate::i18n::SWAP,
+            2 => crate::i18n::SKILL_LABEL,
+            3 => crate::i18n::ITEM_LABEL,
+            4 => crate::i18n::PARTY,
+            5 | 14 => crate::i18n::EQUIPMENT,
+            6 => crate::i18n::QUESTS,
+            7 => crate::i18n::DATABASE,
+            8 => crate::i18n::CATHEDRAL_OF_SHADOWS,
+            9 => crate::i18n::SYSTEM,
+            10 => crate::i18n::FUSION,
+            11 => crate::i18n::COMPENDIUM,
             12 | 13 => "DDS",
-            _ => "Camp",
+            _ => crate::i18n::CAMP,
         };
         if !targeting {
             self.panel(550, 24, 180, 61);
@@ -576,9 +584,9 @@ impl Ui {
                                 PALE,
                                 true,
                                 if game.view.mode == 2 {
-                                    "Caster"
+                                    crate::i18n::CASTER
                                 } else {
-                                    "Summon"
+                                    crate::i18n::SUMMON
                                 },
                                 105,
                             );
@@ -593,12 +601,12 @@ impl Ui {
                         true,
                         if i == 0 {
                             if game.view.mode == 26 {
-                                "Swap"
+                                crate::i18n::SWAP
                             } else {
-                                "Party"
+                                crate::i18n::PARTY
                             }
                         } else {
-                            "Stock"
+                            crate::i18n::STOCK
                         },
                         330,
                     );
@@ -651,7 +659,7 @@ impl Ui {
                     self.gauges(left + 10, top + 34, 143, u);
                     if i >= 4 && game.roster.iter().take(4).flatten().any(|a| a.id == u.id) {
                         self.shade(left + 2, top + 2, 155, 76, 0x07111a, 181);
-                        self.center(left + 4, top + 50, 151, 29., LIGHT, "Party");
+                        self.center(left + 4, top + 50, 151, 29., LIGHT, crate::i18n::PARTY);
                     }
                 } else {
                     self.center(
@@ -660,7 +668,7 @@ impl Ui {
                         159,
                         26.,
                         if current { LIGHT } else { MUTED },
-                        "Empty",
+                        crate::i18n::EMPTY,
                     );
                 }
                 if source || current {
@@ -698,7 +706,11 @@ impl Ui {
                     1170,
                     26.,
                     LIGHT,
-                    if i == 0 { "Party" } else { "Stock" },
+                    if i == 0 {
+                        crate::i18n::PARTY
+                    } else {
+                        crate::i18n::STOCK
+                    },
                 );
                 if i == 4 {
                     let count = game.roster.iter().skip(4).flatten().count();
@@ -727,7 +739,7 @@ impl Ui {
                 self.gauges(left + 98, top + 33, 181, u);
                 if i >= 4 && game.roster.iter().take(4).flatten().any(|a| a.id == u.id) {
                     self.shade(left + 2, top + 2, 282, 88, 0x06101c, 169);
-                    self.center(left + 5, top + 58, 276, 33., LIGHT, "Party");
+                    self.center(left + 5, top + 58, 276, 33., LIGHT, crate::i18n::PARTY);
                 }
             } else {
                 self.rect(left, top, 286, 92, 0x15171e);
@@ -875,8 +887,8 @@ impl Ui {
                 } else {
                     LIGHT
                 },
-                if cmd.id == 7 && !self.strings.contains_key(cmd.label()) {
-                    "Mido"
+                if cmd.id == 7 && !self.strings.custom(cmd.label()) {
+                    crate::i18n::MIDO
                 } else {
                     cmd.label()
                 },
@@ -1052,7 +1064,7 @@ impl Ui {
                             770,
                             25.,
                             AQUA,
-                            "DDS and StreetPass require Nintendo 3DS services.",
+                            crate::i18n::DDS_AND_STREETPASS_REQUIRE_NINTENDO,
                         );
                     }
                     if game.settings.is_some() {

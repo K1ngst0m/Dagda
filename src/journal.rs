@@ -61,9 +61,9 @@ pub fn read(m: &Memory) -> Option<List> {
     Some(List {
         mode: MODE,
         heading: if main {
-            "Main quests"
+            crate::i18n::MAIN_QUESTS
         } else {
-            "Challenge quests"
+            crate::i18n::CHALLENGE_QUESTS
         }
         .into(),
         entries,
@@ -79,13 +79,13 @@ pub fn read(m: &Memory) -> Option<List> {
 // bit (2) remains set after the player has visited an open quest.
 fn status(flags: u32) -> &'static str {
     if flags & 0x18_0000 == 0x08_0000 {
-        "Thanks"
+        crate::i18n::THANKS
     } else if flags & 8 != 0 {
-        "Done"
+        crate::i18n::DONE
     } else if flags & 0x20 != 0 {
-        "NEW"
+        crate::i18n::NEW
     } else {
-        "Active"
+        crate::i18n::ACTIVE
     }
 }
 
@@ -116,8 +116,8 @@ pub fn buttons(mask: u16) -> impl Iterator<Item = (i32, i32, i32, Pad, &'static 
     [
         (!label.is_empty()).then_some((925, 665, 140, Pad::L, label)),
         (!label.is_empty()).then_some((1090, 665, 140, Pad::R, label)),
-        (mask & 8 != 0).then_some((925, 695, 140, Pad::X, "Sort")),
-        (mask & 16 != 0).then_some((1090, 695, 140, Pad::B, "Back")),
+        (mask & 8 != 0).then_some((925, 695, 140, Pad::X, crate::i18n::SORT)),
+        (mask & 16 != 0).then_some((1090, 695, 140, Pad::B, crate::i18n::BACK)),
     ]
     .into_iter()
     .flatten()
@@ -128,11 +128,11 @@ mod tests {
     use super::*;
     #[test]
     fn quest_and_message_read_states_are_independent() {
-        assert_eq!(status(0x23), "NEW");
-        assert_eq!(status(3), "Active");
-        assert_eq!(status(0x28_001d), "Thanks");
-        assert_eq!(status(0x38_001d), "Done");
-        assert_eq!(status(0x51d), "Done");
+        assert_eq!(status(0x23), crate::i18n::NEW);
+        assert_eq!(status(3), crate::i18n::ACTIVE);
+        assert_eq!(status(0x28_001d), crate::i18n::THANKS);
+        assert_eq!(status(0x38_001d), crate::i18n::DONE);
+        assert_eq!(status(0x51d), crate::i18n::DONE);
         assert_eq!(buttons(16).map(|b| b.3).collect::<Vec<_>>(), [Pad::B]);
     }
 }

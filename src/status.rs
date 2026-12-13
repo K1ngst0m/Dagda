@@ -49,7 +49,13 @@ fn ordering(m: &Memory, status: u32, save: u32) -> Option<List> {
         }
         _ => None,
     };
-    let mut list = grid(ORDER, "Change Skill Order", count + 1, 0, current);
+    let mut list = grid(
+        ORDER,
+        crate::i18n::CHANGE_SKILL_ORDER,
+        count + 1,
+        0,
+        current,
+    );
     for i in 0..count {
         let id = half(&work, 8 * i as usize);
         // Unassigned, unlocked slots remain selectable move targets.
@@ -70,12 +76,12 @@ fn ordering(m: &Memory, status: u32, save: u32) -> Option<List> {
         };
         if i == pinned {
             e.marker = crate::inventory::Marker::Moving;
-            e.detail = "Move".into()
+            e.detail = crate::i18n::MOVE.into()
         }
         list.entries.push(e)
     }
     list.entries.push(Entry {
-        name: "End".into(),
+        name: crate::i18n::END.into(),
         ..Default::default()
     });
     list.help = help(m);
@@ -98,17 +104,17 @@ pub fn party(m: &Memory) -> Option<List> {
             if row >= 7 {
                 return None;
             }
-            let mut list = grid(EQUIPMENT, "Equipment", 7, 0, row);
+            let mut list = grid(EQUIPMENT, crate::i18n::EQUIPMENT, 7, 0, row);
             list.entries = inventory::equipment(m)?;
             for (i, e) in list.entries.iter_mut().enumerate() {
                 e.detail = [
-                    "Weapon",
-                    "Gun",
-                    "Ammo",
-                    "Headgear",
-                    "Armor",
-                    "Legs",
-                    "Accessory",
+                    crate::i18n::WEAPON,
+                    crate::i18n::GUN,
+                    crate::i18n::AMMO,
+                    crate::i18n::HEADGEAR,
+                    crate::i18n::ARMOR,
+                    crate::i18n::LEGS,
+                    crate::i18n::ACCESSORY,
                 ][i]
                     .into();
             }

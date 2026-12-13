@@ -214,7 +214,7 @@ fn timestamp(id: &str) -> String {
                 .format("%Y-%m-%d    %H:%M:%S%.3f")
                 .to_string()
         })
-        .unwrap_or_else(|| "Unknown date".into())
+        .unwrap_or_else(|| crate::i18n::UNKNOWN_DATE.into())
 }
 pub struct Menu {
     pub prefs: Preferences,
@@ -303,7 +303,7 @@ impl Menu {
                 Ok(()) => self.dirty = false,
                 Err(e) => {
                     log::warn!("Settings: {e}");
-                    self.notice = "Could not write settings".into();
+                    self.notice = crate::i18n::COULD_NOT_WRITE_SETTINGS.into();
                 }
             }
         }
@@ -343,7 +343,7 @@ impl Menu {
             .map(|v| v.into_iter().rev().collect())
             .unwrap_or_else(|e| {
                 log::warn!("Backup list: {e}");
-                self.notice = "Cannot read backups".into();
+                self.notice = crate::i18n::CANNOT_READ_BACKUPS.into();
                 vec![]
             });
         self.offset = 0;
@@ -352,87 +352,102 @@ impl Menu {
     pub fn rows(&self) -> Vec<(String, String)> {
         let p = &self.prefs;
         fn on(b: bool) -> String {
-            if b { "On" } else { "Off" }.into()
+            if b { crate::i18n::ON } else { crate::i18n::OFF }.into()
         }
         match self.page {
             Page::Main => vec![
-                ("Resume".into(), String::new()),
-                ("Fullscreen".into(), on(p.fullscreen)),
+                (crate::i18n::RESUME.into(), String::new()),
+                (crate::i18n::FULLSCREEN.into(), on(p.fullscreen)),
                 (
-                    "Master volume".into(),
+                    crate::i18n::MASTER_VOLUME.into(),
                     if p.mute {
-                        "Muted".into()
+                        crate::i18n::MUTED.into()
                     } else {
                         format!("{}%", p.volume)
                     },
                 ),
-                ("Resolution".into(), format!("{}x", p.resolution)),
-                ("Aspect ratio".into(), p.aspect.clone()),
-                ("Frame interpolation".into(), on(p.interpolation)),
-                ("Keyboard".into(), "Change keys".into()),
-                ("Controller".into(), "Change buttons".into()),
-                ("Mods".into(), self.mods.summary()),
-                ("Restart game".into(), String::new()),
-                ("Save backups".into(), String::new()),
-                ("Quit game".into(), String::new()),
-                ("Languages".into(), p.ui_locale.clone()),
+                (crate::i18n::RESOLUTION.into(), format!("{}x", p.resolution)),
+                (crate::i18n::ASPECT_RATIO.into(), p.aspect.clone()),
+                (crate::i18n::FRAME_INTERPOLATION.into(), on(p.interpolation)),
+                (
+                    crate::i18n::KEYBOARD.into(),
+                    crate::i18n::CHANGE_KEYS.into(),
+                ),
+                (
+                    crate::i18n::CONTROLLER.into(),
+                    crate::i18n::CHANGE_BUTTONS.into(),
+                ),
+                (crate::i18n::MODS.into(), self.mods.summary()),
+                (crate::i18n::RESTART_GAME.into(), String::new()),
+                (crate::i18n::SAVE_BACKUPS.into(), String::new()),
+                (crate::i18n::QUIT_GAME.into(), String::new()),
+                (crate::i18n::LANGUAGES.into(), p.ui_locale.clone()),
             ],
             Page::Languages => vec![
                 (
-                    "Japanese donor".into(),
+                    crate::i18n::JAPANESE_DONOR.into(),
                     self.staged
                         .jp_donor
                         .as_ref()
                         .and_then(|p| p.file_name())
                         .map(|s| s.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| "Choose file".into()),
+                        .unwrap_or_else(|| crate::i18n::CHOOSE_FILE.into()),
                 ),
-                ("Voice".into(), self.staged.voice_locale.clone()),
-                ("Movies".into(), self.staged.movie_policy.clone()),
-                ("Game text".into(), self.staged.text_locale.clone()),
-                ("PC interface".into(), self.staged.ui_locale.clone()),
-                ("Apply and restart".into(), String::new()),
+                (crate::i18n::VOICE.into(), self.staged.voice_locale.clone()),
+                (crate::i18n::MOVIES.into(), self.staged.movie_policy.clone()),
+                (
+                    crate::i18n::GAME_TEXT.into(),
+                    self.staged.text_locale.clone(),
+                ),
+                (
+                    crate::i18n::PC_INTERFACE.into(),
+                    self.staged.ui_locale.clone(),
+                ),
+                (crate::i18n::APPLY_AND_RESTART.into(), String::new()),
             ],
             Page::Keys | Page::Buttons => (0..self.binding_count())
                 .map(|i| {
                     (
-                        default_key(i).0.into(),
+                        crate::i18n::binding(default_key(i).0).into(),
                         if self.listening && self.row == i {
                             "...".into()
                         } else if self.page == Page::Keys {
-                            self.keys[i].name().to_owned()
+                            crate::i18n::binding(self.keys[i].name()).to_owned()
                         } else {
                             self.legends.name(self.buttons[i])
                         },
                     )
                 })
-                .chain([("Reset bindings".into(), String::new())])
+                .chain([(crate::i18n::RESET_BINDINGS.into(), String::new())])
                 .collect(),
             Page::ModFailure => vec![
                 (
                     if self.mods.editable() {
-                        "Review packages"
+                        crate::i18n::REVIEW_PACKAGES
                     } else {
-                        "Retry profile"
+                        crate::i18n::RETRY_PROFILE
                     }
                     .into(),
                     String::new(),
                 ),
-                ("Start without mods".into(), "This session".into()),
-                ("Quit".into(), String::new()),
+                (
+                    crate::i18n::START_WITHOUT_MODS.into(),
+                    crate::i18n::THIS_SESSION.into(),
+                ),
+                (crate::i18n::QUIT.into(), String::new()),
             ],
             Page::Mods => self.mods.rows(),
             Page::ApplyMods => vec![
-                ("Go back".into(), String::new()),
-                ("Apply mods and restart".into(), String::new()),
+                (crate::i18n::GO_BACK.into(), String::new()),
+                (crate::i18n::APPLY_MODS_AND_RESTART.into(), String::new()),
             ],
             Page::Restart => vec![
-                ("Go back".into(), String::new()),
-                ("Restart without saving".into(), String::new()),
-                ("Choose another game file".into(), String::new()),
+                (crate::i18n::GO_BACK.into(), String::new()),
+                (crate::i18n::RESTART_WITHOUT_SAVING.into(), String::new()),
+                (crate::i18n::CHOOSE_ANOTHER_GAME_FILE.into(), String::new()),
             ],
             Page::Backups => {
-                let mut list = vec![("Back up save files".into(), String::new())];
+                let mut list = vec![(crate::i18n::BACK_UP_SAVE_FILES.into(), String::new())];
                 let shown = self.backups.iter().skip(self.offset).take(BACKUP_PAGE);
                 for id in shown {
                     let digest = id
@@ -442,23 +457,23 @@ impl Menu {
                     list.push((timestamp(id), digest.into()));
                 }
                 if self.offset + BACKUP_PAGE < self.backups.len() {
-                    list.push(("Older backups".into(), String::new()));
+                    list.push((crate::i18n::OLDER_BACKUPS.into(), String::new()));
                 }
                 if self.offset > 0 {
-                    list.push(("Newer backups".into(), String::new()));
+                    list.push((crate::i18n::NEWER_BACKUPS.into(), String::new()));
                 }
                 list
             }
             Page::Restore => vec![
-                ("Go back".into(), String::new()),
+                (crate::i18n::GO_BACK.into(), String::new()),
                 (
-                    "Restore and restart".into(),
+                    crate::i18n::RESTORE_AND_RESTART.into(),
                     timestamp(&self.backups[self.selected]),
                 ),
             ],
             Page::Quit => vec![
-                ("Go back".into(), String::new()),
-                ("Quit without saving".into(), String::new()),
+                (crate::i18n::GO_BACK.into(), String::new()),
+                (crate::i18n::QUIT_WITHOUT_SAVING.into(), String::new()),
             ],
         }
     }
@@ -485,7 +500,7 @@ impl Menu {
                         | Key::C
                         | Key::Z
                 ) {
-                    self.notice = "Reserved key".into();
+                    self.notice = crate::i18n::RESERVED_KEY.into();
                     self.touch();
                     return;
                 }
@@ -583,11 +598,11 @@ impl Menu {
                         5 => p.interpolation = !p.interpolation,
                         6..=12 if d == Accept => {
                             if matches!(self.row, 8..=10 | 12) && self.replaying {
-                                self.notice = "Unavailable during replay".into();
+                                self.notice = crate::i18n::UNAVAILABLE_DURING_REPLAY.into();
                                 return false;
                             }
                             if self.row >= 8 && self.busy {
-                                self.notice = "Wait until file access finishes".into();
+                                self.notice = crate::i18n::WAIT_UNTIL_FILE_ACCESS_FINISHES.into();
                                 return false;
                             }
                             self.page = [
@@ -618,7 +633,7 @@ impl Menu {
                 }
                 Page::Languages => {
                     if self.replaying || self.busy {
-                        self.notice = "Unavailable during file access or replay".into();
+                        self.notice = crate::i18n::UNAVAILABLE_DURING_FILE_ACCESS_OR.into();
                         return false;
                     }
                     let (field, choices): (&mut String, &[&str]) = match self.row {
@@ -677,13 +692,13 @@ impl Menu {
                     if self.row == 0 {
                         match crate::saves::backup(&self.data) {
                             Ok(Some(_)) => {
-                                self.notice = "Saved files backed up".into();
+                                self.notice = crate::i18n::SAVED_FILES_BACKED_UP.into();
                                 self.refresh_backups();
                             }
-                            Ok(None) => self.notice = "No saves to back up yet".into(),
+                            Ok(None) => self.notice = crate::i18n::NO_SAVES_TO_BACK_UP_YET.into(),
                             Err(e) => {
                                 log::warn!("Backup: {e}");
-                                self.notice = "Could not back up saves".into();
+                                self.notice = crate::i18n::COULD_NOT_BACK_UP_SAVES.into();
                             }
                         }
                     } else if self.row <= BACKUP_PAGE && index < self.backups.len() {
@@ -717,7 +732,7 @@ impl Menu {
                         let name = &self.backups[self.selected];
                         if let Err(e) = crate::saves::check(&self.data, name) {
                             log::warn!("Backup: {e}");
-                            self.notice = "Backup is missing or damaged".into();
+                            self.notice = crate::i18n::BACKUP_IS_MISSING_OR_DAMAGED.into();
                             return false;
                         }
                         self.restart = Some(Restart::Restore(name.clone()));
@@ -950,27 +965,31 @@ pub fn select_game() -> Result<Option<PathBuf>> {
     let sdl = sdl3::init()?;
     let _video = sdl.video()?;
     let mut events = sdl.event_pump()?;
-    picker(&mut events, None, false)
+    picker(&mut events, None, false, "en")
 }
 pub fn picker(
     events: &mut sdl3::EventPump,
     window: Option<&sdl3::video::Window>,
     donor: bool,
+    locale: &str,
 ) -> Result<Option<PathBuf>> {
+    let dict = crate::i18n::Catalog::new(locale, Default::default());
+    let donor_label = dict.get(crate::i18n::JAPANESE_DONOR);
+    let all = dict.get(crate::i18n::ALL_FILES);
     use sdl3::dialog::{show_open_file_dialog, DialogError, DialogFileFilter};
     let (tx, rx) = std::sync::mpsc::channel();
     show_open_file_dialog(
         &[
             DialogFileFilter {
                 name: if donor {
-                    "Japanese donor"
+                    &donor_label
                 } else {
                     "SMT IV Apocalypse (USA v2)"
                 },
                 pattern: if donor { "cia;3ds;cci" } else { "3ds;cci" },
             },
             DialogFileFilter {
-                name: "All files",
+                name: &all,
                 pattern: "*",
             },
         ],

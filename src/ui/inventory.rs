@@ -18,9 +18,9 @@ impl Ui {
             self.keycap(785 + dx, 40, 51, 38, "+", key);
         } else if list.mode != shop::APPRAISE {
             self.panel(462 + dx, 24, 389, 70);
-            self.hint(465 + dx, 67, 115, Pad::L, "Prev", true);
-            self.hint(580 + dx, 67, 142, Pad::X, "Sort", true);
-            self.hint(722 + dx, 67, 124, Pad::R, "Next", true);
+            self.hint(465 + dx, 67, 115, Pad::L, crate::i18n::PREV, true);
+            self.hint(580 + dx, 67, 142, Pad::X, crate::i18n::SORT, true);
+            self.hint(722 + dx, 67, 124, Pad::R, crate::i18n::NEXT, true);
         }
         let header = if narrow { 71 } else { 53 };
         self.panel(
@@ -39,8 +39,8 @@ impl Ui {
             w - 73,
         );
         if !narrow {
-            self.center(x + w - 244, y - 18, 120, 22., LIGHT, "Price");
-            self.center(x + w - 120, y - 18, 94, 22., LIGHT, "Have");
+            self.center(x + w - 244, y - 18, 120, 22., LIGHT, crate::i18n::PRICE);
+            self.center(x + w - 120, y - 18, 94, 22., LIGHT, crate::i18n::HAVE);
         } else if let Some(fit) = &list.fitting {
             self.center(
                 x + w - 101,
@@ -228,17 +228,24 @@ impl Ui {
                 self.label(left + 86, top + 60, 20., LIGHT, true, &e.detail, w - 96);
                 if list.main_partner == Some(i as u8) {
                     self.brush(left + 9, top + 48, 68, 23, 0x338acc);
-                    self.center(left + 9, top + 66, 68, 18., LIGHT, "Main");
+                    self.center(left + 9, top + 66, 68, 18., LIGHT, crate::i18n::MAIN);
                 }
             }
             self.panel(19, 646, 1242, 68);
-            for (i, line) in list.help.iter().take(2).enumerate() {
+            for (i, line) in self.wrap(&list.help, 20., false, 575, 2).iter().enumerate() {
                 self.label(39, 674 + 26 * i as i32, 20., PALE, false, line, 575);
             }
-            self.hint(631, 688, 114, Pad::L, "Skills", true);
-            self.hint(752, 688, 116, Pad::R, "Skills", true);
-            self.hint(883, 688, 148, Pad::B, "Back", true);
-            self.hint(1051, 688, 190, Pad::A, "Set main", game.can_confirm());
+            self.hint(631, 688, 114, Pad::L, crate::i18n::SKILLS, true);
+            self.hint(752, 688, 116, Pad::R, crate::i18n::SKILLS, true);
+            self.hint(883, 688, 148, Pad::B, crate::i18n::BACK, true);
+            self.hint(
+                1051,
+                688,
+                190,
+                Pad::A,
+                crate::i18n::SET_MAIN,
+                game.can_confirm(),
+            );
             return;
         }
         if list.mode == crate::inventory::TERMINAL {
@@ -272,7 +279,7 @@ impl Ui {
                 );
             }
             self.floating_help(x - 10, y + height + 22, w + 20, &list.help);
-            self.command_strip(Some("Exit"), list.ready);
+            self.command_strip(Some(crate::i18n::EXIT), list.ready);
             return;
         }
         if (crate::shop::APPRAISE..=139).contains(&list.mode) {
@@ -301,7 +308,7 @@ impl Ui {
                 }
                 let inset = if new { 64 } else { 0 } + if active { 16 } else { 0 };
                 if new {
-                    self.center(x + 3, top + 27, 58, 20., AQUA, "New");
+                    self.center(x + 3, top + 27, 58, 20., AQUA, crate::i18n::NEW_LABEL);
                 }
                 self.skill_strip(
                     (x + inset, top + h / 2, w - inset, h),
@@ -399,13 +406,13 @@ impl Ui {
             // Keep Mido and the live result count in the lower dialogue box visible.
             if list.mode == crate::fusion::SEARCH {
                 self.panel(26, 445, 461, 67);
-                self.hint(41, 486, 175, Pad::X, "Reset", list.ready);
-                self.hint(225, 486, 243, Pad::Y, "Run search", list.ready);
+                self.hint(41, 486, 175, Pad::X, crate::i18n::RESET, list.ready);
+                self.hint(225, 486, 243, Pad::Y, crate::i18n::RUN_SEARCH, list.ready);
             }
             self.floating_help(840, 343, 414, &list.help);
             self.panel(840, 445, 414, 67);
-            self.hint(855, 486, 185, Pad::B, "Back", list.ready);
-            self.hint(1040, 486, 196, Pad::A, "OK", list.ready);
+            self.hint(855, 486, 185, Pad::B, crate::i18n::BACK, list.ready);
+            self.hint(1040, 486, 196, Pad::A, crate::i18n::OK, list.ready);
         }
         self.panel(
             x - 14,
@@ -494,14 +501,14 @@ impl Ui {
             }
         }
         if list.entries.is_empty() {
-            self.center(x, y + 72, w, 28., MUTED, "No Data");
+            self.center(x, y + 72, w, 28., MUTED, crate::i18n::NO_DATA);
         }
         if !search {
             if list.mode == 109 {
                 self.floating_help(30, 516, 592, &list.help);
             } else if crate::inventory::gear_page(list.mode) || list.mode == 106 {
                 self.panel(26, 646, 785, 70);
-                for (i, line) in list.help.iter().take(2).enumerate() {
+                for (i, line) in self.wrap(&list.help, 23., false, 747, 2).iter().enumerate() {
                     self.label(45, 674 + 27 * i as i32, 23., LIGHT, false, line, 747);
                 }
             } else {
@@ -514,7 +521,7 @@ impl Ui {
     pub(super) fn floating_help(&mut self, x: i32, y: i32, w: i32, lines: &[String]) {
         if !lines.is_empty() {
             self.panel(x, y, w, 79);
-            for (i, line) in lines.iter().take(2).enumerate() {
+            for (i, line) in self.wrap(lines, 23., false, w - 36, 2).iter().enumerate() {
                 self.label(
                     x + 18,
                     y + 31 + i as i32 * 29,
@@ -530,7 +537,7 @@ impl Ui {
     pub(super) fn help(&mut self, lines: &[String]) {
         if !lines.is_empty() {
             self.panel(27, 619, 782, 81);
-            for (i, line) in lines.iter().take(2).enumerate() {
+            for (i, line) in self.wrap(lines, 24., false, 736, 2).iter().enumerate() {
                 self.label(49, 650 + 31 * i as i32, 24., LIGHT, false, line, 736);
             }
         }

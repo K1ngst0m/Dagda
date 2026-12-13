@@ -107,7 +107,7 @@ impl Ui {
                 1238 - start,
                 &list.learnable,
             );
-            for (i, line) in list.help.iter().take(2).enumerate() {
+            for (i, line) in self.wrap(&list.help,21.,false,1237-help_x,2).iter().enumerate() {
                 self.label(
                     help_x,
                     base - 4 + 26 * i as i32,
@@ -128,7 +128,14 @@ impl Ui {
             }
             self.metal_row(704, 504, 442, 62);
             if view.mode == SKILLS {
-                self.center(711, 543, 428, 25., LIGHT, "Its skills are unknown.");
+                self.center(
+                    711,
+                    543,
+                    428,
+                    25.,
+                    LIGHT,
+                    crate::i18n::ITS_SKILLS_ARE_UNKNOWN,
+                );
             } else {
                 self.center(711, 549, 428, 42., PALE, "?");
             }

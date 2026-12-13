@@ -260,7 +260,7 @@ impl Ui {
         let (l, t, w, h, cap) = crate::fusion::grid(game.view.mode, game.view.count);
         let offset = game.view.row.saturating_sub(4) / 8 * 8;
         self.panel(l - 5, t - 42, w * 4 + 10, 578 - t + 80);
-        self.label(l + 8, t - 14, 23., AQUA, true, "Fusion", 125);
+        self.label(l + 8, t - 14, 23., AQUA, true, crate::i18n::FUSION, 125);
         if let Some((result, level)) = &s.result {
             self.label(l + 154, t - 14, 23., LIGHT, true, result, 291);
             self.label(
@@ -324,12 +324,19 @@ impl Ui {
                         17.,
                         if pinned { 0xffd044 } else { PALE },
                         true,
-                        if pinned { "1st" } else { "Party" },
+                        if pinned { "1st" } else { crate::i18n::PARTY },
                         58,
                     );
                 }
             } else {
-                self.center(x + 26, y + h / 2 + 6, w - 34, 20., MUTED, "Empty");
+                self.center(
+                    x + 26,
+                    y + h / 2 + 6,
+                    w - 34,
+                    20.,
+                    MUTED,
+                    crate::i18n::EMPTY,
+                );
             }
         }
         for (i, (k, name)) in crate::fusion::SHORTCUTS.into_iter().enumerate() {

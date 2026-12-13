@@ -1,0 +1,426 @@
+//! Only host text carries a message ID. Guest names and user text stay literal.
+//! The final separator allows a formatted numeric suffix without parsing it.
+use std::{borrow::Cow, collections::HashMap};
+
+struct Message {
+    id: &'static str,
+    en: &'static str,
+    ja: &'static str,
+    zh: &'static str,
+}
+
+macro_rules! catalog {
+    ($($id:ident => $en:literal, $ja:literal, $zh:literal;)+) => {
+        $(#[allow(dead_code)] pub const $id:&str=concat!("\x1f",stringify!($id),"\x1e");)+
+        const MESSAGES:&[Message]=&[$(Message{id:$id,en:$en,ja:$ja,zh:$zh},)+];
+        pub fn binding(english:&str)->&str {
+            match english { $($en=>$id,)+ _=>english }
+        }
+    }
+}
+
+pub struct Catalog {
+    values: HashMap<&'static str, String>,
+    legacy: HashMap<String, String>,
+}
+impl Catalog {
+    pub fn new(locale: &str, legacy: HashMap<String, String>) -> Self {
+        let language = locale.split(['-', '_']).next().unwrap_or("en");
+        let values = MESSAGES
+            .iter()
+            .map(|m| {
+                let key = &m.id[1..m.id.len() - 1];
+                let default = match language {
+                    "zh" if !m.zh.is_empty() => m.zh,
+                    "ja" if !m.ja.is_empty() => m.ja,
+                    _ => m.en,
+                };
+                let value = legacy
+                    .get(key)
+                    .or_else(|| legacy.get(m.en))
+                    .map(String::as_str)
+                    .unwrap_or(default);
+                (m.id, value.to_owned())
+            })
+            .collect();
+        Self { values, legacy }
+    }
+    pub fn custom(&self, key: &str) -> bool {
+        self.legacy.contains_key(key)
+            || MESSAGES.iter().any(|m| {
+                m.id == key
+                    && (self.legacy.contains_key(m.en)
+                        || self.legacy.contains_key(&key[1..key.len() - 1]))
+            })
+    }
+    pub fn get<'a>(&'a self, s: &'a str) -> Cow<'a, str> {
+        if let Some(v) = self.values.get(s) {
+            return Cow::Borrowed(v);
+        }
+        if !s.contains('\x1f') {
+            return Cow::Borrowed(self.legacy.get(s).map(String::as_str).unwrap_or(s));
+        }
+        let mut out = String::new();
+        let mut tail = s;
+        while let Some(pos) = tail.find('\x1f') {
+            let Some(end) = tail[pos..].find('\x1e') else {
+                break;
+            };
+            let id = &tail[pos..=pos + end];
+            out.push_str(&tail[..pos]);
+            out.push_str(self.values.get(id).map(String::as_str).unwrap_or(id));
+            tail = &tail[pos + end + 1..];
+        }
+        out.push_str(tail);
+        Cow::Owned(out)
+    }
+}
+
+catalog! {
+    FUSION_LIMIT => "Fusion limit", "合体上限", "合体等级上限";
+    ANALYZE => "ANALYZE", "分析", "分析";
+    ACCESSORY => "Accessory", "アクセサリ", "饰品";
+    ACTIVATING => "Activating...", "起動中…", "正在启动…";
+    ACTIVE => "Active", "進行中", "进行中";
+    ADD_ON_CONTENT => "Add-On Content", "追加コンテンツ", "追加内容";
+    ADJUST => "Adjust", "調整", "调整";
+    AFFINITY => "Affinity", "適性", "适性";
+    AG => "Ag", "速", "速";
+    ALL => "All", "すべて", "全部";
+    ALL_FILES => "All files", "すべてのファイル", "所有文件";
+    ALLOT => "Allot", "割り振り", "分配";
+    ALMIGHTY => "Almighty", "万能", "万能";
+    AMMO => "Ammo", "弾丸", "弹药";
+    ANALYZE_LABEL => "Analyze", "アナライズ", "分析";
+    APP_POINTS => "App Points", "アプリポイント", "应用点数";
+    APPLY_AND_RESTART => "Apply and restart", "適用して再起動", "应用并重启";
+    APPLY_MODS_AND_RESTART => "Apply mods and restart", "MODを適用して再起動", "应用模组并重启";
+    APPLY_MODS_PROMPT => "Apply mods?", "MODを適用しますか？", "要应用模组吗？";
+    APPRAISAL => "Appraisal", "鑑定", "鉴定";
+    ARMOR => "Armor", "防具", "防具";
+    ASPECT_RATIO => "Aspect ratio", "画面比率", "画面比例";
+    ASSIST => "Assist", "アシスト", "支援";
+    ATTACK => "Attack", "攻撃", "攻击";
+    AUDIO_SETTINGS => "Audio Settings", "サウンド設定", "声音设置";
+    AUTO => "Auto", "オート", "自动";
+    AUTO_ITEM => "Auto-Item", "自動アイテム", "自动使用道具";
+    AUTO_LIFE_AID => "Auto-Life Aid", "勝利の小息吹", "胜利小息吹";
+    AUTO_MANA_AID => "Auto-Mana Aid", "勝利の小チャクラ", "胜利小查克拉";
+    BGM_VOLUME => "BGM Volume", "BGM音量", "音乐音量";
+    BACK => "Back", "戻る", "返回";
+    BACK_UP_SAVE_FILES => "Back up save files", "セーブデータをバックアップ", "备份存档";
+    BACKGROUND => "Background", "背景", "背景";
+    BACKSPACE_DELETE => "Backspace   Delete", "Backspace   削除", "Backspace   删除";
+    BACKUP_IS_MISSING_OR_DAMAGED => "Backup is missing or damaged", "バックアップが見つからないか破損しています", "备份丢失或已损坏";
+    BASIC_FUSION => "Basic fusion", "通常合体", "普通合体";
+    BOUGHT => "Bought", "取得済", "已购买";
+    CHAOS => "CHAOS", "カオス", "混沌";
+    CAMERA => "Camera", "カメラ", "视角";
+    CAMP => "Camp", "キャンプ", "营地";
+    CANCEL => "Cancel", "キャンセル", "取消";
+    CANNOT_READ_BACKUPS => "Cannot read backups", "バックアップを読み込めません", "无法读取备份";
+    CARD => "Card", "カード", "卡带";
+    CASTER => "Caster", "使用者", "使用者";
+    CATHEDRAL_OF_SHADOWS => "Cathedral of Shadows", "邪教の館", "邪教之馆";
+    CHALLENGE_QUESTS => "Challenge quests", "チャレンジクエスト", "挑战任务";
+    CHANGE_SKILL_ORDER => "Change Skill Order", "スキルの並べ替え", "调整技能顺序";
+    CHANGE_BUTTONS => "Change buttons", "ボタン設定", "修改按键";
+    CHANGE_KEYS => "Change keys", "キー設定", "修改按键";
+    CHANGE_SKILLS => "Change skills", "スキル変更", "更换技能";
+    CHOOSE_A_SLOT_TO_SAVE_YOUR_PROGRESS => "Choose a slot to save your progress.", "セーブ先を選んでください。", "请选择存档位置。";
+    CHOOSE_ANOTHER_GAME_FILE => "Choose another game file", "別のゲームファイルを選ぶ", "选择其他游戏文件";
+    CHOOSE_FILE => "Choose file", "ファイルを選ぶ", "选择文件";
+    CIRCLE => "Circle", "丸", "圆圈";
+    CLOSE => "Close", "閉じる", "关闭";
+    COMPENDIUM => "Compendium", "悪魔全書", "恶魔全书";
+    CONFIRM => "Confirm", "決定", "确定";
+    CONTROLLER => "Controller", "コントローラー", "手柄";
+    COULD_NOT_BACK_UP_SAVES => "Could not back up saves", "バックアップに失敗しました", "存档备份失败";
+    COULD_NOT_LOAD_MODS => "Could not load mods", "MODを読み込めません", "无法加载模组";
+    COULD_NOT_WRITE_SETTINGS => "Could not write settings", "設定を保存できません", "无法保存设置";
+    CREATE => "Create", "作成", "创建";
+    CROSS => "Cross", "バツ", "叉号";
+    CURRENT => "Current", "現在", "当前";
+    DDS_AND_STREETPASS_REQUIRE_NINTENDO => "DDS and StreetPass require Nintendo 3DS services.", "DDSとすれちがい通信にはニンテンドー3DSのサービスが必要です。", "DDS 和擦肩通信需要 Nintendo 3DS 服务。";
+    DARK => "Dark", "呪殺", "咒杀";
+    DATABASE => "Database", "データベース", "数据库";
+    DEMON => "Demon", "悪魔", "恶魔";
+    DEMON_DATA => "Demon data", "悪魔情報", "恶魔资料";
+    DIFFICULTY => "Difficulty", "難易度", "难度";
+    DISCARD_CHANGES => "Discard changes", "変更を破棄", "放弃更改";
+    DISMISS => "Dismiss", "別れる", "遣返";
+    DON_T_SPECIFY => "Don't specify", "指定なし", "不限";
+    DONE => "Done", "完了", "已完成";
+    DOWN => "Down", "下", "下";
+    DX => "Dx", "技", "技";
+    EDIT_CARD => "Edit card", "カード編集", "编辑卡片";
+    EFFECTS => "Effects", "効果", "效果";
+    ELEC => "Elec", "電撃", "电击";
+    EMPTY => "Empty", "空き", "空";
+    END => "End", "終了", "结束";
+    ENTER => "Enter", "Enter", "回车";
+    ENTER_CONFIRM => "Enter    Confirm", "Enter    決定", "回车    确定";
+    ENTER_SELECT_ESC_BACK_F1_RESUME => "Enter   Select        Esc   Back        F1   Resume", "Enter   決定        Esc   戻る        F1   再開", "回车   选择        Esc   返回        F1   继续";
+    ENTER_TOGGLE_PACKAGE_ESC_DISCARD => "Enter   Toggle package        Esc   Discard changes", "Enter   有効／無効        Esc   変更を破棄", "回车   启用或停用模组        Esc   放弃更改";
+    ENTER_A_NAME => "Enter a name", "名前を入力", "输入姓名";
+    ENTRY => "Entry", "登録", "登记";
+    EQUIP => "Equip", "装備", "装备";
+    EQUIPMENT => "Equipment", "装備", "装备";
+    EXIT => "Exit", "終了", "退出";
+    EXTRA => "Extra", "サブ操作", "辅助操作";
+    FFWD => "FFWD", "早送り", "快进";
+    FILE_PICKER_DISCONNECTED => "File picker disconnected", "ファイル選択が中断されました", "文件选择器已断开";
+    FIRE => "Fire", "火炎", "火炎";
+    FIX_THE_PROFILE_ON_DISK_AND_RESTART => "Fix the profile on disk and restart.", "設定ファイルを修正し、再起動してください。", "请修复配置文件后重启。";
+    FLEE => "Flee", "逃走", "逃跑";
+    FLOOR_UP => "Floor +", "上の階", "上一层";
+    FLOOR_DOWN => "Floor −", "下の階", "下一层";
+    FORCE => "Force", "衝撃", "冲击";
+    FRAME_INTERPOLATION => "Frame interpolation", "フレーム補間", "补帧";
+    FULLSCREEN => "Fullscreen", "フルスクリーン", "全屏";
+    FUNDRAISE => "Fundraise", "ファンド", "筹款";
+    FUSION => "Fusion", "合体", "合体";
+    FUSION_SEARCH => "Fusion search", "検索合体", "搜索合体";
+    FUSION_SKILLS => "Fusion skills", "合体スキル", "合体技能";
+    GAME_TEXT => "Game text", "ゲーム内テキスト", "游戏文本";
+    GO_BACK => "Go back", "戻る", "返回";
+    GOAL => "Goal", "目的地", "目的地";
+    GROUND => "Ground", "地上", "地面";
+    GUN => "Gun", "銃", "枪";
+    HAVE => "Have", "所持", "持有";
+    HEADGEAR => "Headgear", "頭部", "头部";
+    HEALING => "Healing", "回復", "回复";
+    HIDE_TEXT => "Hide text", "文字を隠す", "隐藏文字";
+    HOW_TO => "How to", "操作方法", "操作说明";
+    HUNTER_APPS => "Hunter Apps", "ハンターアプリ", "猎人应用";
+    ITEM => "ITEM", "アイテム", "道具";
+    ICE => "Ice", "氷結", "冰冻";
+    IMAGE => "Image", "画像", "图片";
+    IMPORT_SMTIV_SAVE => "Import SMTIV Save", "前作のセーブデータを引き継ぐ", "继承《真女神转生IV》存档";
+    INBOX => "Inbox", "受信箱", "收件箱";
+    INFO => "Info", "詳細", "详情";
+    INHERITING => "Inheriting", "継承中", "继承中";
+    INTERNET => "Internet", "インターネット", "网络";
+    ITEM_LABEL => "Item", "アイテム", "道具";
+    ITEMS => "Items", "アイテム", "道具";
+    ITS_SKILLS_ARE_UNKNOWN => "Its skills are unknown.", "スキルは不明です。", "技能未知。";
+    JAPANESE_DONOR => "Japanese donor", "日本版ゲームファイル", "日版游戏文件";
+    KO => "KO", "戦闘不能", "无法战斗";
+    KEY_ITEMS => "Key items", "貴重品", "重要物品";
+    KEYBOARD => "Keyboard", "キーボード", "键盘";
+    LAW => "LAW", "ロウ", "秩序";
+    LANGUAGES => "Languages", "言語設定", "语言设置";
+    LAYER => "Layer", "階層", "楼层";
+    LEARNABLE => "Learnable", "習得可能", "可学习";
+    LEFT => "Left", "左", "左";
+    LEFT_RIGHT => "Left / Right", "左右", "左右";
+    LEFT_RIGHT_ADJUST_ENTER_MUTE => "Left / Right   Adjust       Enter   Mute", "左右   調整       Enter   ミュート", "左右   调节       回车   静音";
+    LEFT_RIGHT_ADJUST_X_RESET => "Left / Right   Adjust       X   Reset", "左右   調整       X   初期化", "左右   调节       X   重置";
+    LEGS => "Legs", "脚部", "腿部";
+    LIGHT => "Light", "破魔", "破魔";
+    LOAD => "Load", "ロード", "读取";
+    LOAD_GAME => "Load Game", "ロード", "读取存档";
+    LOAD_A_PROFILE_TOML_WITH => "Load a profile.toml with packages to manage them here.", "パッケージを指定したprofile.tomlを読み込んでください。", "加载包含模组列表的 profile.toml 后即可在此管理。";
+    LOADING => "Loading…", "ロード中…", "读取中…";
+    LU => "Lu", "運", "运";
+    MAX => "MAX", "最大", "最大";
+    MA => "Ma", "魔", "魔";
+    MAIN => "Main", "メイン", "主要";
+    MAIN_QUESTS => "Main quests", "メインクエスト", "主线任务";
+    MAP => "Map", "マップ", "地图";
+    MAPPER => "Mapper", "マッパー", "地图";
+    MAPPER_DESTINATION_UNKNOWN => "Mapper Destination Unknown", "目的地不明", "目的地未知";
+    MASTER_VOLUME => "Master volume", "全体音量", "主音量";
+    MENU => "Menu", "メニュー", "菜单";
+    MESSAGE => "Message", "メッセージ", "消息";
+    MIDO => "Mido", "ミドー", "米多";
+    MOD_PROFILE => "Mod profile", "MOD構成", "模组配置";
+    MOD_VERIFICATION_FAILED => "Mod verification failed", "MODの検証に失敗しました", "模组验证失败";
+    MODS => "Mods", "MOD", "模组";
+    MOVE => "Move", "移動", "移动";
+    MOVE_BACK => "Move back", "後退", "后退";
+    MOVE_FORWARD => "Move forward", "前進", "前进";
+    MOVE_LEFT => "Move left", "左へ移動", "向左移动";
+    MOVE_RIGHT => "Move right", "右へ移動", "向右移动";
+    MOVIES => "Movies", "ムービー", "过场动画";
+    MUTE => "Mute", "ミュート", "静音";
+    MUTED => "Muted", "ミュート中", "已静音";
+    NEUTRAL => "NEUTRAL", "ニュートラル", "中立";
+    NEW => "NEW", "新着", "新增";
+    NEW_IMAGE => "NEW    Image", "新着    画像", "新增    图片";
+    NAME => "Name", "名前", "姓名";
+    NAMES => "Names", "名前", "姓名";
+    NEW_LABEL => "New", "新規", "新建";
+    NEW_GAME => "New Game", "ニューゲーム", "开始新游戏";
+    NEW_SKILL => "New skill", "新スキル", "新技能";
+    NEWER_BACKUPS => "Newer backups", "新しいバックアップ", "较新的备份";
+    NEXT => "Next", "次へ", "下一步";
+    NEXT_PAGE => "Next page", "次のページ", "下一页";
+    NO_DATA => "No Data", "データなし", "无数据";
+    NO_PACKAGES => "No packages", "パッケージなし", "无模组";
+    NO_SAVES_AVAILABLE => "No saves available", "セーブデータがありません", "没有存档";
+    NO_SAVES_TO_BACK_UP_YET => "No saves to back up yet", "バックアップするデータがありません", "暂无可备份的存档";
+    NONE => "None", "なし", "无";
+    NOTE => "Note", "メモ", "笔记";
+    NOTES => "Notes", "メモ", "笔记";
+    OK => "OK", "決定", "确定";
+    OBTAINED => "Obtained", "入手", "获得";
+    OFF => "Off", "オフ", "关";
+    OLDER_BACKUPS => "Older backups", "古いバックアップ", "较早的备份";
+    ON => "On", "オン", "开";
+    OPTIONS => "Options", "オプション", "选项";
+    ORDER => "Order", "並び順", "顺序";
+    OTHER => "Other", "その他", "其他";
+    PC_INTERFACE => "PC interface", "PC画面の言語", "PC 界面";
+    PC_SETTINGS => "PC settings", "PC設定", "PC 设置";
+    PACKAGES_FOR_NEXT_LAUNCH => "Packages for next launch", "次回起動時のパッケージ", "下次启动时启用的模组";
+    PARENT_SKILLS => "Parent skills", "素材のスキル", "素材技能";
+    PARTNER => "Partner", "パートナー", "搭档";
+    PARTY => "Party", "パーティ", "队伍";
+    PENDING => "Pending", "適用待ち", "待应用";
+    PHYS => "Phys", "物理", "物理";
+    PLAY_LOG => "Play Log", "プレイ記録", "游戏记录";
+    PLEROMA => "Pleroma", "プレロマ", "强化";
+    POSE => "Pose", "ポーズ", "姿势";
+    POSITION => "Position", "配置", "位置";
+    PRESS_A_KEY_OR_BUTTON_ESC_CANCELS => "Press a key or button. Esc cancels.", "キーまたはボタンを押してください。Escで取消。", "请按下键盘或手柄按键。按 Esc 取消。";
+    PREV => "Prev", "前へ", "上一步";
+    PREVIEW_UNAVAILABLE => "Preview unavailable", "プレビュー不可", "无法预览";
+    PREVIOUS_PAGE => "Previous page", "前のページ", "上一页";
+    PRICE => "Price", "価格", "价格";
+    PROFILE => "Profile", "プロフィール", "个人资料";
+    PROFILE_CHANGED_ON_DISK_REOPEN => "Profile changed on disk. Reopen the game first.", "設定ファイルが変更されました。再起動してください。", "配置文件已更改，请重新启动游戏。";
+    QUESTS => "Quests", "クエスト", "任务";
+    QUIT => "Quit", "終了", "退出";
+    QUIT_GAME => "Quit game", "ゲームを終了", "退出游戏";
+    QUIT_GAME_PROMPT => "Quit game?", "ゲームを終了しますか？", "要退出游戏吗？";
+    QUIT_WITHOUT_SAVING => "Quit without saving", "セーブせず終了", "不保存并退出";
+    RANKINGS => "Rankings", "ランキング", "排名";
+    READING_SAVE_FILES => "Reading save files…", "セーブデータを確認中…", "正在检查存档…";
+    READING => "Reading…", "読み込み中…", "读取中…";
+    RECEIVED_CARDS => "Received cards", "受信カード", "收到的卡片";
+    RECOMMENDED => "Recommended", "おすすめ", "推荐";
+    RECORDS => "Records", "記録", "记录";
+    REGISTER => "Register", "登録", "登记";
+    RELICS => "Relics", "遺物", "遗物";
+    REMAINING => "Remaining", "残り", "剩余";
+    RESERVED_KEY => "Reserved key", "使用できないキーです", "此键已被系统占用";
+    RESET => "Reset", "リセット", "重置";
+    RESET_BINDINGS => "Reset bindings", "割り当てを初期化", "重置按键";
+    RESOLUTION => "Resolution", "解像度", "分辨率";
+    RESTART_GAME => "Restart game", "ゲームを再起動", "重启游戏";
+    RESTART_GAME_TO_APPLY => "Restart game to apply", "再起動して適用", "重启游戏后生效";
+    RESTART_GAME_PROMPT => "Restart game?", "ゲームを再起動しますか？", "要重启游戏吗？";
+    RESTART_WITHOUT_SAVING => "Restart without saving", "セーブせず再起動", "不保存并重启";
+    RESTARTING_DISCARDS_UNSAVED_PROGRESS => "Restarting discards unsaved progress.", "再起動すると未保存の進行状況が失われます。", "重启会丢失尚未保存的进度。";
+    RESTORE_AND_RESTART => "Restore and restart", "復元して再起動", "恢复并重启";
+    RESTORE_BACKUP_PROMPT => "Restore backup?", "バックアップを復元しますか？", "要恢复备份吗？";
+    RESULTS => "Results", "戦闘結果", "战斗结算";
+    RESUME => "Resume", "再開", "继续游戏";
+    RESUME_TO_FINISH_FILE_ACCESS => "Resume to finish file access before quitting.", "再開してファイル操作の完了を待ってから終了してください。", "请先继续游戏，等待文件读写完成后再退出。";
+    RETRY_PROFILE => "Retry profile", "設定を再読み込み", "重新加载配置";
+    RETURN => "Return", "Enter", "回车";
+    REVIEW_PACKAGES => "Review packages", "パッケージを確認", "检查模组";
+    RIGHT => "Right", "右", "右";
+    RUN_SEARCH => "Run search", "検索開始", "开始搜索";
+    SE_VOLUME => "SE Volume", "効果音", "音效音量";
+    SKILL => "SKILL", "スキル", "技能";
+    SMT_IV_SAVE_BONUSES_REQUIRE => "SMT IV save bonuses require the original 3DS transfer.", "前作の引き継ぎ特典には3DS本体での転送が必要です。", "前作存档奖励需要通过原版 3DS 转移数据。";
+    STATUS => "STATUS", "ステータス", "状态";
+    SAVE => "Save", "セーブ", "保存";
+    SAVE_BACKUPS => "Save backups", "セーブデータのバックアップ", "存档备份";
+    SAVED_FILES_BACKED_UP => "Saved files backed up", "バックアップしました", "已备份存档";
+    SAVES_MADE_WITH_MODS_MAY => "Saves made with mods may require the same packages.", "MOD使用時のセーブデータには同じ構成が必要な場合があります。", "使用模组时保存的存档可能需要相同的模组。";
+    SCOUT => "Scout", "スカウト", "招募";
+    SELECT => "Select", "選択", "选择";
+    SELECT_A_DATE_TO_RESTORE => "Select a date to restore all saved slots and extra data.", "全スロットと追加データを復元する日時を選んでください。", "选择备份日期以恢复所有存档及扩展数据。";
+    SELECT_SKILL_TO_FORGET => "Select skill to forget", "忘れるスキルを選択", "选择要遗忘的技能";
+    SELL => "Sell", "売却", "出售";
+    SET_MAIN => "Set main", "メインに設定", "设为主要任务";
+    SHARE => "Share", "共有", "分享";
+    SHOOT => "Shoot", "銃撃", "射击";
+    SKILL_LABEL => "Skill", "スキル", "技能";
+    SKILL_ORDER => "Skill order", "スキル順", "技能顺序";
+    SKILLS => "Skills", "スキル", "技能";
+    SKIP => "Skip", "スキップ", "跳过";
+    SKIPPED => "Skipped", "無効", "已跳过";
+    SORT => "Sort", "並べ替え", "排序";
+    SOUND => "Sound", "サウンド", "声音";
+    SPACE => "Space", "スペース", "空格";
+    SPECIAL => "Special", "特殊", "特殊";
+    SPECIAL_FUSION => "Special fusion", "特殊合体", "特殊合体";
+    SPECIFY_ONE_INPUT_RECORDING => "Specify one input recording", "入力記録を一つ指定してください", "请选择一份输入记录";
+    SQUARE => "Square", "四角", "方框";
+    ST => "St", "力", "力";
+    START => "Start", "スタート", "开始";
+    START_WITHOUT_MODS => "Start without mods", "MODなしで起動", "禁用模组启动";
+    STATUS_LABEL => "Status", "ステータス", "状态";
+    STATUS_AILMENT => "Status Ailment", "状態異常", "异常状态";
+    STOCK => "Stock", "ストック", "后备";
+    STREETPASS => "StreetPass", "すれちがい通信", "擦肩通信";
+    STREETPASS_SETTINGS => "StreetPass settings", "すれちがい通信設定", "擦肩通信设置";
+    STRENGTHEN => "Strengthen", "強化", "强化";
+    SUMMON => "Summon", "召喚", "召唤";
+    SWAP => "Swap", "入れ替え", "交换";
+    SWITCH => "Switch", "切り替え", "切换";
+    SYSTEM => "System", "システム", "系统";
+    TALK => "TALK", "会話", "交谈";
+    TARGET => "TARGET", "対象", "目标";
+    TALK_LABEL => "Talk", "会話", "交谈";
+    TAP_RAPIDLY => "Tap rapidly", "連打", "连按";
+    THANKS => "Thanks", "お礼", "谢礼";
+    THE_NINTENDO_3DS_SHOP_IS => "The Nintendo 3DS shop is unavailable in this port.", "この移植版ではニンテンドー3DSのショップを利用できません。", "移植版无法使用 Nintendo 3DS 商店。";
+    THE_BASE_GAME_IS_PLAYABLE_OFFLINE => "The base game is playable offline.", "本編はオフラインでプレイできます。", "本篇可以离线游玩。";
+    THERE_IS_NO_SAVED_GAME_IN_THIS_SLOT => "There is no saved game in this slot.", "このスロットにセーブデータはありません。", "该位置没有存档。";
+    THIS_PORT_CANNOT_READ_A => "This port cannot read a second Game Card.", "この移植版では別のゲームカードを読み込めません。", "移植版无法读取另一张游戏卡。";
+    THIS_SAVE_FILE_IS_UNAVAILABLE => "This save file is unavailable.", "このセーブデータは使用できません。", "此存档不可用。";
+    THIS_SESSION => "This session", "今回のみ", "仅本次";
+    TITLE => "Title", "タイトル", "标题";
+    TOGGLE_PACKAGE => "Toggle package", "有効／無効", "切换模组";
+    TOKYO => "Tokyo", "東京", "东京";
+    TRADE => "Trade", "交換", "交易";
+    TRIANGLE => "Triangle", "三角", "三角";
+    TUTORIALS => "Tutorials", "チュートリアル", "教程";
+    UNAVAILABLE => "Unavailable", "利用不可", "不可用";
+    UNAVAILABLE_DURING_FILE_ACCESS_OR => "Unavailable during file access or replay", "ファイル操作中とリプレイ中は使用できません", "文件读写或回放期间不可用";
+    UNAVAILABLE_DURING_REPLAY => "Unavailable during replay", "リプレイ中は使用できません", "回放期间不可用";
+    UNKNOWN_DATE => "Unknown date", "日時不明", "日期未知";
+    UNSAVED_PROGRESS_WILL_BE_LOST => "Unsaved progress will be lost.", "未保存の進行状況が失われます。", "尚未保存的进度将会丢失。";
+    UNSAVED_PROGRESS_WILL_BE_LOST_LABEL => "Unsaved progress will be lost. Current files will be backed up.", "未保存の進行状況は失われます。現在のデータはバックアップされます。", "尚未保存的进度将会丢失。当前存档将自动备份。";
+    UP => "Up", "上", "上";
+    USE_SKILLS => "Use skills", "スキル使用", "使用技能";
+    USER => "User", "使用者", "使用者";
+    VIEW => "View", "表示", "查看";
+    VOICE => "Voice", "ボイス", "语音";
+    VOICE_VOLUME => "Voice Volume", "ボイス音量", "语音音量";
+    WAIT_UNTIL_FILE_ACCESS_FINISHES => "Wait until file access finishes", "ファイル操作が終わるまでお待ちください", "请等待文件读写完成";
+    WEAKEN => "Weaken", "弱体", "弱化";
+    WEAPON => "Weapon", "武器", "武器";
+    ZOOM => "Zoom", "ズーム", "缩放";
+    BRIEF => "Brief", "概要", "概要";
+    AREA => "Area", "エリア", "区域";
+    COMBINE => "Combine", "合体", "合体";
+    PWR => "Pwr", "威力", "威力";
+    CHOOSE_A_JAPANESE_DONOR_FILE_FIRST => "Choose a Japanese donor file first", "日本版ゲームファイルを選択してください", "请先选择日版游戏文件";
+    EXPECTED_A_DECRYPTED_JAPANESE_BASE => "Expected a decrypted Japanese base game (CTR-P-BG4J)", "復号済みの日本版本編（CTR-P-BG4J）が必要です", "需要已解密的日版游戏本篇（CTR-P-BG4J）";
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn locale_fallback_preserves_guest_names_and_old_overrides(){
+        for (locale,value) in [("zh-Hans","返回"),("zh","返回"),("ja-JP","戻る"),("de","Back")]{
+            let catalog=Catalog::new(locale,Default::default());
+            assert_eq!(catalog.get(BACK),value);
+            assert_eq!(catalog.get("Back"),"Back");
+            assert_eq!(catalog.get(&format!("{BACK} 3")),format!("{value} 3"));
+            assert_eq!(catalog.values.len(),MESSAGES.len());
+            for m in MESSAGES {
+                assert!(!m.en.is_empty()&&!m.ja.is_empty()&&!m.zh.is_empty());
+            }
+        }
+        let old=Catalog::new("ja",HashMap::from([("Load Game".into(),"Continue".into())]));
+        assert_eq!(old.get(LOAD_GAME),"Continue");
+    }
+}

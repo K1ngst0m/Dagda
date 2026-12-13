@@ -17,18 +17,18 @@ impl Ui {
         let height = layout.per_column as i32 * h;
         let split = layout.columns == 2;
         let title = match m.page {
-            Tab::Languages => "Languages",
-            Tab::Main => "PC settings",
-            Tab::Keys => "Keyboard",
-            Tab::Buttons => "Controller",
-            Tab::ModFailure => "Could not load mods",
-            Tab::Mods if m.mods.failure().is_some() => "Packages for next launch",
-            Tab::Mods => "Mod profile",
-            Tab::ApplyMods => "Apply mods?",
-            Tab::Restart => "Restart game?",
-            Tab::Backups => "Save backups",
-            Tab::Restore => "Restore backup?",
-            Tab::Quit => "Quit game?",
+            Tab::Languages => crate::i18n::LANGUAGES,
+            Tab::Main => crate::i18n::PC_SETTINGS,
+            Tab::Keys => crate::i18n::KEYBOARD,
+            Tab::Buttons => crate::i18n::CONTROLLER,
+            Tab::ModFailure => crate::i18n::COULD_NOT_LOAD_MODS,
+            Tab::Mods if m.mods.failure().is_some() => crate::i18n::PACKAGES_FOR_NEXT_LAUNCH,
+            Tab::Mods => crate::i18n::MOD_PROFILE,
+            Tab::ApplyMods => crate::i18n::APPLY_MODS_PROMPT,
+            Tab::Restart => crate::i18n::RESTART_GAME_PROMPT,
+            Tab::Backups => crate::i18n::SAVE_BACKUPS,
+            Tab::Restore => crate::i18n::RESTORE_BACKUP_PROMPT,
+            Tab::Quit => crate::i18n::QUIT_GAME_PROMPT,
         };
         let preview_height = match m.page {
             Tab::Restore => 276,
@@ -57,13 +57,11 @@ impl Ui {
         );
         if m.page == Tab::ModFailure {
             let error = m.mods.failure().unwrap_or_default();
-            for (i, line) in error
+            let lines = error
                 .lines()
-                .filter(|s| !s.trim().is_empty())
-                .take(3)
-                .enumerate()
-            {
-                let text: String = line.chars().take(84).collect();
+                .map(|s| crate::i18n::binding(s).to_owned())
+                .collect::<Vec<_>>();
+            for (i, text) in self.wrap(&lines, 22., true, w - 48, 3).iter().enumerate() {
                 self.label(
                     layout.x + 24,
                     title_y + 16 + i as i32 * 28,
@@ -145,9 +143,9 @@ impl Ui {
                         }
                     }
                     let label = if matches!(file, Preview::Empty) {
-                        "Empty"
+                        crate::i18n::EMPTY
                     } else {
-                        "Preview unavailable"
+                        crate::i18n::PREVIEW_UNAVAILABLE
                     };
                     self.label(left + 72, top + 33, 22., MUTED, true, label, w - 90);
                 }
@@ -158,7 +156,7 @@ impl Ui {
                     w,
                     25.,
                     0xff7052,
-                    "Backup is missing or damaged",
+                    crate::i18n::BACKUP_IS_MISSING_OR_DAMAGED,
                 );
             }
         }
@@ -189,13 +187,18 @@ impl Ui {
             // those gameplay actions have been rebound to other buttons.
             use sdl3::gamepad::Button::{East, LeftStick, South};
             let controls: &[(sdl3::gamepad::Button, &str)] = match m.page {
-                _ if m.listening => &[(LeftStick, "Cancel")],
-                Tab::Main if m.row == 2 => &[(South, "Mute"), (East, "Back")],
+                _ if m.listening => &[(LeftStick, crate::i18n::CANCEL)],
+                Tab::Main if m.row == 2 => &[(South, crate::i18n::MUTE), (East, crate::i18n::BACK)],
                 Tab::Main if (3..=5).contains(&m.row) => &[],
-                Tab::Main | Tab::Keys | Tab::Buttons => {
-                    &[(South, "Select"), (East, "Back"), (LeftStick, "Resume")]
-                }
-                Tab::Mods if m.mods.editable() => &[(South, "Select"), (East, "Discard changes")],
+                Tab::Main | Tab::Keys | Tab::Buttons => &[
+                    (South, crate::i18n::SELECT),
+                    (East, crate::i18n::BACK),
+                    (LeftStick, crate::i18n::RESUME),
+                ],
+                Tab::Mods if m.mods.editable() => &[
+                    (South, crate::i18n::SELECT),
+                    (East, crate::i18n::DISCARD_CHANGES),
+                ],
                 _ => &[],
             };
             if !controls.is_empty() {
@@ -211,14 +214,20 @@ impl Ui {
         }
         if !m.pad_prompts && m.notice.is_empty() && !m.listening {
             let keys: &[(&str, &str)] = match m.page {
-                Tab::Main if m.row == 2 => &[("Left / Right", "Adjust"), ("Enter", "Mute")],
+                Tab::Main if m.row == 2 => &[
+                    (crate::i18n::LEFT_RIGHT, crate::i18n::ADJUST),
+                    (crate::i18n::ENTER, crate::i18n::MUTE),
+                ],
                 Tab::Main if (3..=5).contains(&m.row) => &[],
-                Tab::Main | Tab::Keys | Tab::Buttons => {
-                    &[("Enter", "Select"), ("Esc", "Back"), ("F1", "Resume")]
-                }
-                Tab::Mods if m.mods.editable() && rows.len() > 1 => {
-                    &[("Enter", "Toggle package"), ("Esc", "Discard changes")]
-                }
+                Tab::Main | Tab::Keys | Tab::Buttons => &[
+                    (crate::i18n::ENTER, crate::i18n::SELECT),
+                    ("Esc", crate::i18n::BACK),
+                    ("F1", crate::i18n::RESUME),
+                ],
+                Tab::Mods if m.mods.editable() && rows.len() > 1 => &[
+                    (crate::i18n::ENTER, crate::i18n::TOGGLE_PACKAGE),
+                    ("Esc", crate::i18n::DISCARD_CHANGES),
+                ],
                 _ => &[],
             };
             if !keys.is_empty() {
@@ -239,29 +248,29 @@ impl Ui {
         let hint = if !m.notice.is_empty() {
             &m.notice
         } else if m.listening {
-            "Press a key or button. Esc cancels."
+            crate::i18n::PRESS_A_KEY_OR_BUTTON_ESC_CANCELS
         } else if m.page == Tab::Main && (3..=5).contains(&m.row) {
-            "Restart game to apply"
+            crate::i18n::RESTART_GAME_TO_APPLY
         } else if m.page == Tab::Main && m.row == 2 {
-            "Left / Right   Adjust       Enter   Mute"
+            crate::i18n::LEFT_RIGHT_ADJUST_ENTER_MUTE
         } else if m.page == Tab::ModFailure {
-            "Saves made with mods may require the same packages."
+            crate::i18n::SAVES_MADE_WITH_MODS_MAY
         } else if m.page == Tab::Mods && m.mods.failure().is_some() && !m.mods.editable() {
-            "Fix the profile on disk and restart."
+            crate::i18n::FIX_THE_PROFILE_ON_DISK_AND_RESTART
         } else if m.page == Tab::Mods && rows.len() == 1 {
-            "Load a profile.toml with packages to manage them here."
+            crate::i18n::LOAD_A_PROFILE_TOML_WITH
         } else if m.page == Tab::Mods {
-            "Enter   Toggle package        Esc   Discard changes"
+            crate::i18n::ENTER_TOGGLE_PACKAGE_ESC_DISCARD
         } else if m.page == Tab::ApplyMods {
-            "Restarting discards unsaved progress."
+            crate::i18n::RESTARTING_DISCARDS_UNSAVED_PROGRESS
         } else if m.page == Tab::Backups {
-            "Select a date to restore all saved slots and extra data."
+            crate::i18n::SELECT_A_DATE_TO_RESTORE
         } else if m.page == Tab::Restore {
-            "Unsaved progress will be lost. Current files will be backed up."
+            crate::i18n::UNSAVED_PROGRESS_WILL_BE_LOST_LABEL
         } else if matches!(m.page, Tab::Quit | Tab::Restart | Tab::Languages) {
-            "Unsaved progress will be lost."
+            crate::i18n::UNSAVED_PROGRESS_WILL_BE_LOST
         } else {
-            "Enter   Select        Esc   Back        F1   Resume"
+            crate::i18n::ENTER_SELECT_ESC_BACK_F1_RESUME
         };
         self.center(306, y + height + 49, 665, 22., PALE, hint);
     }

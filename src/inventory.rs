@@ -116,7 +116,7 @@ pub fn item(m: &Memory, id: u16) -> Option<Entry> {
     let icon = category_icon(kind, &r);
     let detail = if (2..=8).contains(&kind) {
         if matches!(kind, 2 | 3 | 8) {
-            format!("Pwr {}    ×{}", half(&r, 36), qty)
+            format!("{} {}    ×{}", crate::i18n::PWR, half(&r, 36), qty)
         } else {
             format!(
                 "HP {}  MP {}  ×{}",
@@ -628,7 +628,7 @@ pub fn sort_menu(m: &Memory) -> Option<List> {
     }
     Some(List {
         mode: 106,
-        heading: "Sort".into(),
+        heading: crate::i18n::SORT.into(),
         row: row as u8,
         start: start as u16,
         total: n as u16,

@@ -38,7 +38,7 @@ pub fn analysis_tab(m: &Memory) -> Option<crate::inventory::List> {
     if tab == 2 {
         return Some(crate::database::grid(
             crate::database::SKILLS,
-            "Skills",
+            crate::i18n::SKILLS,
             0,
             0,
             0,
@@ -53,11 +53,11 @@ pub fn analysis_tab(m: &Memory) -> Option<crate::inventory::List> {
     if matches!(field, 14 | 16) || (field == 7 && !known_enemy(m, id).unwrap_or(false)) {
         use crate::database::{grid, profile, SKILLS};
         let mut list = if tab == 5 {
-            profile(m, key as u16, "Profile", 0, 0)
+            profile(m, key as u16, crate::i18n::PROFILE, 0, 0)
         } else {
             let total = m.plain_read32(status.checked_add(0x608)?)?.clamp(1, 8);
             let row = m.plain_read32(status.checked_add(0x60c)?)?.min(total - 1);
-            grid(SKILLS, "Skills", total, 0, row)
+            grid(SKILLS, crate::i18n::SKILLS, total, 0, row)
         };
         list.entries = (0..list.total)
             .map(|_| crate::inventory::Entry {
@@ -127,7 +127,7 @@ pub fn skill_name(m: &Memory, id: u16) -> String {
         .map(|bytes| text(&m.text_codec, &bytes[(p & 3) as usize..]))
         .unwrap_or_default();
     if s.is_empty() {
-        format!("Skill {id}")
+        format!("{} {id}", crate::i18n::SKILL)
     } else {
         s
     }
@@ -442,9 +442,9 @@ impl Battle {
         let skills = || {
             let raw = words::<16>(m, ptr.checked_add(0x3c44 + 16 * actor as u32)?)?;
             let (gun, ids) = command_skills(&raw, skill_count, actor == 0)?;
-            let mut rows = vec!["Attack".to_owned()];
+            let mut rows = vec![crate::i18n::ATTACK.to_owned()];
             if gun {
-                rows.push("Shoot".into());
+                rows.push(crate::i18n::SHOOT.into());
             }
             rows.extend(ids.iter().map(|&id| skill_name(m, id)));
             Some((rows, ids, gun))
@@ -454,8 +454,20 @@ impl Battle {
                 let count = word(list, 0x38);
                 b.row = word(list, 0x48) as u8;
                 let entries: &[&str] = match (actor, count) {
-                    (0, 6) => &["Skill", "Item", "Talk", "Swap", "Flee", "Next"],
-                    (_, 4) => &["Skill", "Swap", "Flee", "Next"],
+                    (0, 6) => &[
+                        crate::i18n::SKILL_LABEL,
+                        crate::i18n::ITEM_LABEL,
+                        crate::i18n::TALK_LABEL,
+                        crate::i18n::SWAP,
+                        crate::i18n::FLEE,
+                        crate::i18n::NEXT,
+                    ],
+                    (_, 4) => &[
+                        crate::i18n::SKILL_LABEL,
+                        crate::i18n::SWAP,
+                        crate::i18n::FLEE,
+                        crate::i18n::NEXT,
+                    ],
                     _ => &[],
                 };
                 b.rows = entries.iter().map(|s| s.to_string()).collect();
@@ -527,7 +539,11 @@ impl Battle {
                 let g = &cmd[0x378..];
                 b.row = word(g, 0x20) as u8;
                 let unlocked = m.plain_read32(root.checked_add(0x2d6c)?)?;
-                for (bit, label) in [(14, "Scout"), (18, "Fundraise"), (19, "Trade")] {
+                for (bit, label) in [
+                    (14, crate::i18n::SCOUT),
+                    (18, crate::i18n::FUNDRAISE),
+                    (19, crate::i18n::TRADE),
+                ] {
                     if unlocked & (1 << bit) != 0 {
                         b.rows.push(label.into());
                     }
@@ -548,7 +564,7 @@ impl Battle {
                     .iter()
                     .map(|u| {
                         u.as_ref()
-                            .map_or_else(|| "Empty".to_string(), |u| u.name.clone())
+                            .map_or_else(|| crate::i18n::EMPTY.to_string(), |u| u.name.clone())
                     })
                     .collect();
             }

@@ -42,7 +42,7 @@ impl Legends {
                 | Type::NintendoSwitchJoyconRight
         );
         if let Some(i) = FACE.iter().position(|b| *b == button) {
-            return format!("{:?}", self.0[i]);
+            return crate::i18n::binding(&format!("{:?}", self.0[i])).to_owned();
         }
         match button {
             Button::LeftStick if sony => "L3",
@@ -55,20 +55,20 @@ impl Legends {
             Button::RightShoulder if nintendo => "R",
             Button::LeftShoulder => "LB",
             Button::RightShoulder => "RB",
-            Button::Start if matches!(self.1, Type::PS4 | Type::PS5) => "Options",
-            Button::Back if self.1 == Type::PS5 => "Create",
-            Button::Back if self.1 == Type::PS4 => "Share",
-            Button::Back if self.1 == Type::PS3 => "Select",
-            Button::Start if self.1 == Type::XboxOne => "Menu",
-            Button::Back if self.1 == Type::XboxOne => "View",
+            Button::Start if matches!(self.1, Type::PS4 | Type::PS5) => crate::i18n::OPTIONS,
+            Button::Back if self.1 == Type::PS5 => crate::i18n::CREATE,
+            Button::Back if self.1 == Type::PS4 => crate::i18n::SHARE,
+            Button::Back if self.1 == Type::PS3 => crate::i18n::SELECT,
+            Button::Start if self.1 == Type::XboxOne => crate::i18n::MENU,
+            Button::Back if self.1 == Type::XboxOne => crate::i18n::VIEW,
             Button::Start if nintendo => "+",
             Button::Back if nintendo => "−",
-            Button::Start => "Start",
-            Button::Back => "Back",
-            Button::DPadUp => "Up",
-            Button::DPadDown => "Down",
-            Button::DPadLeft => "Left",
-            Button::DPadRight => "Right",
+            Button::Start => crate::i18n::START,
+            Button::Back => crate::i18n::BACK,
+            Button::DPadUp => crate::i18n::UP,
+            Button::DPadDown => crate::i18n::DOWN,
+            Button::DPadLeft => crate::i18n::LEFT,
+            Button::DPadRight => crate::i18n::RIGHT,
             _ => return button.string(),
         }
         .to_owned()
@@ -84,7 +84,16 @@ pub fn check_labels(
 ) -> crate::Result<()> {
     for (ty, faces, shoulder) in [
         (Type::XboxOne, ["A", "B", "X", "Y"], "LB"),
-        (Type::PS5, ["Cross", "Circle", "Square", "Triangle"], "L1"),
+        (
+            Type::PS5,
+            [
+                crate::i18n::CROSS,
+                crate::i18n::CIRCLE,
+                crate::i18n::SQUARE,
+                crate::i18n::TRIANGLE,
+            ],
+            "L1",
+        ),
         (Type::NintendoSwitchPro, ["B", "A", "Y", "X"], "L"),
     ] {
         let legends = Legends::from_labels(ty, |b| hub.button_label_for_gamepad_type(ty, b));

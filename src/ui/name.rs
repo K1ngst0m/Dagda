@@ -8,7 +8,7 @@ impl Ui {
             return;
         }
         self.panel(132, 303, 1016, 405);
-        self.label(168, 340, 26., AQUA, true, "Entry", 160);
+        self.label(168, 340, 26., AQUA, true, crate::i18n::ENTRY, 160);
         self.center(412, 341, 470, 30., LIGHT, &form.current);
         self.label(
             969,
@@ -40,6 +40,14 @@ impl Ui {
                 key,
             );
         }
-        self.label(164, 674, 23., PALE, true, "Backspace   Delete", 240);
+        self.label(
+            164,
+            674,
+            23.,
+            PALE,
+            true,
+            crate::i18n::BACKSPACE_DELETE,
+            240,
+        );
     }
 }

@@ -70,7 +70,7 @@ fn skills(
     for i in start as usize..(n + usize::from(editing)).min(start as usize + 10) {
         if i == n {
             entries.push(Entry {
-                name: "End".into(),
+                name: crate::i18n::END.into(),
                 ..Default::default()
             });
             continue;
@@ -92,9 +92,9 @@ fn skills(
     Some(List {
         mode: if editing { PARENTS } else { PREVIEW },
         heading: if editing {
-            "Parent skills"
+            crate::i18n::PARENT_SKILLS
         } else {
-            "Fusion skills"
+            crate::i18n::FUSION_SKILLS
         }
         .into(),
         row: row as u8,
@@ -345,7 +345,7 @@ fn inspect(m: &Memory, special: bool) -> Option<List> {
     let masked =
         special && !registered(m, id)? && missing_material(m, id, &crate::menu::roster(m))?;
     match m.plain_read32(status + 0x518)? {
-        0x18 if masked => Some(crate::database::profile(m, id, "Profile", 0, 0)),
+        0x18 if masked => Some(crate::database::profile(m, id, crate::i18n::PROFILE, 0, 0)),
         0x18 => crate::database::status_tab(m, status, 5),
         3 => {
             let mut l = crate::database::status_tab(m, status, 3)?;
@@ -468,12 +468,24 @@ pub fn list(m: &Memory) -> Option<List> {
                 let new = !registered(m, id)?;
                 let hidden = special && new && missing_material(m, id, &stock)?;
                 entries.push(card(m, id, None, hidden)?);
-                labels.push(if new { "NEW".into() } else { String::new() });
+                labels.push(if new {
+                    crate::i18n::NEW.into()
+                } else {
+                    String::new()
+                });
             }
-            let name = if special { "Special fusion" } else { "Results" };
+            let name = if special {
+                crate::i18n::SPECIAL_FUSION
+            } else {
+                crate::i18n::RESULTS
+            };
             Some(List {
                 mode: if compact { COMPACT } else { 108 },
-                heading: format!("{name}     Fusion limit    Lv. {}", limit(m)?),
+                heading: format!(
+                    "{name}     {}    Lv. {}",
+                    crate::i18n::FUSION_LIMIT,
+                    limit(m)?
+                ),
                 row: (pos - start) as u8,
                 start: start as u16,
                 total: n as u16,
@@ -505,7 +517,7 @@ pub fn list(m: &Memory) -> Option<List> {
             }
             Some(List {
                 mode: 109,
-                heading: format!("Combine   /   {heading}"),
+                heading: format!("{}   /   {heading}", crate::i18n::COMBINE),
                 row: row as u8,
                 start: start as u16,
                 total: total as u16,
@@ -574,10 +586,10 @@ pub fn grid(mode: u8, count: u8) -> (i32, i32, i32, i32, u8) {
 }
 use zakuro_core::services::hid::PadState as Pad;
 pub const SHORTCUTS: [(Pad, &str); 4] = [
-    (Pad::L, "Profile"),
-    (Pad::R, "Skill"),
-    (Pad::Y, "Zoom"),
-    (Pad::X, "Sort"),
+    (Pad::L, crate::i18n::PROFILE),
+    (Pad::R, crate::i18n::SKILL_LABEL),
+    (Pad::Y, crate::i18n::ZOOM),
+    (Pad::X, crate::i18n::SORT),
 ];
 impl Selection {
     pub fn mode(&self) -> u8 {

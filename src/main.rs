@@ -10,6 +10,7 @@ mod engine;
 mod film;
 mod fusion;
 mod game;
+mod i18n;
 mod inventory;
 mod journal;
 mod look;
@@ -361,6 +362,7 @@ fn play(options: &mut Options) -> Result<Option<(preferences::Restart, preferenc
             &active.ui,
             options.safe_mode,
             &system.memory.text_codec,
+            &options.prefs.ui_locale,
         )?)
     } else {
         None

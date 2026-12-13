@@ -52,7 +52,7 @@ pub fn partners(m: &Memory) -> Option<List> {
         });
     }
     Some(List {
-        heading: "Partner".into(),
+        heading: crate::i18n::PARTNER.into(),
         mode: PARTNER,
         main_partner: u8::try_from(word(&menu, 0x328))
             .ok()
@@ -130,9 +130,13 @@ pub fn apps(m: &Memory) -> Option<List> {
             .unwrap_or_default()
             & (1 << ((16 + id as u32) % 32))
             != 0;
-        let mark = if new_flag { "NEW   " } else { "" };
+        let mark = if new_flag {
+            format!("{}   ", crate::i18n::NEW)
+        } else {
+            String::new()
+        };
         let detail = if owned {
-            "Bought".to_owned()
+            crate::i18n::BOUGHT.to_owned()
         } else if !available {
             format!("{mark}???")
         } else {
@@ -169,7 +173,7 @@ pub fn apps(m: &Memory) -> Option<List> {
         }
     }
     Some(List {
-        heading: format!("Hunter Apps    {points} AP"),
+        heading: format!("{}    {points} AP", crate::i18n::HUNTER_APPS),
         mode: APP,
         entries,
         row: row as u8,

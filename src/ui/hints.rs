@@ -58,7 +58,7 @@ impl Ui {
         if w < 36 {
             return;
         }
-        let width = (key.chars().count() as i32 * 12 + 14).clamp(31, (w * 5 / 11).max(31));
+        let width = (self.pixels(key, 21.) + 14).clamp(31, (w * 5 / 11).max(31));
         self.key_back(x, y, w, active);
         let ink = if active { 0xffffff } else { 0x828791 };
         self.keycap(x + 5, y - 25, width, 32, key, ink);
@@ -101,7 +101,7 @@ impl Ui {
         let mut left = x + 5;
         for key in keys {
             let name = self.binding(key);
-            let width = (name.chars().count() as i32 * 12 + 14).clamp(31, 64);
+            let width = (self.pixels(&name, 21.) + 14).clamp(31, 64);
             self.keycap(left, y - 25, width, 32, &name, 0xffffff);
             left += width + 6;
         }
@@ -170,8 +170,8 @@ impl Ui {
 }
 fn key_name(k: Key) -> &'static str {
     match k {
-        Key::Return => "Enter",
+        Key::Return => crate::i18n::ENTER,
         Key::Escape => "Esc",
-        _ => k.name(),
+        _ => crate::i18n::binding(k.name()),
     }
 }
