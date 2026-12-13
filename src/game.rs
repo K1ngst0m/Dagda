@@ -72,6 +72,7 @@ pub struct View {
     pub confirming: bool,
     pub choice: Option<u8>,
     pub partner_level: bool,
+    pub price_visible: bool,
     pub ready: bool,
     pub shortcuts: u16,
     pub mode: u8,
@@ -494,7 +495,7 @@ impl Game {
         }
         changed |= stats != self.stats;
         self.stats = stats;
-        let choices = crate::menu::choices(mem);
+        let mut choices = crate::menu::choices(mem);
         // DDS is still under the Camp controller while the game explains
         // the offline service. Let its message window own the action bar.
         let dds = next.page == Page::Camp
@@ -518,17 +519,22 @@ impl Game {
             || difficulty_message
             || file_message
             || dds)
-            && choices.is_none()
+            && !choices.as_ref().is_some_and(|choice| choice.interactive)
         {
             if let Some(mask) = crate::dialogue::read(mem)
                 .filter(|&mask| next.page != Page::Battle || mask == crate::dialogue::TUTORIAL)
             {
+                // The script can stage the answers before the player
+                // advances the line. Keep Next clickable until the guest
+                // changes the action bar or activates the choice cursor.
+                choices = None;
                 next.mode = if next.page == Page::Battle {
                     crate::dialogue::BATTLE_TUTORIAL
                 } else {
                     mask
                 };
                 next.page = Page::Dialogue;
+                next.price_visible = matches!(mask, 13..=15) && crate::dialogue::price_visible(mem);
                 next.row = 0;
                 next.ready = true;
                 next.count = crate::dialogue::actions(mask).count() as u8;

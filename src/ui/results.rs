@@ -42,7 +42,6 @@ impl Ui {
         view: crate::game::View,
         hover: Option<u8>,
     ) {
-        let mask = view.mode;
         match summary {
             Summary::Points(total) => {
                 self.panel(728, 283, 422, 69);
@@ -195,11 +194,11 @@ impl Ui {
                 }
                 self.learnable(x, bottom, w, &list.learnable);
                 self.floating_help(x - 11, bottom + 56, w + 22, &list.help);
-                self.dialogue(mask, None);
+                self.dialogue(view, None);
                 return;
             }
         }
-        self.dialogue(mask, hover);
+        self.dialogue(view, hover);
     }
 }
 impl Ui {

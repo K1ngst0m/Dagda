@@ -1004,7 +1004,7 @@ impl Ui {
                     if game.view.mode == crate::dialogue::BATTLE_TUTORIAL {
                         self.tutorial_party(game);
                     }
-                    self.dialogue(game.view.mode, hover)
+                    self.dialogue(game.view, hover)
                 }
             }
             Page::List if game.choices.is_none() => self.inventory(game, hover),

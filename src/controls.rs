@@ -238,8 +238,9 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
     }
     if view.page == Page::Level && view.choice.is_none() {
         use crate::dialogue::*;
-        let pos = x - left(view.mode) as f32;
-        let dy = y - top(view.mode) as f32;
+        let (l, t) = origin(view);
+        let pos = x - l as f32;
+        let dy = y - t as f32;
         if (0.0..49.0).contains(&dy) && pos >= 0. {
             return actions(view.mode)
                 .nth((pos / width(view.mode) as f32) as usize)
@@ -255,8 +256,9 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
     }
     if view.page == Page::Dialogue && view.choice.is_none() {
         use crate::dialogue::*;
-        let pos = x - left(view.mode) as f32;
-        let y = y - top(view.mode) as f32;
+        let (l, t) = origin(view);
+        let pos = x - l as f32;
+        let y = y - t as f32;
         if (0.0..49.0).contains(&y)
             && pos >= 0.
             && pos < width(view.mode) as f32 * view.count as f32
@@ -762,6 +764,20 @@ mod tests {
         v.choice = Some(0);
         v.count = 2;
         assert!(hit_test(v, (815., 190.)).is_none());
+    }
+    #[test]
+    fn priced_dialogue_keeps_clicks_clear_of_the_total() {
+        let view = View {
+            page: Page::Dialogue,
+            mode: 15,
+            count: 4,
+            ready: true,
+            price_visible: true,
+            ..View::default()
+        };
+        assert!(matches!(hit_test(view, (735., 90.)), Some(Intent::Row(3))));
+        assert!(hit_test(view, (1175., 30.)).is_none());
+        assert!(hit_test(view, (930., 90.)).is_none());
     }
     #[test]
     fn completing_a_file_action_drops_the_slot_hitboxes_and_mouse_pulse() {

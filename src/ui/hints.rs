@@ -116,11 +116,12 @@ impl Ui {
         }
         self.center(x + 2, y + h / 2 + 7, w - 4, 21., 0x0b1018, key);
     }
-    pub(super) fn dialogue(&mut self, mode: u8, hover: Option<u8>) {
+    pub(super) fn dialogue(&mut self, view: crate::game::View, hover: Option<u8>) {
         use crate::dialogue::*;
-        let origin = left(mode);
+        let mode = view.mode;
+        let (origin, y) = origin(view);
         let width = width(mode);
-        let y = top(mode);
+
         self.panel(origin - 9, y, actions(mode).count() as i32 * width + 16, 49);
         for (i, (key, name)) in actions(mode).enumerate() {
             let x = origin + i as i32 * width;

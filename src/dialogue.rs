@@ -1,6 +1,6 @@
 //! Read the action slots rebuilt by the message controller. In particular,
 //! narration can forbid auto-play and some transitions hide all prompts.
-use crate::game::words;
+use crate::game::{words, View};
 use zakuro_core::{memory::Memory, services::hid::PadState as Pad};
 pub const COMMANDS: [(Pad, &str); 7] = [
     (Pad::L, "Auto"),
@@ -34,6 +34,26 @@ pub fn top(mask: u8) -> i32 {
 }
 pub fn left(mask: u8) -> i32 {
     (if mask == 12 { 780 } else { 1260 }) - width(mask) * actions(mask).count() as i32
+}
+// The price persists after leaving a vendor. Use the animation state of
+// the Macca window, which lives just past the balance and delta fields.
+pub fn price_visible(m: &Memory) -> bool {
+    m.plain_read32(0x57f590)
+        .filter(|&p| p != 0)
+        .and_then(|p| m.plain_read32(p.checked_add(0x8c)?))
+        .is_some_and(|state| state & 0x00ff0000 != 0)
+}
+
+pub fn origin(view: View) -> (i32, i32) {
+    if view.price_visible {
+        // Below the association name and to the left of the two totals.
+        (
+            788 - width(view.mode) * actions(view.mode).count() as i32,
+            68,
+        )
+    } else {
+        (left(view.mode), top(view.mode))
+    }
 }
 pub fn actions(mask: u8) -> impl Iterator<Item = (Pad, &'static str)> {
     let tutorial = matches!(mask, TUTORIAL | BATTLE_TUTORIAL);
