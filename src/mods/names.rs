@@ -53,6 +53,13 @@ pub(super) fn patch(usa: &[u8], jp: &[u8]) -> Result<Vec<u8>> {
     // and the two observation decks. These are strings, never instructions.
     for (dst, src) in [
         (0x1b7bb8, 0x1b5e18),
+        (0x1ad8c0, 0x1abc10),
+        (0x1ad8e4, 0x1abc2c),
+        (0x1ad918, 0x1abc34),
+        (0x1ad940, 0x1abc5c),
+        (0x1ad950, 0x1abc64),
+        (0x1ad974, 0x1abc74),
+        (0x1ada1c, 0x1abc7c),
         (0x18d73c, 0x18c0e4),
         (0x274e40, 0x2724e8),
         (0x274e50, 0x2724f0),

@@ -222,7 +222,7 @@ impl Options {
         } else if let Some(path) = (!safe_mode).then(|| preferences::recalled(&data)).flatten() {
             path
         } else {
-            let Some(path) = preferences::select_game()? else {
+            let Some(path) = preferences::select_game(&prefs.ui_locale)? else {
                 std::process::exit(0)
             };
             engine::verify(&path).map_err(|err| {

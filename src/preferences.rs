@@ -982,11 +982,11 @@ pub fn recalled(data: &Path) -> Option<PathBuf> {
     let game = toml::from_str::<LocalGame>(&raw).ok()?.path;
     (game.is_absolute() && game.is_file() && crate::engine::verify(&game).is_ok()).then_some(game)
 }
-pub fn select_game() -> Result<Option<PathBuf>> {
+pub fn select_game(locale: &str) -> Result<Option<PathBuf>> {
     let sdl = sdl3::init()?;
     let _video = sdl.video()?;
     let mut events = sdl.event_pump()?;
-    picker(&mut events, None, false, "en")
+    picker(&mut events, None, false, locale)
 }
 pub fn picker(
     events: &mut sdl3::EventPump,
