@@ -102,8 +102,7 @@ impl Ui {
             self.outline(x, y, w, h, 2, 0x9ef4ff);
         }
     }
-    fn vitals(&mut self, x: i32, y: i32, unit: &Unit, active: bool) {
-        self.party_frame(x, y, 286, 94, active);
+    fn combat_bust(&mut self, unit: &Unit, x: i32, y: i32, size: i32) {
         // Charm multiplies the portrait by (1, 0, 1/3), leaving the
         // metal backing, turn badge and cycling status tiles unchanged.
         let tint = if unit.ailments & (1 << 11) != 0 {
@@ -111,7 +110,11 @@ impl Ui {
         } else {
             0xffffff
         };
-        self.tinted_bust(unit.portrait, x + 2, y + 2, 90, tint);
+        self.tinted_bust(unit.portrait, x, y, size, tint);
+    }
+    fn vitals(&mut self, x: i32, y: i32, unit: &Unit, active: bool) {
+        self.party_frame(x, y, 286, 94, active);
+        self.combat_bust(unit, x + 2, y + 2, 90);
         self.label(x + 100, y + 23, 23., LIGHT, true, &unit.name, 118);
         self.center(
             x + 220,
@@ -405,6 +408,72 @@ impl Ui {
             }
         }
     }
+    // The camera pans toward the chosen enemy. A vertical column
+    // can hide both the enemy and its weakness marker at the left edge.
+    // Leave the bottom name plate and the action keys clear.
+    fn target_party(&mut self, b: &crate::battle::Battle) {
+        let y = 432;
+        let mut x = 24;
+        for (i, slot) in b
+            .party
+            .iter()
+            .chain(std::iter::once(&b.partner))
+            .enumerate()
+        {
+            let Some(u) = slot else { continue };
+            let partner = i == b.party.len();
+            let active = b.party_focus() == Some(i);
+            self.metal_row(x, y, 159, 80);
+            if active {
+                self.shade(x + 2, y + 2, 155, 76, 0x02cfee, 105);
+            }
+            if partner {
+                self.partner_face(u.id, x + 3, y + 1, 37);
+            } else {
+                self.combat_bust(u, x + 3, y + 1, 37);
+                if let Some(rank) = b.order[i] {
+                    self.turn_badge(x + 2, y - 14, rank);
+                }
+            }
+            let status = !partner && u.ailments != 0;
+            if status {
+                self.condition(u, x + 132, y + 4);
+            }
+            self.label(
+                x + 43,
+                y + 24,
+                21.,
+                LIGHT,
+                true,
+                &u.name,
+                if status { 86 } else { 112 },
+            );
+            if partner {
+                self.gauge(x + 9, y + 34, 142, u, 0, 22);
+                self.label(x + 9, y + 72, 17., PALE, true, "Assist", 53);
+                for n in 0..8 {
+                    self.rect(
+                        x + 63 + n * 11,
+                        y + 60,
+                        9,
+                        13,
+                        if n < i32::from(b.assist) {
+                            CYAN
+                        } else {
+                            0x474858
+                        },
+                    );
+                }
+            } else {
+                self.gauges(x + 9, y + 34, 142, u);
+            }
+            if active {
+                self.outline(x, y, 159, 80, 3, LIGHT);
+                self.outline(x + 3, y + 3, 153, 74, 1, AQUA);
+            }
+            x += 163;
+        }
+    }
     fn horde_target(&mut self, faces: [u16; 5], x: i32, y: i32) {
         let glow = (84. * self.motion.pulse()) as u8;
         for (i, face) in faces.into_iter().enumerate() {
@@ -479,7 +548,9 @@ impl Ui {
             }
             return;
         }
-        if b.mode != 6 {
+        if b.mode == 19 && active {
+            self.target_party(b);
+        } else if b.mode != 6 {
             let mut y = 26;
             let focus = b.party_focus();
             for (i, unit) in b.party.iter().enumerate() {
