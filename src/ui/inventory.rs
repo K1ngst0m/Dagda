@@ -1,14 +1,8 @@
 use super::*;
 use zakuro_core::services::hid::PadState as Pad;
 impl Ui {
-    fn market(&mut self, list: &crate::inventory::List, hover: Option<u8>) {
+    fn market(&mut self, game: &Game, list: &crate::inventory::List, hover: Option<u8>) {
         use crate::shop;
-        let (x, y, w, h) = crate::controls::geometry(crate::game::View {
-            page: Page::List,
-            mode: list.mode,
-            ..Default::default()
-        });
-        let narrow = shop::fitting(list.mode);
         let dx = shop::shift(list.mode);
         let bar = shop::bar_top(list.mode);
         if let Some((n, max)) = list.quantity {
@@ -24,12 +18,105 @@ impl Ui {
                 &format!("×{n}  /  {max}"),
             );
             self.keycap(785 + dx, bar + 16, 51, 38, "+", key);
-        } else if list.mode != shop::APPRAISE {
-            self.panel(462 + dx, bar, 389, 70);
-            self.hint(465 + dx, bar + 43, 115, Pad::L, crate::i18n::PREV, true);
-            self.hint(580 + dx, bar + 43, 142, Pad::X, crate::i18n::SORT, true);
-            self.hint(722 + dx, bar + 43, 124, Pad::R, crate::i18n::NEXT, true);
+        } else if shop::browsing(list.mode) {
+            for (x, y, w, key, label) in crate::actions::shop_keys(game.view) {
+                self.hint(x, y + 30, w - 2, key, label, game.view.ready);
+            }
         }
+        if game.view.shop_current {
+            self.current_gear_bar(
+                list,
+                game.view.ready && game.view.count > 0 && list.quantity.is_none(),
+            );
+        } else {
+            self.market_rows(list, hover);
+        }
+        if shop::fitting(list.mode) {
+            self.panel(23, 652, 810, 66);
+            self.label(43, 694, 23., LIGHT, false, &list.help.join("  "), 763);
+        } else {
+            self.floating_help(46, 359, 538, &list.help);
+        }
+        if game.view.shortcuts & crate::actions::NEXT != 0 {
+            self.command_strip(None, crate::i18n::NEXT, true);
+        } else {
+            self.footer(list.mode != shop::APPRAISE, game.can_confirm());
+        }
+    }
+
+    fn current_gear_bar(&mut self, list: &crate::inventory::List, browsing: bool) {
+        use crate::controls::{CURRENT_ARROW, CURRENT_BAR};
+        let i = list.row as usize;
+        let Some(e) = list.entries.get(i) else { return };
+        let (x, y, w, h) = CURRENT_BAR;
+        let inner = x + CURRENT_ARROW;
+        let right = x + w - CURRENT_ARROW;
+        self.focus_bar(x, y, w, h, true);
+        if browsing && list.total > 1 {
+            for (left, src) in [(x, [32, 13, 11, 6]), (right, [32, 20, 11, 7])] {
+                self.metal_row(left + 5, y + 5, CURRENT_ARROW - 10, h - 10);
+                self.art("list", src, [left + 8, y + 42, 23, 14], LIGHT, 1.);
+            }
+        }
+        if let Some(icon) = e.icon {
+            self.affinity_icon(icon, inner + 4, y + 8, 24, 0, true);
+        }
+        self.label(
+            inner + 35,
+            y + 29,
+            24.,
+            AQUA,
+            true,
+            &e.name,
+            right - inner - 39,
+        );
+        self.center(
+            right - 66,
+            y + 58,
+            64,
+            19.,
+            PALE,
+            &format!("{} / {}", list.start + u16::from(list.row) + 1, list.total),
+        );
+        if let Some(fit) = &list.fitting {
+            if let Some(&Some(v)) = fit.preview.get(i) {
+                let tint = Self::preview_tint(v, fit.value);
+                self.label(
+                    inner + 4,
+                    y + 58,
+                    20.,
+                    tint,
+                    true,
+                    &format!("{} {} → {}", fit.stat, fit.value, v),
+                    right - inner - 73,
+                );
+            }
+        }
+        self.label(
+            inner + 4,
+            y + 84,
+            20.,
+            LIGHT,
+            true,
+            &format!("{}  {}", crate::i18n::PRICE, e.detail),
+            right - inner - 8,
+        );
+    }
+    fn preview_tint(v: i32, current: i32) -> u32 {
+        match v.cmp(&current) {
+            std::cmp::Ordering::Greater => 0x9cef3b,
+            std::cmp::Ordering::Less => 0xff6750,
+            std::cmp::Ordering::Equal => PALE,
+        }
+    }
+    fn market_rows(&mut self, list: &crate::inventory::List, hover: Option<u8>) {
+        use crate::shop;
+        let (x, y, w, h) = crate::controls::geometry(crate::game::View {
+            page: Page::List,
+            mode: list.mode,
+            ..Default::default()
+        });
+        let narrow = shop::fitting(list.mode);
         let header = if narrow { 71 } else { 53 };
         self.panel(
             x - 12,
@@ -47,7 +134,12 @@ impl Ui {
             w - 73,
         );
         if !narrow {
-            self.center(x + w - 244, y - 18, 120, 22., LIGHT, crate::i18n::PRICE);
+            let value = if matches!(list.mode, shop::SELL | shop::SELL_NUMBER) {
+                crate::i18n::SALE_VALUE
+            } else {
+                crate::i18n::PRICE
+            };
+            self.center(x + w - 244, y - 18, 120, 22., LIGHT, value);
             self.center(x + w - 120, y - 18, 94, 22., LIGHT, crate::i18n::HAVE);
         } else if let Some(fit) = &list.fitting {
             self.center(
@@ -91,7 +183,13 @@ impl Ui {
                 );
             }
             let (value, amount) = e.detail.split_once('×').unwrap_or(("", &e.detail));
-            let col = if selected { AQUA } else { LIGHT };
+            let col = if e.marker == crate::inventory::Marker::Unavailable {
+                MUTED
+            } else if selected {
+                AQUA
+            } else {
+                LIGHT
+            };
             if narrow {
                 self.label(
                     x + 30,
@@ -104,11 +202,7 @@ impl Ui {
                 );
                 if let Some(fit) = &list.fitting {
                     if let Some(&Some(v)) = fit.preview.get(i) {
-                        let tint = match v.cmp(&fit.value) {
-                            std::cmp::Ordering::Greater => 0x9cef3b,
-                            std::cmp::Ordering::Less => 0xff6750,
-                            std::cmp::Ordering::Equal => PALE,
-                        };
+                        let tint = Self::preview_tint(v, fit.value);
                         self.center(x + 3, top + 43, 58, 21., tint, &v.to_string());
                     }
                 }
@@ -135,13 +229,6 @@ impl Ui {
                 self.center(x + w - 120, top + 26, 94, 24., PALE, amount.trim());
             }
         }
-        if narrow {
-            self.panel(23, 652, 810, 66);
-            self.label(43, 694, 23., LIGHT, false, &list.help.join("  "), 763);
-        } else {
-            self.floating_help(46, 359, 538, &list.help);
-        }
-        self.footer(list.mode != shop::APPRAISE, list.ready);
     }
 
     pub(super) fn element(&mut self, idx: u8, x: i32, y: i32, size: i32) {
@@ -291,7 +378,7 @@ impl Ui {
             return;
         }
         if (crate::shop::APPRAISE..=139).contains(&list.mode) {
-            self.market(list, hover);
+            self.market(game, list, hover);
             return;
         }
         if list.mode == crate::results::REPLACE {

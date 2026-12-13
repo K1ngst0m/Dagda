@@ -80,26 +80,110 @@ fn gear_tabs_come_from_the_live_button_bar() {
     assert_eq!(decode_gear(&slots), 0);
 }
 
+fn tab_name(id: u16) -> &'static str {
+    use crate::i18n::*;
+    match id & 15 {
+        1 => GEAR_SWORD,
+        2 => GUN,
+        3 => GEAR_BULLET,
+        4 => GEAR_HEAD,
+        5 => GEAR_BODY,
+        6 => LEGS,
+        7 => GEAR_ACCESSORY,
+        8 => ALL,
+        9 => WEAPON,
+        10 => ARMOR,
+        11 => ITEMS,
+        _ => "",
+    }
+}
+
+// As in the equipment menu, the low two nibbles are the destinations of
+// L and R. Sell uses four different category codes. Items has no tabs.
+pub fn shop_actions(m: &Memory) -> Option<u16> {
+    let help = m.plain_read32(0x57f0c8)?;
+    Some(decode_shop(&words(m, help.checked_add(0x5ac)?)?))
+}
+
+fn decode_shop(slots: &[u8; 60]) -> u16 {
+    if slots[52] != 1 || slots[55] != 0 {
+        return 0;
+    }
+    let sale = |offset, key| {
+        let code = word(slots, offset);
+        if code & 0xffff == key && (0x36..=0x39).contains(&(code >> 16)) {
+            (code >> 16) as u16 - 0x36 + 8
+        } else {
+            0
+        }
+    };
+    decode_gear(slots) | sale(0, 5) | (sale(4, 6) << 4) | (decode(slots) & 0x3c00)
+}
+
+pub fn shop_keys(view: View) -> impl Iterator<Item = (i32, i32, i32, Pad, &'static str)> {
+    let m = view.shortcuts;
+    let keys = [
+        (m & 0x400 != 0, Pad::L, crate::i18n::AUTO),
+        (m & 0x800 != 0, Pad::R, crate::i18n::HIDE_TEXT),
+        (m & 0x1000 != 0, Pad::X, crate::i18n::FFWD),
+        (m & 15 != 0, Pad::L, tab_name(m)),
+        (m & 0xf0 != 0, Pad::R, tab_name(m >> 4)),
+        (m & 0x100 != 0, Pad::Y, crate::i18n::CURRENT),
+        (m & 0x200 != 0, Pad::X, crate::i18n::SORT),
+    ];
+    let count = keys.iter().filter(|k| k.0).count() as i32;
+    let w = if count > 3 { 152 } else { 162 };
+    let center = if crate::shop::fitting(view.mode) {
+        780
+    } else {
+        565
+    };
+    let left = center - count * w / 2;
+    let top = crate::shop::bar_top(view.mode) + 14;
+    keys.into_iter()
+        .filter(|k| k.0)
+        .enumerate()
+        .map(move |(i, (_, key, label))| (left + i as i32 * w, top, w, key, label))
+}
+
+#[test]
+fn three_shop_controllers_and_their_receipt_use_distinct_commands() {
+    for (codes, expected) in [
+        (
+            [0x510012u32, 0x3b0006, 0x510012, 0xb0003, 0x20002, 0x10001],
+            0xa00,
+        ),
+        (
+            [0x120005, 0x100006, 0x130004, 0xb0003, 0x20002, 0x10001],
+            0x357,
+        ),
+        (
+            [0x390005, 0x370006, 0x510012, 0xb0003, 0x20002, 0x10001],
+            0x29b,
+        ),
+        (
+            [0x50005, 0x3b0006, 0x510012, 0x420003, 0x510012, 0x250001],
+            0x3c00,
+        ),
+    ] {
+        let mut slots = [0u8; 60];
+        for (slot, code) in slots.chunks_exact_mut(4).zip(codes) {
+            slot.copy_from_slice(&code.to_le_bytes());
+        }
+        assert_eq!(decode_shop(&slots), 0);
+        slots[52] = 1;
+        assert_eq!(decode_shop(&slots), expected);
+    }
+}
+
 pub fn camp_keys(v: View) -> impl Iterator<Item = (i32, i32, i32, Pad, &'static str)> {
     let camp = v.page == Page::Camp && !matches!(v.mode, 8 | 10 | 11);
     let results = v.page == Page::List && matches!(v.mode, 108 | crate::fusion::COMPACT);
     let combine = v.page == Page::List && matches!(v.mode, 109 | crate::fusion::RECIPE);
     let cast = v.page == Page::List && v.mode == 2;
     let gear = v.page == Page::List && crate::inventory::gear_page(v.mode);
-    let tab = |id: u16| {
-        [
-            "",
-            crate::i18n::GEAR_SWORD,
-            crate::i18n::GUN,
-            crate::i18n::GEAR_BULLET,
-            crate::i18n::GEAR_HEAD,
-            crate::i18n::GEAR_BODY,
-            crate::i18n::LEGS,
-            crate::i18n::GEAR_ACCESSORY,
-        ][(id & 7) as usize]
-    };
-    let left = tab(v.shortcuts);
-    let right = tab(v.shortcuts >> 4);
+    let left = tab_name(v.shortcuts);
+    let right = tab_name(v.shortcuts >> 4);
     [
         (gear && !left.is_empty(), 648, 19, 145, Pad::L, left),
         (gear && !right.is_empty(), 796, 19, 145, Pad::R, right),

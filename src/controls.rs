@@ -54,6 +54,8 @@ fn story_reply(view: View) -> bool {
         && !crate::actions::enabled(view, Pad::B)
 }
 
+pub const CURRENT_BAR: (i32, i32, i32, i32) = (626, 105, 282, 98);
+pub const CURRENT_ARROW: i32 = 39;
 pub const GEAR_SLOTS: (i32, i32, i32, i32) = (565, 113, 622, 48);
 pub fn geometry(view: View) -> (i32, i32, i32, i32) {
     if view.page == Page::List && view.mode == crate::results::REPLACE && view.choice.is_some() {
@@ -419,12 +421,12 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
     {
         let within = y - crate::shop::bar_top(view.mode) as f32;
         let in_bar = (3.0..68.0).contains(&within);
-        let x = if in_bar {
-            x - crate::shop::shift(view.mode) as f32
-        } else {
-            x
-        };
         if crate::shop::choosing(view.mode) {
+            let x = if in_bar {
+                x - crate::shop::shift(view.mode) as f32
+            } else {
+                x
+            };
             return match (x, y) {
                 (465.0..540.0, _) if in_bar && !view.confirming => {
                     Some(Intent::Shortcut(Pad::DOWN))
@@ -435,12 +437,37 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
                 _ => None,
             };
         }
-        if view.mode != crate::shop::APPRAISE && in_bar {
-            match x {
-                465.0..580.0 => return Some(Intent::Shortcut(Pad::L)),
-                580.0..722.0 => return Some(Intent::Shortcut(Pad::X)),
-                722.0..846.0 => return Some(Intent::Shortcut(Pad::R)),
-                _ => (),
+        if crate::shop::browsing(view.mode) {
+            if let Some((_, _, _, key, _)) =
+                crate::actions::shop_keys(view).find(|&(left, top, w, _, _)| {
+                    (left as f32..(left + w) as f32).contains(&x)
+                        && (top as f32..(top + 42) as f32).contains(&y)
+                })
+            {
+                return Some(Intent::Shortcut(key));
+            }
+            if view.shortcuts & crate::actions::NEXT != 0 {
+                return ((1050.0..1250.0).contains(&x) && (635.0..707.0).contains(&y))
+                    .then_some(Intent::Confirm);
+            }
+            if view.shop_current {
+                let (l, t, w, h) = CURRENT_BAR;
+                if (l as f32..(l + w) as f32).contains(&x)
+                    && (t as f32..(t + h) as f32).contains(&y)
+                {
+                    return Some(if x < (l + CURRENT_ARROW) as f32 {
+                        Intent::Shortcut(Pad::UP)
+                    } else if x >= (l + w - CURRENT_ARROW) as f32 {
+                        Intent::Shortcut(Pad::DOWN)
+                    } else {
+                        Intent::Confirm
+                    });
+                }
+                return match (x, y) {
+                    (860.0..1050.0, 635.0..707.0) => Some(Intent::Back),
+                    (1050.0..1250.0, 635.0..707.0) => Some(Intent::Confirm),
+                    _ => None,
+                };
             }
         }
     }
@@ -1665,20 +1692,50 @@ mod tests {
             page: Page::List,
             mode: crate::shop::BUY + 3,
             ready: true,
+            shortcuts: 0x357,
             count: 9,
             ..Default::default()
         };
         assert!(matches!(
-            hit_test(v, (640., 55.)),
+            hit_test(v, (985., 55.)),
             Some(Intent::Shortcut(Pad::X))
         ));
         assert!(matches!(hit_test(v, (806., 595.)), Some(Intent::Row(8))));
         v.mode = 106;
         v.count = 5;
-        assert!(hit_test(v, (640., 55.)).is_none());
+        assert!(hit_test(v, (985., 55.)).is_none());
         assert!(matches!(hit_test(v, (806., 595.)), Some(Intent::Row(4))));
         v.ready = false;
         assert!(hit_test(v, (806., 595.)).is_none());
+    }
+    #[test]
+    fn vendor_receipt_takes_over_the_list_and_its_keys() {
+        let mut v = View {
+            page: Page::List,
+            mode: crate::shop::BUY + 7,
+            ready: true,
+            count: 10,
+            shortcuts: 0xa00,
+            ..Default::default()
+        };
+        assert!(matches!(
+            hit_test(v, (426., 87.)),
+            Some(Intent::Shortcut(Pad::R))
+        ));
+        assert!(matches!(
+            hit_test(v, (623., 87.)),
+            Some(Intent::Shortcut(Pad::X))
+        ));
+        assert!(matches!(hit_test(v, (854., 232.)), Some(Intent::Row(1))));
+        v.shortcuts = 0x3c00;
+        for xy in [(854., 232.), (931., 676.)] {
+            assert!(hit_test(v, xy).is_none());
+        }
+        assert!(matches!(hit_test(v, (1111., 676.)), Some(Intent::Confirm)));
+        assert!(matches!(
+            hit_test(v, (406., 87.)),
+            Some(Intent::Shortcut(Pad::L))
+        ));
     }
     #[test]
     fn shop_script_can_advance_but_cannot_change_count() {
@@ -1775,6 +1832,7 @@ mod tests {
             page: Page::List,
             mode: crate::shop::BUY + 8,
             ready: true,
+            shortcuts: 0x29b,
             ..Default::default()
         };
         assert!(hit_test(v, (445., 42.)).is_none());
@@ -1784,12 +1842,41 @@ mod tests {
         ));
         let v = View {
             mode: crate::shop::BUY,
+            shortcuts: 0x323,
             ..v
         };
+        assert!(hit_test(v, (420., 42.)).is_none());
         assert!(matches!(
-            hit_test(v, (506., 42.)),
+            hit_test(v, (513., 42.)),
             Some(Intent::Shortcut(Pad::L))
         ));
+    }
+    #[test]
+    fn current_equipment_replaces_the_pointer_grid() {
+        let v = View {
+            page: Page::List,
+            mode: crate::shop::BUY + 3,
+            ready: true,
+            shortcuts: 0x357,
+            count: 6,
+            shop_current: true,
+            ..Default::default()
+        };
+        assert!(hit_test(v, (806., 312.)).is_none());
+        assert!(matches!(
+            hit_test(v, (647., 157.)),
+            Some(Intent::Shortcut(Pad::UP))
+        ));
+        assert!(matches!(
+            hit_test(v, (888., 157.)),
+            Some(Intent::Shortcut(Pad::DOWN))
+        ));
+        assert!(matches!(hit_test(v, (802., 157.)), Some(Intent::Confirm)));
+        assert!(matches!(
+            hit_test(v, (830., 55.)),
+            Some(Intent::Shortcut(Pad::Y))
+        ));
+        assert!(matches!(hit_test(v, (940., 682.)), Some(Intent::Back)));
     }
     #[test]
     fn quantity_clicks_cannot_sell_the_selected_row() {

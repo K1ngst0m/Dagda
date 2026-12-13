@@ -76,6 +76,7 @@ pub struct View {
     pub group_targets: u32,
     pub unit_zoom: bool,
     pub price_visible: bool,
+    pub shop_current: bool,
     pub skill_change: bool,
     pub ready: bool,
     pub shortcuts: u16,
@@ -449,7 +450,20 @@ impl Game {
         };
         changed |= self.unit_source != source;
         self.unit_source = source;
-        if next.page == Page::List && crate::inventory::gear_page(next.mode) {
+        next.shop_current =
+            next.page == Page::List && crate::shop::fitting(next.mode) && crate::shop::current(mem);
+        if next.page == Page::List && crate::shop::browsing(next.mode) {
+            next.shortcuts = crate::actions::shop_actions(mem).unwrap_or_default();
+            // The list stays on screen while the shopkeeper waits for Next.
+            // Stop a pending pointer selection from reaching the next customer action.
+            if (next.shortcuts ^ old.shortcuts) & crate::actions::NEXT != 0 {
+                next.epoch += 1;
+            }
+            if next.shortcuts & crate::actions::NEXT != 0 {
+                next.ready = true;
+                next.count = 0;
+            }
+        } else if next.page == Page::List && crate::inventory::gear_page(next.mode) {
             next.shortcuts = crate::actions::gear_actions(mem).unwrap_or_default();
         } else if next.page == Page::Camp
             || (next.page == Page::List
@@ -682,6 +696,7 @@ impl Game {
         changed |= self.choices != choices;
         self.choices = choices;
         if old.page != next.page
+            || old.shop_current != next.shop_current
             || (old.group_targets != 0) != (next.group_targets != 0)
             || modal_changed
             || (matches!(
@@ -753,6 +768,14 @@ impl Game {
         }
         if self.view.page == Page::List && self.view.choice.is_none() {
             match self.view.mode {
+                crate::shop::SELL if self.view.shortcuts & crate::actions::NEXT == 0 => {
+                    return self.view.ready
+                        && self
+                            .list
+                            .as_ref()
+                            .and_then(|l| l.entries.get(self.view.row as usize))
+                            .is_some_and(|e| e.marker != crate::inventory::Marker::Unavailable)
+                }
                 crate::camp::PARTNER => {
                     return self.view.ready
                         && self

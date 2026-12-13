@@ -143,6 +143,7 @@ catalog! {
     AFFINITY => "Affinity", "適性", "适性";
     AG => "Ag", "速", "速";
     ALL => "All", "すべて", "全部";
+    ALL_ITEMS => "All Items", "全アイテム", "全部道具";
     ALL_FILES => "All files", "すべてのファイル", "所有文件";
     ALLOT => "Allot", "割り振り", "分配";
     ALMIGHTY => "Almighty", "万能", "万能";
@@ -345,6 +346,7 @@ catalog! {
     PREV => "Prev", "前へ", "上一步";
     PREVIEW_UNAVAILABLE => "Preview unavailable", "プレビュー不可", "无法预览";
     PREVIOUS_PAGE => "Previous page", "前のページ", "上一页";
+    SALE_VALUE => "Value", "売値", "卖价";
     PRICE => "Price", "価格", "价格";
     PROFILE => "Profile", "プロフィール", "个人资料";
     PROFILE_CHANGED_ON_DISK_REOPEN => "Profile changed on disk. Reopen the game first.", "設定ファイルが変更されました。再起動してください。", "配置文件已更改，请重新启动游戏。";

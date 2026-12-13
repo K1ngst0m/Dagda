@@ -106,13 +106,13 @@ fn use_item_icon_kind_for_drops_and_shop_rows() {
     assert_eq!(category_icon(8, &item), Some(22));
 }
 pub fn item(m: &Memory, id: u16) -> Option<Entry> {
-    read_item(m, id, None)
+    read_item(m, id, None).map(|(item, _)| item)
 }
-fn read_item(
+pub(crate) fn read_item(
     m: &Memory,
     id: u16,
     targets: Option<&[Option<crate::battle::Unit>]>,
-) -> Option<Entry> {
+) -> Option<(Entry, u16)> {
     let (kind, offset) = bank(m, id)?;
     let storage = [
         0, 0xf0, 0x168, 0x258, 0x348, 0x438, 0x528, 0x618, 0x708, 0x76c, 0x8fc, 0, 0xf3c,
@@ -139,17 +139,21 @@ fn read_item(
     } else {
         format!("× {qty}")
     };
-    Some(Entry {
-        marker: if matches!(kind, 1 | 12) && targets.is_some_and(|party| !field_item(&r, party)) {
-            Marker::Unavailable
-        } else {
-            Marker::Normal
+    Some((
+        Entry {
+            marker: if matches!(kind, 1 | 12) && targets.is_some_and(|party| !field_item(&r, party))
+            {
+                Marker::Unavailable
+            } else {
+                Marker::Normal
+            },
+            id,
+            name,
+            detail,
+            icon,
         },
-        id,
-        name,
-        detail,
-        icon,
-    })
+        qty,
+    ))
 }
 
 pub(crate) fn price(m: &Memory, id: u16, sell: bool) -> Option<u32> {
@@ -462,13 +466,15 @@ pub fn list(m: &Memory, camp: &crate::menu::Camp) -> Option<List> {
         } else {
             let a = p.checked_add(ids + 2 * i)?;
             let id = half(&words::<4>(m, a & !3)?, (a & 2) as usize);
-            read_item(m, id, (grid == 0).then_some(targets.as_slice())).unwrap_or_else(|| Entry {
-                marker: Default::default(),
-                id,
-                name: format!("#{id}"),
-                detail: String::new(),
-                icon: None,
-            })
+            read_item(m, id, (grid == 0).then_some(targets.as_slice()))
+                .map(|(item, _)| item)
+                .unwrap_or_else(|| Entry {
+                    marker: Default::default(),
+                    id,
+                    name: format!("#{id}"),
+                    detail: String::new(),
+                    icon: None,
+                })
         };
         entries.push(e);
     }
