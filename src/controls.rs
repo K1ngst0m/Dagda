@@ -989,6 +989,35 @@ mod tests {
     }
 
     #[test]
+    fn revival_choice_keeps_the_live_next_key() {
+        let mut game = Game::default();
+        game.view = View {
+            page: Page::Hidden,
+            choice: Some(0),
+            count: 2,
+            ready: true,
+            shortcuts: 0x2800,
+            ..Default::default()
+        };
+        let view = game.view;
+        let keys: Vec<_> = prompt_keys(view).collect();
+        assert_eq!(keys.len(), 2);
+        assert_eq!(keys[0].2, Pad::R);
+        let (x, y, key, label) = keys[1];
+        assert_eq!((key, label), (Pad::A, crate::i18n::NEXT));
+        let point = ((x + 65) as f32, (y + 23) as f32);
+        let intent = hit_test(view, point).unwrap();
+        let mut nav = Navigation::default();
+        assert!(nav.command(&game, view, intent, 10));
+        let mut input = InputState::default();
+        nav.apply(&game, &mut input, 10);
+        assert_eq!(input.buttons, Pad::A);
+        game.view.ready = false;
+        assert!(hit_test(game.view, point).is_none());
+        assert!(prompt_keys(game.view).all(|(_, _, key, _)| key != Pad::A));
+    }
+
+    #[test]
     fn partner_and_transaction_prompts_route_live_buttons_around_the_answers() {
         for (page, mode) in [
             (Page::List, crate::camp::PARTNER),

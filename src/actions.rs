@@ -274,7 +274,14 @@ pub fn enabled(v: View, key: Pad) -> bool {
 }
 pub fn choice_buttons(v: View) -> impl Iterator<Item = (Pad, &'static str)> + Clone {
     // Hide text, Back or Cancel, and OK are independently enabled.
-    [11, 5, 14, 15, 9].into_iter().filter_map(move |i| {
+    // The revival choice keeps the Next caption on A even after the
+    // answer cursor activates. Pending dialogue still owns its own Next.
+    let accept = if v.ready && v.choice.is_some() && v.shortcuts & NEXT != 0 {
+        13
+    } else {
+        9
+    };
+    [11, 5, 14, 15, accept].into_iter().filter_map(move |i| {
         let (_, _, k, label) = COMMANDS[i];
         (v.shortcuts & (1 << i) != 0).then_some((k, label))
     })
