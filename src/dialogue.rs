@@ -16,6 +16,7 @@ pub const COMMANDS: [(Pad, &str); 7] = [
 pub const TUTORIAL: u8 = 0x80;
 pub const BATTLE_TUTORIAL: u8 = 0x81;
 const NOTICE: u8 = 0x82;
+const SKIP: u8 = 1 << 6;
 pub fn width(mask: u8) -> i32 {
     // Quest and battle results leave a narrow gap between title and Macca.
     if mask == 12 {
@@ -58,13 +59,20 @@ pub fn origin(view: View) -> (i32, i32) {
 pub fn actions(mask: u8) -> impl Iterator<Item = (Pad, &'static str)> {
     let tutorial = matches!(mask, TUTORIAL | BATTLE_TUTORIAL);
     const SCROLL: [(Pad, &str); 3] = [(Pad::Y, "Down"), (Pad::X, "Up"), (Pad::A, "Next")];
-    [0, 1, 2, 4, 5, 3, 6].into_iter().filter_map(move |i| {
+    [0, 1, 2, 4, 5, 6, 3].into_iter().filter_map(move |i| {
         if mask == NOTICE {
             (i == 0).then_some((Pad::A, "OK"))
         } else if tutorial {
             SCROLL.get(i).copied()
         } else {
-            (mask & (1 << i) != 0).then_some(COMMANDS[i])
+            // Movies offer Skip alone on X. In a skippable conversation X
+            // stays bound to fast-forward, with Skip on B alongside Next.
+            let action = if i == 6 && mask != SKIP {
+                (Pad::B, "Skip")
+            } else {
+                COMMANDS[i]
+            };
+            (mask & (1 << i) != 0).then_some(action)
         }
     })
 }
@@ -102,7 +110,7 @@ fn decode(b: &[u8; 60]) -> Option<u8> {
         return Some(TUTORIAL);
     }
     if b[12..16] == [3, 0, 0x24, 0] && b[20..24] == [18, 0, 0x51, 0] {
-        return Some(64);
+        return Some(SKIP);
     }
     // The quest screen groups both shoulder buttons into one action
     // and both face buttons into Next. Either shoulder toggles the page.
@@ -119,6 +127,9 @@ fn decode(b: &[u8; 60]) -> Option<u8> {
         return None;
     }
     let mut mask = 12;
+    if b[16..20] == [2, 0, 0x24, 0] {
+        mask |= SKIP;
+    }
     if b[..4] == [5, 0, 5, 0] {
         mask |= 1
     }
@@ -202,6 +213,27 @@ mod tests {
         assert_eq!(top(next), 656);
         b[16] = 2;
         assert_eq!(decode(&b), None);
+    }
+    #[test]
+    fn skip_uses_the_button_of_the_live_action_slot() {
+        let mut b = [0; 60];
+        b[52] = 1;
+        b[12..16].copy_from_slice(&[3, 0, 0x24, 0]);
+        b[20..24].copy_from_slice(&[18, 0, 0x51, 0]);
+        assert_eq!(
+            actions(decode(&b).unwrap()).collect::<Vec<_>>(),
+            [(Pad::X, "Skip")]
+        );
+        b[12..24].copy_from_slice(&[3, 0, 0x42, 0, 2, 0, 0x24, 0, 1, 0, 0x25, 0]);
+        assert_eq!(
+            actions(decode(&b).unwrap()).collect::<Vec<_>>(),
+            [(Pad::X, "FFWD"), (Pad::B, "Skip"), (Pad::A, "Next")]
+        );
+        b[16..20].copy_from_slice(&[18, 0, 0x51, 0]);
+        assert_eq!(
+            actions(decode(&b).unwrap()).collect::<Vec<_>>(),
+            [(Pad::X, "FFWD"), (Pad::A, "Next")]
+        );
     }
     #[test]
     fn narration_does_not_offer_auto() {
