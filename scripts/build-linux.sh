@@ -13,4 +13,5 @@ for source in src vendor profiles Cargo.lock Cargo.toml; do
     mounts+=(-v "$PWD/$source:/src/$source:ro")
 done
 podman run --rm --network=none "${mounts[@]}" -v "$out:/out:rw" -v "$toolchain:/toolchain:ro" \
+  --env CARGO_BUILD_JOBS --env RAYON_NUM_THREADS \
   -v "$cache/registry:/root/.cargo/registry:ro" -e CARGO_TARGET_DIR=/out localhost/smt4a-build:22.04 "$@"
