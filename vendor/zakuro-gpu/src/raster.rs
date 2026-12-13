@@ -2362,10 +2362,11 @@ struct DrawState<'a> {
 #[cfg(feature = "vulkan")]
 impl DrawState<'_> {
     /// the draw as the GPU takes it
-    fn hardware<'a>(&'a self, registers: &'a [u32], geometry: hardware::Geometry<'a>) -> hardware::Draw<'a> {
+    fn hardware<'a>(&'a self, registers: &'a [u32], blend_func: u32, geometry: hardware::Geometry<'a>) -> hardware::Draw<'a> {
         let target = &self.target;
         hardware::Draw {
             registers,
+            blend_func,
             target: target.addr,
             format: target.format,
             width: target.buffer_width,
@@ -3081,6 +3082,12 @@ fn rasterize<M: GpuMemory>(registers: &[u32], memory: &mut M, resources: &mut Re
         resources.textures.wrote(depth.addr, pixels * depth.bytes);
     }
 
+    #[cfg(feature = "vulkan")]
+    let fixed_blend = crate::blend::fixed_function(
+        registers[REG_BLEND_FUNC],
+        if color_writable && state.blend.is_some() { color_mask } else { 0 },
+    );
+
     // the GPU runs the vertex shader itself, unless a geometry shader comes after it
     #[cfg(feature = "vulkan")]
     if let Some(hardware) = resources.hardware.as_mut() {
@@ -3093,7 +3100,8 @@ fn rasterize<M: GpuMemory>(registers: &[u32], memory: &mut M, resources: &mut Re
             Vertices::Raw { vertex_shader, raw, order } => Some((vertex_shader, hardware::Inputs::Raw(raw), None, Some(order))),
             Vertices::Shaded(_) | Vertices::Prepared(_) => None,
         };
-        if let Some((unit, inputs, order, raw)) = unshaded.filter(|_| hardware.shades() && whole && registers[REG_GEOSTAGE_CONFIG] & 0x3 != 2) {
+        let unshaded = unshaded.filter(|_| hardware.shades() && whole && registers[REG_GEOSTAGE_CONFIG] & 0x3 != 2);
+        if let Some(((unit, inputs, order, raw), blend_func)) = unshaded.zip(fixed_blend) {
             // GPUREG_PRIMITIVE_CONFIG bits 9 to 8, 0 = triangle list, 1 = strip, 2 = fan,
             // 3 = whatever the geometry shader emitted, which is a list
             let topology = (registers[REG_PRIMITIVE_CONFIG] >> 8) & 0x3;
@@ -3110,7 +3118,7 @@ fn rasterize<M: GpuMemory>(registers: &[u32], memory: &mut M, resources: &mut Re
                 viewport,
                 cull: cull_mode,
             };
-            let drawn = hardware.draw(memory, &state.hardware(registers, hardware::Geometry::Shaded(&shading)));
+            let drawn = hardware.draw(memory, &state.hardware(registers, blend_func, hardware::Geometry::Shaded(&shading)));
             let triangles = primitives.triangles() as u32;
             resources.triangles = assembled;
             match drawn {
@@ -3145,9 +3153,9 @@ fn rasterize<M: GpuMemory>(registers: &[u32], memory: &mut M, resources: &mut Re
     if let Some(hardware) = resources.hardware.as_mut() {
         let target = &state.target;
         // tiles are whole in any buffer a title really draws into
-        if target.buffer_width.is_multiple_of(8) && target.buffer_height.is_multiple_of(8) {
+        if let Some(blend_func) = fixed_blend.filter(|_| target.buffer_width.is_multiple_of(8) && target.buffer_height.is_multiple_of(8)) {
             let geometry = hardware::Geometry::Placed { vertices: placed, indices };
-            match hardware.draw(memory, &state.hardware(registers, geometry)) {
+            match hardware.draw(memory, &state.hardware(registers, blend_func, geometry)) {
                 Ok(()) => return Some(triangle_count as u32),
                 Err(error) => log::error!("the GPU could not draw, {error}, drawing in software"),
             }

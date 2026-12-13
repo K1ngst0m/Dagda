@@ -151,6 +151,7 @@ const COMPARES: [vk::CompareOp; 8] = [
 /// what a draw needs from the rasterizer
 pub(super) struct Draw<'a> {
     pub(super) registers: &'a [u32],
+    pub(super) blend_func: u32,
     pub(super) target: u32,
     pub(super) format: ColorFormat,
     pub(super) width: u32,
@@ -3910,7 +3911,7 @@ impl Hardware {
             _ => r[REG_STENCIL_TEST],
         };
         // only the bits compile_pipeline reads, so draws that differ elsewhere share a pipeline
-        let blend = (r[REG_COLOR_OPERATION] & 0x100 != 0).then_some(r[REG_BLEND_FUNC] & 0xFFFF_0707);
+        let blend = (r[REG_COLOR_OPERATION] & 0x100 != 0).then_some(draw.blend_func & 0xFFFF_0707);
         let mut logic_op = LogicOp::read(r);
         let mut color_mask = color_mask;
         if !self.logic_ops {

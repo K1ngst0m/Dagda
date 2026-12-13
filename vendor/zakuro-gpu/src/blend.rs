@@ -33,9 +33,8 @@ impl Equation {
             Equation::Add => s + d,
             Equation::Subtract => s - d,
             Equation::ReverseSubtract => d - s,
-            // min and max ignore the factors, like in OpenGL
-            Equation::Min => source.min(dest),
-            Equation::Max => source.max(dest),
+            Equation::Min => s.min(d),
+            Equation::Max => s.max(d),
         }
         .clamp(0.0, 1.0)
     }
@@ -115,6 +114,30 @@ impl Factor {
             }
         }
     }
+}
+
+/// Vulkan MIN/MAX ignore factors. PICA applies them first. A zero term
+/// makes MIN a clear and MAX the other term, both expressible as ADD.
+/// Other weighted extrema need the software merger for that draw.
+#[cfg(any(feature = "vulkan", test))]
+pub(crate) fn fixed_function(mut config: u32, mask: u32) -> Option<u32> {
+    for (shift, channels) in [(0, 7), (8, 8)] {
+        let op = Equation::from_raw(config >> shift);
+        if mask & channels == 0 || !matches!(op, Equation::Min | Equation::Max) {
+            continue;
+        }
+        let src = Factor::from_raw(config >> (16 + shift));
+        let dst = Factor::from_raw(config >> (20 + shift));
+        if src == Factor::Zero || dst == Factor::Zero {
+            config &= !(7 << shift);
+            if op == Equation::Min {
+                config &= !(0xff << (16 + shift));
+            }
+        } else if src != Factor::One || dst != Factor::One {
+            return None;
+        }
+    }
+    Some(config)
 }
 
 /// a decoded blend configuration
@@ -256,6 +279,29 @@ mod tests {
         registers[REG_COLOR_OPERATION] = 0x100;
         registers[REG_BLEND_FUNC] = blend_func;
         registers
+    }
+
+    #[test]
+    fn min_and_max_apply_factors_before_comparing() {
+        let src = [0.8, 0.6, 0.5, 0.25];
+        let dst = [0.4, 0.3, 0.2, 0.75];
+        let blend = Blend::read(&registers(0x1616_0403)).unwrap();
+        assert_eq!(blend.apply(src, dst), [0.2, 0.15, 0.125, 0.75]);
+        assert_eq!(fixed_function(0x1616_0403, 15), None);
+    }
+
+    #[test]
+    fn enemy_mask_clears_alpha_and_leaves_the_rgb_equation_intact() {
+        let mask = 0x1036_0300;
+        let lowered = fixed_function(mask, 8).unwrap();
+        assert_eq!(lowered, 0x0036_0000);
+        let white = [1.; 4];
+        for config in [mask, lowered] {
+            let result = Blend::read(&registers(config)).unwrap().apply(white, white);
+            assert_eq!(result[3], 0.0);
+        }
+        assert_eq!(fixed_function(0x1011_0403, 15), Some(0x1011_0003));
+        assert_eq!(fixed_function(0x1611_0403, 7), Some(0x1611_0403));
     }
 
     /// ordinary transparency, add, source alpha, one minus source alpha, what almost every UI draw sets up
