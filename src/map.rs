@@ -280,6 +280,7 @@ pub struct Map {
     pub goal: bool,
     pub unknown_goal: bool,
     pub floor: i8,
+    pub floors: Floors,
     pub home: i8,
     pub id: u32,
     pub section: u32,
@@ -291,6 +292,40 @@ pub struct Map {
     pub features: Vec<MapFeature>,
     pub markers: Vec<Marker>,
     pub explored: BTreeSet<(u8, i32, i32)>,
+}
+
+// Mapper layers are ordered by the controller. Their signed IDs can
+// skip zero and need not match the floor numbers in the place names.
+#[derive(Debug, Default, PartialEq, Eq, serde::Serialize)]
+pub struct Floors {
+    up: bool,
+    down: bool,
+}
+impl Floors {
+    fn read(bytes: &[u8; 132], current: i8) -> Self {
+        let n = word(bytes, 128) as usize;
+        if !(1..=32).contains(&n) {
+            return Self::default();
+        }
+        let mut list = bytes[..4 * n]
+            .chunks_exact(4)
+            .filter(|v| half(v, 0) == 1)
+            .map(|v| half(v, 2) as i16);
+        match list.position(|v| v == i16::from(current)) {
+            Some(i) => Self {
+                up: i > 0,
+                down: list.next().is_some(),
+            },
+            None => Self::default(),
+        }
+    }
+    pub fn allows(&self, key: Pad) -> bool {
+        match key {
+            Pad::UP => self.up,
+            Pad::DOWN => self.down,
+            _ => true,
+        }
+    }
 }
 // The current floor can have a story-specific name. The caption stays
 // in memory when browsing other floors or a quest destination.
@@ -555,6 +590,13 @@ impl Map {
         } else {
             None
         };
+        let open = m.plain_read32(0x5f15fc + 0x20)? & 0xff00 != 0
+            && m.plain_read32(base + 0x5c)? & 255 == 5;
+        let floors = if open && !is_region && display != u32::MAX {
+            Floors::read(&words(m, base + 0x20528)?, floor)
+        } else {
+            Floors::default()
+        };
         Some(Self {
             scanning,
             keys: FieldKeys::read(m).unwrap_or(FieldKeys::Off),
@@ -566,8 +608,8 @@ impl Map {
             world,
             id,
             section,
-            open: m.plain_read32(0x5f15fc + 0x20)? & 0xff00 != 0
-                && m.plain_read32(base + 0x5c)? & 255 == 5,
+            open,
+            floors,
             pan: (
                 float(&owner, 0x60).unwrap_or_default(),
                 float(&owner, 0x64).unwrap_or_default(),
@@ -633,6 +675,25 @@ impl Map {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn floor_controls_follow_the_live_order_and_count() {
+        let mut raw = [0; 132];
+        for (row, id) in raw.chunks_exact_mut(4).zip([2i16, 1, -1, -2]) {
+            row[0] = 1;
+            row[2..].copy_from_slice(&id.to_le_bytes());
+        }
+        raw[128] = 2;
+        let top = Floors::read(&raw, 2);
+        assert!(!top.allows(Pad::UP) && top.allows(Pad::DOWN));
+        assert!(!Floors::read(&raw, 1).allows(Pad::DOWN));
+        raw[128] = 4;
+        let middle = Floors::read(&raw, -1);
+        assert!(middle.allows(Pad::UP) && middle.allows(Pad::DOWN));
+        assert!(!Floors::read(&raw, -2).allows(Pad::DOWN));
+        assert_eq!(Floors::read(&raw, 0), Floors::default());
+        raw[128] = 33;
+        assert_eq!(Floors::read(&raw, 2), Floors::default());
+    }
     #[test]
     fn floor_caption_ignores_stale_bytes_after_a_shorter_label() {
         let mut raw = [0; 128];

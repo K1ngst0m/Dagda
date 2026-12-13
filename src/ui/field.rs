@@ -502,11 +502,14 @@ impl Ui {
                 23.,
                 AQUA,
                 true,
-                &match map.floor {
-                    _ if map.world.is_some() => "Tokyo".into(),
-                    0 => "Ground".into(),
-                    n if n < 0 => format!("B{}F", -(n as i16)),
-                    n => format!("{}F", n),
+                if map.world.is_some() {
+                    "Tokyo"
+                } else if map.goal {
+                    "Goal"
+                } else if map.floor == map.home {
+                    "Current"
+                } else {
+                    ""
                 },
                 125,
             );
@@ -620,14 +623,15 @@ impl Ui {
                 continue;
             }
             let left = l + 149 * i as i32;
+            let enabled = map.floors.allows(key);
             self.art(
                 "mapper",
                 [u, v, 30, 30],
                 [left, t + h + 10, 37, 37],
                 0xffffff,
-                1.,
+                if enabled { 1. } else { 0.4 },
             );
-            self.hint(left + 38, t + h + 36, 109, key, caption, true);
+            self.hint(left + 38, t + h + 36, 109, key, caption, enabled);
         }
     }
 }

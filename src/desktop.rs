@@ -261,10 +261,10 @@ impl Desktop {
         }
         if (192.0..1086.0).contains(&x) && (588.0..648.0).contains(&y) {
             let i = ((x - 192.0) / 149.0) as usize;
-            if (i < 2 && map.world.is_some()) || (map.unknown_goal && !matches!(i, 2 | 3 | 5)) {
+            let key = [Pad::UP, Pad::DOWN, Pad::Y, Pad::X, Pad::A, Pad::B][i.min(5)];
+            if !map.floors.allows(key) || (map.unknown_goal && !matches!(i, 2 | 3 | 5)) {
                 return self.toggle_map;
             }
-            let key = [Pad::UP, Pad::DOWN, Pad::Y, Pad::X, Pad::A, Pad::B][i.min(5)];
             self.mouse_pulse = (key, 3);
             self.input.buttons |= key;
         }
