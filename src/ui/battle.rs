@@ -102,19 +102,9 @@ impl Ui {
             self.outline(x, y, w, h, 2, 0x9ef4ff);
         }
     }
-    fn combat_bust(&mut self, unit: &Unit, x: i32, y: i32, size: i32) {
-        // Charm multiplies the portrait by (1, 0, 1/3), leaving the
-        // metal backing, turn badge and cycling status tiles unchanged.
-        let tint = if unit.ailments & (1 << 11) != 0 {
-            0xff0055
-        } else {
-            0xffffff
-        };
-        self.tinted_bust(unit.portrait, x, y, size, tint);
-    }
     fn vitals(&mut self, x: i32, y: i32, unit: &Unit, active: bool) {
         self.party_frame(x, y, 286, 94, active);
-        self.combat_bust(unit, x + 2, y + 2, 90);
+        self.bust(unit.portrait, unit.ailments, x + 2, y + 2, 90);
         self.label(x + 100, y + 23, 23., LIGHT, true, &unit.name, 118);
         self.center(
             x + 220,
@@ -449,7 +439,7 @@ impl Ui {
             if partner {
                 self.partner_face(u.id, x + 3, y + 1, 37);
             } else {
-                self.combat_bust(u, x + 3, y + 1, 37);
+                self.bust(u.portrait, u.ailments, x + 3, y + 1, 37);
                 if let Some(rank) = b.order[i] {
                     self.turn_badge(x + 2, y - 14, rank);
                 }

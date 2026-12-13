@@ -512,7 +512,7 @@ impl Ui {
                 self.center(x, y + 28, w, 20., MUTED, crate::i18n::EMPTY);
                 continue;
             };
-            self.bust(u.portrait, x + 2, y + 2, h - 4);
+            self.bust(u.portrait, u.ailments, x + 2, y + 2, h - 4);
             if i >= 4 && game.roster.iter().take(4).flatten().any(|a| a.id == u.id) {
                 self.shade(x, y, w, h, 0x07111a, 171);
                 self.center(x + 40, y + 30, w - 40, 23., LIGHT, crate::i18n::PARTY);
@@ -646,7 +646,7 @@ impl Ui {
                     self.rect(left, top, 159, 3, LIGHT);
                 }
                 if let Some(u) = slot {
-                    self.bust(u.portrait, left + 3, top + 1, 37);
+                    self.bust(u.portrait, u.ailments, left + 3, top + 1, 37);
                     let status_width = if u.ailments != 0 {
                         self.condition(u, left + 133, top + 4);
                         26
@@ -666,6 +666,9 @@ impl Ui {
                     if i >= 4 && game.roster.iter().take(4).flatten().any(|a| a.id == u.id) {
                         self.shade(left + 2, top + 2, 155, 76, 0x07111a, 181);
                         self.center(left + 4, top + 50, 151, 29., LIGHT, crate::i18n::PARTY);
+                    } else if matches!(game.view.mode, 2 | 3) {
+                        // A deployed demon shares its HP history with the disabled stock copy.
+                        self.shade(left, top, 159, 80, 0x31f6ff, self.motion.recovery(u.id));
                     }
                 } else {
                     self.center(
@@ -687,11 +690,6 @@ impl Ui {
                         if current { LIGHT } else { 0x49e5ff },
                     );
                     self.outline(left + 3, top + 3, 153, 74, 1, 0x0bdcff);
-                }
-                if matches!(game.view.mode, 2 | 3) {
-                    if let Some(u) = slot {
-                        self.shade(left, top, 159, 80, 0x31f6ff, self.motion.recovery(u.id));
-                    }
                 }
                 continue;
             }
@@ -730,7 +728,7 @@ impl Ui {
             }
             if let Some(u) = slot {
                 self.party_frame(left, top, 286, 92, false);
-                self.bust(u.portrait, left + 2, top + 1, 90);
+                self.bust(u.portrait, u.ailments, left + 2, top + 1, 90);
                 self.condition(u, left + 66, top + 1);
                 self.label(left + 95, top + 26, 24., LIGHT, true, &u.name, 130);
                 self.label(

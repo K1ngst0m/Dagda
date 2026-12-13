@@ -286,9 +286,8 @@ impl Ui {
         if let Some(caster) = &info.caster {
             blocked = caster.blocked || caster.short_mp;
             self.rect(left - 1, mid - size / 2 - 1, size + 2, size + 2, 0x595561);
-            self.bust(caster.portrait, left, mid - size / 2, size);
+            self.bust(caster.portrait, caster.ailments, left, mid - size / 2, size);
             if caster.ailments & 0x20 != 0 {
-                self.shade(left, mid - size / 2, size, size, 0x8401a2, 139);
                 self.art(
                     "status",
                     [24, 0, 12, 12],

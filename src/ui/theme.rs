@@ -1,5 +1,17 @@
 use super::*;
 use tiny_skia::IntRect;
+// The active Nekomata portrait before and after poisoning gives the
+// channel multipliers. Tint the artwork only, leaving the plate and icons intact.
+fn portrait_tint(ailments: u16) -> u32 {
+    if ailments & (1 << 11) != 0 {
+        0xff0055 // Charm
+    } else if ailments & 0x20 != 0 {
+        0xb250cd // Poison
+    } else {
+        0xffffff
+    }
+}
+
 impl Ui {
     pub fn prepare(&mut self, game: &Game, title: &zakuro_fs::Title) {
         if let Some(m) = game.map.as_ref().filter(|m| m.world.is_some()) {
@@ -209,11 +221,15 @@ impl Ui {
     pub(super) fn face(&mut self, id: u16, x: i32, y: i32, sz: i32) {
         self.crop_face(id, x, y, sz, 100, 0xffffff);
     }
-    pub(super) fn bust(&mut self, id: u16, x: i32, y: i32, sz: i32) {
-        self.tinted_bust(id, x, y, sz, 0xffffff);
-    }
-    pub(super) fn tinted_bust(&mut self, id: u16, x: i32, y: i32, sz: i32, tint: u32) {
-        self.crop_face(id, x, y, sz, if id == 0 { 53 } else { 89 }, tint);
+    pub(super) fn bust(&mut self, id: u16, ailments: u16, x: i32, y: i32, sz: i32) {
+        self.crop_face(
+            id,
+            x,
+            y,
+            sz,
+            if id == 0 { 53 } else { 89 },
+            portrait_tint(ailments),
+        );
     }
     fn crop_face(&mut self, id: u16, x: i32, y: i32, sz: i32, percent: u32, tint: u32) {
         let Some(Some(pic)) = self.art.portraits.get(&id) else {
@@ -289,5 +305,21 @@ impl Ui {
                 0.68 + 0.32 * pulse,
             );
         }
+    }
+}
+
+#[test]
+fn curing_poison_clears_the_portrait_tint_without_staining_the_background() {
+    let original = [120, 90, 60, 128, 0, 0, 0, 0];
+    let mut face = Pixmap::new(2, 1).unwrap();
+    for (status, rgb) in [
+        (0x20, [83, 28, 48]),
+        (0, [120, 90, 60]),
+        (1 << 11, [120, 0, 20]),
+    ] {
+        face.data_mut().copy_from_slice(&original);
+        Ui::tint(&mut face, portrait_tint(status));
+        assert_eq!(&face.data()[..3], &rgb);
+        assert_eq!(&face.data()[3..], &original[3..]);
     }
 }
