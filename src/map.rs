@@ -434,6 +434,41 @@ mod actor_tests {
         assert_eq!(super::actor_point(168, -2056), 118);
     }
 }
+// The Position caption needs more room than Goal. Share the full hit
+// area with the renderer, including when a layer indicator replaces floors.
+pub fn mapper_slots(world: bool, unknown: bool) -> impl Iterator<Item = (i32, i32, Pad)> {
+    [Pad::UP, Pad::DOWN, Pad::Y, Pad::X, Pad::A, Pad::B]
+        .into_iter()
+        .zip([150, 150, 168, 130, 154, 144])
+        .scan(192, |x, (key, width)| {
+            let left = *x;
+            *x += width;
+            Some((left, width, key))
+        })
+        .filter(move |&(_, _, key)| {
+            (!world || !matches!(key, Pad::UP | Pad::DOWN))
+                && (!unknown || matches!(key, Pad::Y | Pad::X | Pad::B))
+        })
+}
+
+#[test]
+fn mapper_slots_follow_visible_commands() {
+    let at = |world, unknown, x| {
+        mapper_slots(world, unknown)
+            .find(|&(left, width, _)| (left..left + width).contains(&x))
+            .map(|(_, _, key)| key)
+    };
+    assert_eq!(at(false, false, 491), Some(Pad::DOWN));
+    assert_eq!(at(true, false, 491), None);
+    assert_eq!(at(true, false, 492), Some(Pad::Y));
+    assert_eq!(at(false, true, 659), Some(Pad::Y));
+    assert_eq!(at(false, true, 660), Some(Pad::X));
+    assert_eq!(at(true, true, 790), None);
+    assert_eq!(at(true, false, 943), Some(Pad::A));
+    assert_eq!(at(true, true, 944), Some(Pad::B));
+    assert_eq!(at(true, false, 1088), None);
+}
+
 impl Map {
     pub fn free_look(&self) -> bool {
         matches!(

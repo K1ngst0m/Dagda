@@ -700,55 +700,46 @@ impl Ui {
 
     fn mapper_bar(&mut self, map: &Map, view: Plane) {
         let Plane { l, t, h, .. } = view;
-        for (i, (u, v, key, caption)) in [
-            (30, 286, Pad::UP, crate::i18n::FLOOR_UP),
-            (30, 406, Pad::DOWN, crate::i18n::FLOOR_DOWN),
-            (0, 286, Pad::Y, crate::i18n::POSITION),
-            (0, 406, Pad::X, crate::i18n::GOAL),
-            (
-                if map.close { 30 } else { 0 },
-                256,
-                Pad::A,
-                if map.world.is_some() {
-                    crate::i18n::SWITCH
-                } else {
-                    crate::i18n::ZOOM
-                },
-            ),
-            (30, 376, Pad::B, crate::i18n::CLOSE),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            if map.unknown_goal && !matches!(i, 2 | 3 | 5) {
-                continue;
+        if let Some(region) = map.world.as_ref().filter(|_| !map.unknown_goal) {
+            self.label(l + 12, t + h + 36, 22., AQUA, true, crate::i18n::LAYER, 94);
+            for j in 0..3 {
+                self.shade(
+                    l + 107 + 50 * j,
+                    t + h + 23,
+                    44,
+                    11,
+                    if region.layer == j as u8 { AQUA } else { MUTED },
+                    230,
+                );
             }
-            if let Some(region) = map.world.as_ref().filter(|_| i < 2) {
-                if i == 0 {
-                    self.label(l + 12, t + h + 36, 22., AQUA, true, crate::i18n::LAYER, 100);
-                    for j in 0..3 {
-                        self.shade(
-                            l + 107 + 50 * j,
-                            t + h + 23,
-                            44,
-                            11,
-                            if region.layer == j as u8 { AQUA } else { MUTED },
-                            230,
-                        );
-                    }
-                }
-                continue;
-            }
-            let left = l + 149 * i as i32;
+        }
+        for (left, width, key) in crate::map::mapper_slots(map.world.is_some(), map.unknown_goal) {
+            let (u, v, caption) = match key {
+                Pad::UP => (30, 286, crate::i18n::FLOOR_UP),
+                Pad::DOWN => (30, 406, crate::i18n::FLOOR_DOWN),
+                Pad::Y => (0, 286, crate::i18n::POSITION),
+                Pad::X => (0, 406, crate::i18n::GOAL),
+                Pad::A => (
+                    if map.close { 30 } else { 0 },
+                    256,
+                    if map.world.is_some() {
+                        crate::i18n::SWITCH
+                    } else {
+                        crate::i18n::ZOOM
+                    },
+                ),
+                Pad::B => (30, 376, crate::i18n::CLOSE),
+                _ => continue,
+            };
             let enabled = map.floors.allows(key);
             self.art(
                 "mapper",
                 [u, v, 30, 30],
-                [left, t + h + 10, 37, 37],
+                [left, t + h + 13, 30, 30],
                 0xffffff,
                 if enabled { 1. } else { 0.4 },
             );
-            self.hint(left + 38, t + h + 36, 109, key, caption, enabled);
+            self.hint(left + 31, t + h + 36, width - 33, key, caption, enabled);
         }
     }
 }

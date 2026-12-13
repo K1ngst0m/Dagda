@@ -358,7 +358,7 @@ catalog! {
     PLAY_LOG => "Play Log", "プレイ記録", "游戏记录";
     PLEROMA => "Pleroma", "プレロマ", "强化";
     POSE => "Pose", "ポーズ", "姿势";
-    POSITION => "Position", "配置", "位置";
+    POSITION => "Position", "現在地", "定位";
     PRESS_A_KEY_OR_BUTTON_ESC_CANCELS => "Press a key or button. Esc cancels.", "キーまたはボタンを押してください。Escで取消。", "请按下键盘或手柄按键。按 Esc 取消。";
     PREV => "Prev", "前へ", "上一步";
     PREVIEW_UNAVAILABLE => "Preview unavailable", "プレビュー不可", "无法预览";
@@ -441,7 +441,7 @@ catalog! {
     STRENGTHEN => "Strengthen", "強化", "强化";
     SUMMON => "Summon", "召喚", "召唤";
     SWAP => "Swap", "入れ替え", "交换";
-    SWITCH => "Switch", "切り替え", "切换";
+    SWITCH => "Switch", "切替", "切换";
     SYSTEM => "System", "システム", "系统";
     TALK => "TALK", "会話", "交谈";
     TARGET => "TARGET", "対象", "目标";
