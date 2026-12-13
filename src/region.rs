@@ -1,7 +1,8 @@
 //! Region maps have a separate atlas and discovery bits in the save.
 //! Local floor cells may still belong to the previous map during a switch.
-use crate::data::{table, text};
+use crate::data::{half, table, text};
 use crate::game::{word, words};
+use crate::map::Marker;
 use zakuro_core::memory::Memory;
 #[derive(Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Region {
@@ -34,12 +35,83 @@ pub fn position(m: &Memory) -> Option<(i32, i32)> {
     let pos = words::<12>(m, actor.checked_add(0x1c)?)?;
     tokyo(f32::from_bits(word(&pos, 0)), f32::from_bits(word(&pos, 8)))
 }
+
+// MapNextPoint gives every temple the same quest title. MapYuka has
+// the individual place names in nested rectangles, landmark first,
+// then neighborhood. Test the site pin, not the offset quest arrow.
+fn site_bounds(row: &[u8; 24]) -> Option<(i32, i32, i32, i32)> {
+    let coord = |i| half(row, i) as i16 as f32;
+    let (l, t) = tokyo(coord(4), coord(8))?;
+    let (r, b) = tokyo(coord(10), coord(12))?;
+    Some((l, t, r, b))
+}
+
+fn site_names(m: &Memory, markers: &[Marker]) -> Option<Vec<(u8, u8, String)>> {
+    let mut sites: Vec<_> = markers.iter().filter(|p| p.kind == 7119).collect();
+    let mut out = Vec::new();
+    if sites.is_empty() {
+        return Some(out);
+    }
+    let areas = table(m, 44, 0).filter(|t| t.stride == 24)?;
+    let names = table(m, 44, 2).filter(|t| t.stride == 32)?;
+    for i in 0..areas.count.min(8192) {
+        let addr = areas.base + areas.stride * i;
+        // Tokyo (101), any section, area-name rectangle (6).
+        if m.plain_read32(addr)? & 0xff00ff != (101 | (6 << 16)) {
+            continue;
+        }
+        let row = words::<24>(m, addr)?;
+        let index = u32::from(half(&row, 18));
+        if index == 0 || index >= names.count {
+            continue;
+        }
+        let (l, t, r, b) = site_bounds(&row)?;
+        sites.retain(|p| {
+            if !(l..=r).contains(&p.x) || !(t..=b).contains(&p.y) {
+                return true;
+            }
+            let Some(bytes) = words::<32>(m, names.base + names.stride * index) else {
+                return true;
+            };
+            let name = text(&bytes);
+            if name.is_empty() {
+                return true;
+            }
+            out.push((p.cat, p.index, name));
+            false
+        });
+        if sites.is_empty() {
+            break;
+        }
+    }
+    Some(out)
+}
+
+fn order_goals(markers: &mut [Marker], locations: &[(u8, u8, String)]) {
+    markers.sort_by_key(|p| {
+        if p.kind == 7122 {
+            locations
+                .iter()
+                .position(|s| (s.0, s.1) == (p.cat, p.index))
+                .unwrap_or(usize::MAX)
+        } else {
+            usize::MAX
+        }
+    });
+}
+
 impl Region {
-    pub fn read(m: &Memory, id: u32, base: u32) -> Option<Self> {
+    pub fn read(m: &Memory, id: u32, base: u32, markers: &mut Vec<Marker>) -> Option<Self> {
         let save = m.plain_read32(0x57f69c)?;
         let names = m.plain_read32(save.checked_add(0x5384)?)? & 255 != 0;
         let visible = cells(id, &words::<24>(m, save.checked_add(0x4c24)?)?);
+        let sites = if id == 101 {
+            site_names(m, markers).unwrap_or_default()
+        } else {
+            vec![]
+        };
         let mut locations = vec![];
+        let mut paired = Vec::new();
         if let Some(t) = table(m, 73, 0).filter(|v| v.stride == 76) {
             for i in 0..t.count.min(512) {
                 let at = t.base + i * t.stride;
@@ -47,7 +119,20 @@ impl Region {
                     continue;
                 }
                 let r = words::<76>(m, at)?;
-                let name = text(&r[8..40]);
+                let name = if let Some(site) = sites
+                    .iter()
+                    .find(|&&(cat, index, _)| (cat, index) == (r[70], r[71]))
+                {
+                    if markers
+                        .iter()
+                        .any(|p| p.kind == 7122 && (p.cat, p.index) == (r[68], r[69]))
+                    {
+                        paired.push((site.0, site.1));
+                    }
+                    site.2.clone()
+                } else {
+                    text(&r[8..40])
+                };
                 for j in [68, 70, 72] {
                     if r[j] == 0 || r[j + 1] == 0 || name.is_empty() {
                         continue;
@@ -55,6 +140,13 @@ impl Region {
                     locations.push((r[j], r[j + 1], name.clone()))
                 }
             }
+        }
+        // The objective's entry comes before its site in MapNextPoint.
+        // Preserve that order for Goal regardless of which markers
+        // currently fit on the guest display.
+        if !paired.is_empty() {
+            markers.retain(|p| p.kind != 7119 || !paired.contains(&(p.cat, p.index)));
+            order_goals(markers, &locations);
         }
         let layer = m.plain_read32(save.checked_add(0x5388)?)? as u8;
         Some(Self {
@@ -77,6 +169,29 @@ impl Region {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn goal_follows_quest_order_and_skips_an_absent_site() {
+        let marker = |index, kind| super::Marker {
+            index,
+            kind,
+            cat: 179,
+            x: 0,
+            y: 0,
+            sprite: None,
+        };
+        let mut pins = [
+            marker(55, 7119),
+            marker(76, 7122),
+            marker(78, 7122),
+            marker(80, 7122),
+        ];
+        let entries = [80, 78, 76].map(|i| (179, i, String::new()));
+        super::order_goals(&mut pins, &entries);
+        assert_eq!(pins.each_ref().map(|p| p.index), [80, 78, 76, 55]);
+        pins[1..].reverse();
+        super::order_goals(&mut pins[1..], &entries);
+        assert_eq!(pins[1].index, 78);
+    }
     #[test]
     fn tokyo_travel() {
         assert_eq!(super::tokyo(45., -3068.), Some((431, 225)));

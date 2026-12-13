@@ -84,7 +84,9 @@ impl Camera {
             }
         }
         let before = self.position();
-        if changed || recenter {
+        if recenter && map.world.is_some() && !map.goal {
+            self.center = (map.x as f32, map.y as f32);
+        } else if changed || recenter {
             self.center = (plane.cx as f32, plane.cy as f32);
         } else {
             self.translate(map.pan, drag, plane.zoom);

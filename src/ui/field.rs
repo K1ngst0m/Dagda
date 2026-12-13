@@ -1,6 +1,6 @@
 mod pan;
 use super::*;
-use crate::map::{Atlas, Map, Room};
+use crate::map::{Atlas, Map, Marker, Room};
 pub(super) use pan::Camera;
 use zakuro_core::services::hid::PadState as Pad;
 
@@ -37,6 +37,61 @@ impl Plane {
             Some((-dx).atan2(dy).to_degrees()),
         )
     }
+    // The first view of a multi-site quest should show the full route.
+    // Retain integral tile widths so adjacent 64-pixel tiles meet exactly.
+    fn overview(mut self, goals: impl Iterator<Item = (i32, i32)>) -> Self {
+        let mut left = self.cx;
+        let mut right = self.cx;
+        let mut top = self.cy;
+        let mut bottom = self.cy;
+        let mut count = 0;
+        for (x, y) in goals {
+            left = left.min(x);
+            right = right.max(x);
+            top = top.min(y);
+            bottom = bottom.max(y);
+            count += 1;
+        }
+        if count > 1 {
+            let tile = ((self.w - 200) * 64 / (right - left).max(1))
+                .min((self.h - 96) * 64 / (bottom - top).max(1))
+                .clamp(64, 128);
+            self.zoom = tile as f32 / 64.;
+            self.cx = (left + right) / 2;
+            self.cy = (top + bottom) / 2;
+        }
+        self
+    }
+
+    // Offset only off-map icons, along their edge, keeping the arrows
+    // pointed at the original destinations and on-map coordinates exact.
+    fn separate(self, pins: &mut [(i32, i32, Option<f32>)]) {
+        for i in 0..pins.len() {
+            let (x, y, Some(_)) = pins[i] else { continue };
+            let horizontal = (y - self.t - self.h / 2).abs() == self.h / 2 - 22;
+            let free = |a: i32, b: i32| {
+                self.contains(a, b, 21)
+                    && pins.iter().enumerate().all(|(j, &(u, v, dir))| {
+                        j == i
+                            || (j > i && dir.is_some())
+                            || (a - u).abs() >= 25
+                            || (b - v).abs() >= 25
+                    })
+            };
+            if free(x, y) {
+                continue;
+            }
+            if let Some((u, v)) = (1..self.w.max(self.h))
+                .flat_map(|d| [d, -d])
+                .map(|d| if horizontal { (x + d, y) } else { (x, y + d) })
+                .find(|&(u, v)| free(u, v))
+            {
+                pins[i].0 = u;
+                pins[i].1 = v;
+            }
+        }
+    }
+
     fn contains(self, x: i32, y: i32, r: i32) -> bool {
         x >= self.l + r && y >= self.t + r && x < self.l + self.w - r && y < self.t + self.h - r
     }
@@ -73,7 +128,7 @@ fn source(pos: i32, span: i32, encoded: i32) -> i32 {
 }
 fn expanded(map: &Map) -> Plane {
     if map.world.is_some() {
-        Plane {
+        let view = Plane {
             l: 192,
             t: 110,
             w: 896,
@@ -81,6 +136,16 @@ fn expanded(map: &Map) -> Plane {
             cx: map.x,
             cy: map.y,
             zoom: 2.,
+        };
+        if map.goal {
+            view
+        } else {
+            view.overview(
+                map.markers
+                    .iter()
+                    .filter(|p| p.kind == 7122)
+                    .map(|p| (p.x, p.y)),
+            )
         }
     } else {
         let (x0, y0, x1, y1) = bounds(map);
@@ -283,19 +348,21 @@ impl Ui {
                 for &(tx, ty) in &world.visible {
                     let (ax, ay) = view.screen(tx, ty);
                     let (bx, by) = view.screen(tx + 64, ty + 64);
-                    let z = view.zoom as i32;
+                    let span = bx - ax;
                     let left = ax.max(l);
                     let up = ay.max(t);
                     let width = bx.min(l + w) - left;
                     let height = by.min(t + h) - up;
-                    if width >= z && height >= z {
+                    if width > 0 && height > 0 {
+                        let col = (left - ax) * 64 / span;
+                        let row = (up - ay) * 64 / span;
                         self.art(
                             key,
                             [
-                                tx + (left - ax) / z,
-                                ty + (up - ay) / z,
-                                width / z,
-                                height / z,
+                                tx + col,
+                                ty + row,
+                                (width * 64 / span).max(1),
+                                (height * 64 / span).max(1),
                             ],
                             [left, up, width, height],
                             0xffffff,
@@ -307,20 +374,28 @@ impl Ui {
         }
         // Only the local travel view follows the player. Panning and
         // switching layers on the large map must keep absolute positions.
-        let destination = map
+        let tracked = |m: &&Marker| {
+            m.kind == 7122
+                && !big
+                && !map.goal
+                && !map.unknown_goal
+                && (map.world.is_some() || m.cat == map.cat)
+        };
+        let mut pins: Vec<_> = map
             .markers
             .iter()
-            .find(|m| m.kind == 7122)
-            // A local map can carry a flag for a different building. Give
-            // bearings only inside the destination room or out on the world.
-            .filter(|m| {
-                !big && !map.goal && !map.unknown_goal && (map.world.is_some() || m.cat == map.cat)
-            })
-            .map(|m| view.destination(m.x, m.y));
+            .filter(tracked)
+            .map(|m| view.destination(m.x, m.y))
+            .collect();
+        view.separate(&mut pins);
         let radius = if big { 11 } else { 8 };
         for marker in &map.markers {
             let (x, y) = view.screen(marker.x, marker.y);
-            if (map.goal || destination.is_some()) && marker.kind == 7122 {
+            if tracked(&marker)
+                || (map.goal
+                    && marker.kind == 7122
+                    && (map.world.is_none() || (marker.x, marker.y) == (map.x, map.y)))
+            {
                 continue;
             }
             let r = match marker.kind {
@@ -359,7 +434,7 @@ impl Ui {
                 );
             }
         }
-        if let Some((x, y, bearing)) = destination {
+        for &(x, y, bearing) in &pins {
             if let Some(angle) = bearing {
                 self.sprite(
                     "compass",
@@ -387,12 +462,12 @@ impl Ui {
                 (15, 20, 7, 9)
             };
             let mut labels = Vec::new();
+            let mut pins = pins.into_iter();
             for mark in &map.markers {
                 let goal = mark.kind == 7122;
-                let (x, y, radius) = match destination {
-                    Some((x, y, bearing)) if goal => {
-                        (x, y, if bearing.is_some() { 20 } else { 11 })
-                    }
+                let pin = if tracked(&mark) { pins.next() } else { None };
+                let (x, y, radius) = match pin {
+                    Some((x, y, bearing)) => (x, y, if bearing.is_some() { 20 } else { 11 }),
                     _ => {
                         let (x, y) = view.screen(mark.x, mark.y);
                         (x, y, if goal { 22 } else { pad })
@@ -401,14 +476,21 @@ impl Ui {
                 occupied.push((x - radius, y - radius, x + radius, y + radius));
                 let name = region.name(mark.cat, mark.index, mark.kind);
                 if !name.is_empty() && view.contains(x, y, pad) {
-                    labels.push((goal, x, y, radius + 1, name));
+                    labels.push((
+                        goal,
+                        x,
+                        y,
+                        radius + 1,
+                        name,
+                        pin.is_some_and(|(_, _, dir)| dir.is_some()),
+                    ));
                 }
             }
             // A city and its active quest share a name and nearly the
             // same position. Place that name first and draw it only once.
             labels.sort_by_key(|&(goal, ..)| !goal);
             let mut placed = Vec::new();
-            for (goal, x, y, gap, name) in labels {
+            for (goal, x, y, gap, name, edge) in labels {
                 if placed.contains(&name) {
                     continue;
                 }
@@ -434,7 +516,7 @@ impl Ui {
                 ];
                 // Keep the inside edge of a distant flag free for nearby
                 // streets when a label fits alongside its direction arrow.
-                if goal && destination.is_some_and(|(_, _, dir)| dir.is_some()) {
+                if edge {
                     candidates[..4].rotate_left(2);
                 }
                 let Some((left, top)) = candidates
@@ -653,6 +735,47 @@ fn world_minimap_points_along_the_bearing_until_the_goal_is_visible() {
     assert_eq!((x, y), (90, 170));
     assert!((angle.unwrap() - 25.72).abs() < 0.1);
     assert_eq!(view.destination(390, 246), (143, 132, None));
+}
+
+#[test]
+fn world_overview_fits_distant_sites_and_minimap_separates_similar_bearings() {
+    let view = Plane {
+        l: 192,
+        t: 110,
+        w: 896,
+        h: 478,
+        cx: 227,
+        cy: 326,
+        zoom: 2.,
+    };
+    let goals = [(179, 440), (68, 365), (198, 168), (267, 127), (378, 138)];
+    let full = view.overview(goals.into_iter());
+    for (x, y) in goals.into_iter().chain([(view.cx, view.cy)]) {
+        let (u, v) = full.screen(x, y);
+        assert!(full.contains(u, v, 44));
+    }
+    assert_eq!(view.overview([(179, 440)].into_iter()).zoom, 2.);
+    let small = Plane {
+        l: 0,
+        t: 0,
+        w: 252,
+        h: 192,
+        cx: 174,
+        cy: 372,
+        zoom: 1.,
+    };
+    let mut pins = goals.map(|(x, y)| small.destination(x, y));
+    let orig = pins;
+    small.separate(&mut pins);
+    for (i, &(x, y, dir)) in pins.iter().enumerate() {
+        assert_eq!(dir, orig[i].2);
+        if dir.is_none() {
+            assert_eq!(pins[i], orig[i]);
+        }
+        assert!(pins[..i]
+            .iter()
+            .all(|&(u, v, _)| (x - u).abs() >= 25 || (y - v).abs() >= 25));
+    }
 }
 
 #[test]

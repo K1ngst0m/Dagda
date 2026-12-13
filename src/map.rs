@@ -430,11 +430,6 @@ impl Map {
         };
         let section = word(&owner, offset + 4);
         let cat = word(&owner, offset + 8) as u8;
-        let world = if is_region {
-            Some(crate::region::Region::read(m, id, base)?)
-        } else {
-            None
-        };
         let close =
             m.plain_read32(m.plain_read32(0x57f69c)?.checked_add(0x4c00)?)? >> 16 & 255 == 6;
         let floor = m.plain_read32(base + 0x64)? as i8;
@@ -493,10 +488,14 @@ impl Map {
         }
         for i in 0..marker_count {
             let r = words::<76>(m, base + 0x178c + i * 100)?;
-            if half(&r, 52) == 0 {
+            let bank = word(&r, 0);
+            let kind = half(&r, 8);
+            // The world controller already filters the objective list
+            // by quest progress. +52 also culls to the guest viewport.
+            let objective = id == 101 && bank == 11 && matches!(kind, 7119 | 7122);
+            if !objective && half(&r, 52) == 0 {
                 continue;
             }
-            let bank = word(&r, 0);
             if bank != 11 {
                 // Known passages use the current floor's own atlas. Seals
                 // and destructible walls use Lmap_deadman in the field bank.
@@ -534,8 +533,10 @@ impl Map {
                 float(&r, 12)? + float(&r, 20)? / 2,
                 float(&r, 16)? + float(&r, 24)? / 2,
             );
-            let kind = half(&r, 8);
-            if markers.iter().any(|p: &Marker| p.x == x && p.y == y) {
+            if markers
+                .iter()
+                .any(|p: &Marker| p.x == x && p.y == y && (!objective || p.kind == kind))
+            {
                 continue;
             }
             markers.push(Marker {
@@ -556,9 +557,12 @@ impl Map {
                 y,
             });
         }
-        if !is_region {
+        let world = if is_region {
+            Some(crate::region::Region::read(m, id, base, &mut markers)?)
+        } else {
             actors(m, base, id, floor, &mut markers);
-        }
+            None
+        };
         for i in 0..cells {
             let addr = base + 0x84f8 + 48 * i;
             let state = m.plain_read32(addr)?;
