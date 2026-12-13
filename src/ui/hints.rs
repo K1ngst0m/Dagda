@@ -54,6 +54,19 @@ impl Ui {
             return;
         }
         let width = (key.chars().count() as i32 * 12 + 14).clamp(31, (w * 5 / 11).max(31));
+        self.key_back(x, y, w, active);
+        let ink = if active { 0xffffff } else { 0x828791 };
+        self.keycap(x + 5, y - 25, width, 32, key, ink);
+        self.center(
+            x + width + 8,
+            y - 1,
+            w - width - 13,
+            23.,
+            if active { LIGHT } else { MUTED },
+            s,
+        );
+    }
+    fn key_back(&mut self, x: i32, y: i32, w: i32, active: bool) {
         let top = y - 30;
         self.rect(x, top, w, 42, 0x030407);
         self.art(
@@ -77,16 +90,17 @@ impl Ui {
             1,
             if active { 0x929ba5 } else { 0x404855 },
         );
-        let ink = if active { 0xffffff } else { 0x828791 };
-        self.keycap(x + 5, top + 5, width, 32, key, ink);
-        self.center(
-            x + width + 8,
-            y - 1,
-            w - width - 13,
-            23.,
-            if active { LIGHT } else { MUTED },
-            s,
-        );
+    }
+    fn paired_hint(&mut self, x: i32, y: i32, w: i32, keys: [Pad; 2], label: &str) {
+        self.key_back(x, y, w, true);
+        let mut left = x + 5;
+        for key in keys {
+            let name = self.binding(key);
+            let width = (name.chars().count() as i32 * 12 + 14).clamp(31, 64);
+            self.keycap(left, y - 25, width, 32, &name, 0xffffff);
+            left += width + 6;
+        }
+        self.center(left, y - 1, x + w - left - 4, 23., LIGHT, label);
     }
     pub(super) fn keycap(&mut self, x: i32, y: i32, w: i32, h: i32, key: &str, color: u32) {
         let gamepad = self.hints.stamp.is_some_and(|s| s.1);
@@ -141,7 +155,11 @@ impl Ui {
                     (110. + 120. * self.motion.pulse()) as u8,
                 );
             }
-            self.hint(x + 5, y + 31, width - 11, key, name, true)
+            if let Some(other) = alternate(mode, key) {
+                self.paired_hint(x + 5, y + 31, width - 11, [key, other], name);
+            } else {
+                self.hint(x + 5, y + 31, width - 11, key, name, true)
+            }
         }
     }
 }

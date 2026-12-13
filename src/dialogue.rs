@@ -16,10 +16,13 @@ pub const COMMANDS: [(Pad, &str); 7] = [
 pub const TUTORIAL: u8 = 0x80;
 pub const BATTLE_TUTORIAL: u8 = 0x81;
 const NOTICE: u8 = 0x82;
+const REQUEST: u8 = 0x83;
 const SKIP: u8 = 1 << 6;
 pub fn width(mask: u8) -> i32 {
     // Quest and battle results leave a narrow gap between title and Macca.
-    if mask == 12 {
+    if alternate(mask, Pad::A).is_some() {
+        214
+    } else if mask == 12 {
         125
     } else {
         157
@@ -27,7 +30,7 @@ pub fn width(mask: u8) -> i32 {
 }
 pub fn top(mask: u8) -> i32 {
     // Quest updates use the entire top line for the request title.
-    if matches!(mask, 8 | NOTICE) || mask & 0x30 != 0 {
+    if matches!(mask, 8 | NOTICE | REQUEST) || mask & 0x30 != 0 {
         656
     } else {
         6
@@ -56,12 +59,26 @@ pub fn origin(view: View) -> (i32, i32) {
         (left(view.mode), top(view.mode))
     }
 }
+// A paired label still has one hit target. Clicks send the primary
+// button, while the guest accepts either binding from the player.
+pub fn alternate(mask: u8, key: Pad) -> Option<Pad> {
+    let tabs = mask & 0x30 != 0;
+    if key == Pad::A && (tabs || matches!(mask, REQUEST | TUTORIAL | BATTLE_TUTORIAL)) {
+        Some(Pad::B)
+    } else if key == Pad::R && tabs {
+        Some(Pad::L)
+    } else {
+        None
+    }
+}
 pub fn actions(mask: u8) -> impl Iterator<Item = (Pad, &'static str)> {
     let tutorial = matches!(mask, TUTORIAL | BATTLE_TUTORIAL);
     const SCROLL: [(Pad, &str); 3] = [(Pad::Y, "Down"), (Pad::X, "Up"), (Pad::A, "Next")];
     [0, 1, 2, 4, 5, 6, 3].into_iter().filter_map(move |i| {
         if mask == NOTICE {
             (i == 0).then_some((Pad::A, "OK"))
+        } else if mask == REQUEST {
+            (i == 0).then_some((Pad::A, "Next"))
         } else if tutorial {
             SCROLL.get(i).copied()
         } else {
@@ -119,7 +136,7 @@ fn decode(b: &[u8; 60]) -> Option<u8> {
             [21, 0, 0x2e, 0] => Some(8 | 16),
             [21, 0, 0x2f, 0] => Some(8 | 32),
             // A single-sheet request (e.g. Unseal the Ark) has no tab.
-            [18, 0, 0x51, 0] => Some(8),
+            [18, 0, 0x51, 0] => Some(REQUEST),
             _ => None,
         };
     }
@@ -182,6 +199,22 @@ mod tests {
         assert_eq!(decode(&b), None);
     }
     #[test]
+    fn paired_buttons_only_match_grouped_actions() {
+        for mode in [24, 40] {
+            assert_eq!(alternate(mode, Pad::R), Some(Pad::L));
+            assert_eq!(alternate(mode, Pad::A), Some(Pad::B));
+            assert_eq!(actions(mode).count(), 2);
+        }
+        for mode in [8, NOTICE, 15, 15 | SKIP] {
+            assert_eq!(alternate(mode, Pad::A), None);
+            assert_eq!(alternate(mode, Pad::R), None);
+        }
+        for mode in [TUTORIAL, BATTLE_TUTORIAL] {
+            assert_eq!(alternate(mode, Pad::A), Some(Pad::B));
+            assert_eq!(alternate(mode, Pad::X), None);
+        }
+    }
+    #[test]
     fn automatic_tutorial_uses_the_scrolling_keys_and_next() {
         let mut b = [0; 60];
         b[52] = 1;
@@ -211,6 +244,8 @@ mod tests {
         let next = decode(&b).unwrap();
         assert_eq!(actions(next).collect::<Vec<_>>(), [(Pad::A, "Next")]);
         assert_eq!(top(next), 656);
+        assert_eq!(alternate(next, Pad::A), Some(Pad::B));
+        assert_eq!(alternate(next, Pad::R), None);
         b[16] = 2;
         assert_eq!(decode(&b), None);
     }
