@@ -477,7 +477,7 @@ pub fn list(m: &Memory) -> Option<List> {
             let name = if special {
                 crate::i18n::SPECIAL_FUSION
             } else {
-                crate::i18n::RESULTS
+                crate::i18n::FUSION_RESULTS
             };
             Some(List {
                 mode: if compact { COMPACT } else { 108 },

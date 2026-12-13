@@ -486,13 +486,13 @@ impl Ui {
     }
     fn unit_overview(&mut self, game: &Game) {
         self.metal_row(604, 171, 645, 38);
-        self.label(618, 199, 25., LIGHT, true, "Party", 145);
+        self.label(618, 199, 25., LIGHT, true, crate::i18n::PARTY, 145);
         if let Some(u) = game
             .unit_source
             .and_then(|i| game.roster.get(i))
             .and_then(Option::as_ref)
         {
-            self.label(879, 199, 23., PALE, true, "Caster", 102);
+            self.label(879, 199, 23., PALE, true, crate::i18n::CASTER, 102);
             self.label(990, 199, 23., AQUA, true, &u.name, 242);
         }
         for i in 0..game.view.count.min(28) as usize {
@@ -515,7 +515,7 @@ impl Ui {
             self.bust(u.portrait, x + 2, y + 2, h - 4);
             if i >= 4 && game.roster.iter().take(4).flatten().any(|a| a.id == u.id) {
                 self.shade(x, y, w, h, 0x07111a, 171);
-                self.center(x + 40, y + 30, w - 40, 23., LIGHT, "Party");
+                self.center(x + 40, y + 30, w - 40, 23., LIGHT, crate::i18n::PARTY);
             } else {
                 self.condition(u, x + 13, y + 16);
                 let color = if u.hp == 0 { 0xff554d } else { LIGHT };

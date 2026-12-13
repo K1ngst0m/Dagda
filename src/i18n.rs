@@ -1,6 +1,6 @@
 //! Only host text carries a message ID. Guest names and user text stay literal.
 //! The final separator allows a formatted numeric suffix without parsing it.
-use std::{borrow::Cow, collections::HashMap};
+use std::{borrow::Cow, collections::HashMap, sync::LazyLock};
 
 struct Message {
     id: &'static str,
@@ -13,10 +13,20 @@ macro_rules! catalog {
     ($($id:ident => $en:literal, $ja:literal, $zh:literal;)+) => {
         $(#[allow(dead_code)] pub const $id:&str=concat!("\x1f",stringify!($id),"\x1e");)+
         const MESSAGES:&[Message]=&[$(Message{id:$id,en:$en,ja:$ja,zh:$zh},)+];
-        pub fn binding(english:&str)->&str {
-            match english { $($en=>$id,)+ _=>english }
-        }
     }
+}
+
+// Legacy key names have no context. Keep the first ID for shared English
+// labels. Callers that know the context use the corresponding ID directly.
+pub fn binding(english: &str) -> &str {
+    static IDS: LazyLock<HashMap<&str, &str>> = LazyLock::new(|| {
+        let mut ids = HashMap::new();
+        for message in MESSAGES {
+            ids.entry(message.en).or_insert(message.id);
+        }
+        ids
+    });
+    IDS.get(english).copied().unwrap_or(english)
 }
 
 pub struct Catalog {
@@ -363,7 +373,8 @@ catalog! {
     RESTARTING_DISCARDS_UNSAVED_PROGRESS => "Restarting discards unsaved progress.", "再起動すると未保存の進行状況が失われます。", "重启会丢失尚未保存的进度。";
     RESTORE_AND_RESTART => "Restore and restart", "復元して再起動", "恢复并重启";
     RESTORE_BACKUP_PROMPT => "Restore backup?", "バックアップを復元しますか？", "要恢复备份吗？";
-    RESULTS => "Results", "戦闘結果", "战斗结算";
+    RESULTS => "Results", "戦闘結果", "战斗结果";
+    FUSION_RESULTS => "Results", "検索結果", "检索结果";
     RESUME => "Resume", "再開", "继续游戏";
     RESUME_TO_FINISH_FILE_ACCESS => "Resume to finish file access before quitting.", "再開してファイル操作の完了を待ってから終了してください。", "请先继续游戏，等待文件读写完成后再退出。";
     RETRY_PROFILE => "Retry profile", "設定を再読み込み", "重新加载配置";
@@ -457,6 +468,32 @@ catalog! {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn results_use_the_screen_context_even_when_english_labels_match() {
+        assert_eq!(binding("Results"), RESULTS);
+        for (locale, battle, fusion) in [
+            ("en", "Results", "Results"),
+            ("ja", "戦闘結果", "検索結果"),
+            ("zh-Hans", "战斗结果", "检索结果"),
+        ] {
+            let catalog = Catalog::new(locale, Default::default());
+            assert_eq!(catalog.get(RESULTS), battle);
+            assert_eq!(
+                catalog.get(&format!("{FUSION_RESULTS} 3")),
+                format!("{fusion} 3")
+            );
+        }
+        let overrides = Catalog::new(
+            "ja",
+            HashMap::from([
+                ("Results".into(), "Legacy".into()),
+                ("FUSION_RESULTS".into(), "Matches".into()),
+            ]),
+        );
+        assert_eq!(overrides.get(RESULTS), "Legacy");
+        assert_eq!(overrides.get(FUSION_RESULTS), "Matches");
+    }
+
     #[test]
     fn locale_fallback_preserves_guest_names_and_old_overrides() {
         for (locale, value) in [
