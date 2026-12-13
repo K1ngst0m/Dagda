@@ -117,6 +117,15 @@ pub fn camp_keys(v: View) -> impl Iterator<Item = (i32, i32, i32, Pad, &'static 
         ),
         (camp && enabled(v, Pad::Y), 860, 602, 183, Pad::Y, "Zoom"),
         (camp && enabled(v, Pad::X), 1047, 602, 187, Pad::X, "Sort"),
+        (
+            v.page == Page::List
+                && matches!(v.mode, crate::fusion::INHERIT | crate::fusion::PARENTS),
+            927,
+            576,
+            280,
+            Pad::X,
+            "Recs.",
+        ),
         (results, 36, 653, 201, Pad::R, "Hide text"),
         (results, 241, 653, 176, Pad::Y, "Switch"),
         (results, 421, 653, 152, Pad::X, "Sort"),

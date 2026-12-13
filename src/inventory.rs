@@ -30,6 +30,8 @@ pub struct Caster {
 }
 #[derive(Debug, Default, Serialize, PartialEq, Eq)]
 pub struct List {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub other_skills: Option<Box<List>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub skills: Vec<SkillInfo>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -378,6 +380,7 @@ pub fn list(m: &Memory, camp: &crate::menu::Camp) -> Option<List> {
         skills,
         learnable: Vec::new(),
         main_partner: None,
+        other_skills: None,
         quantity: None,
         confirming: false,
         mode: camp.group,

@@ -390,22 +390,9 @@ impl Ui {
             }
             return;
         }
-        if !list.secondary.is_empty() {
-            let top = (y + list.entries.len() as i32 * h + 32).min(424);
-            let x = if list.entries.len() <= 6 { x } else { 49 };
-            self.panel(x - 14, top, w + 28, 181);
-            self.label(x + 13, top + 36, 26., AQUA, true, "Inheriting", 338);
-            for (i, skill) in list.secondary.iter().enumerate() {
-                self.label(
-                    x + 19 + 265 * (i / 4) as i32,
-                    top + 71 + 30 * (i % 4) as i32,
-                    23.,
-                    LIGHT,
-                    true,
-                    skill,
-                    250,
-                );
-            }
+        if let Some(other) = &list.other_skills {
+            self.inheritance(game, list, other, hover);
+            return;
         }
         let search = crate::fusion::search_page(list.mode);
         if search {

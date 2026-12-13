@@ -82,7 +82,7 @@ fn skills(m: &Memory, slots: &[u8], n: usize, row: u32, start: u32, editing: boo
         });
     }
     Some(List {
-        mode: if editing { 103 } else { PREVIEW },
+        mode: if editing { PARENTS } else { PREVIEW },
         heading: if editing {
             "Parent skills"
         } else {
@@ -98,6 +98,57 @@ fn skills(m: &Memory, slots: &[u8], n: usize, row: u32, start: u32, editing: boo
         help: crate::menu::help(m),
         ..Default::default()
     })
+}
+
+fn inheritance_grids(s: &[u8; 0x350]) -> Option<(usize, u32, bool)> {
+    // The left cursor owns the unlocked slots. +0x324 is the number of
+    // parent skills and can exceed both the slot count and the row limit.
+    let count = word(s, 0x2a0) as usize;
+    let row = word(s, 0x2a4);
+    if !(1..=8).contains(&count) || row as usize >= count || s[0x32a] > 1 {
+        return None;
+    }
+    Some((count, row, s[0x32a] != 0))
+}
+
+#[test]
+fn selecting_a_slot_and_choosing_its_skill_are_distinct_actions() {
+    let mut s = [0; 0x350];
+    s[0x2a0] = 4;
+    s[0x2a4] = 3;
+    s[0x324] = 12;
+    assert_eq!(inheritance_grids(&s), Some((4, 3, false)));
+    s[0x32a] = 1;
+    assert_eq!(inheritance_grids(&s), Some((4, 3, true)));
+    s[0x2a4] = 4;
+    assert!(inheritance_grids(&s).is_none());
+}
+pub const INHERIT: u8 = 161;
+pub const PARENTS: u8 = 103;
+fn inheritance(m: &Memory, ptr: u32) -> Option<List> {
+    let s = words::<0x350>(m, ptr + 0x8b60)?;
+    let (count, row, choosing) = inheritance_grids(&s)?;
+    let mut slots = skills(m, &s[..16], count, row, 0, false)?;
+    slots.mode = INHERIT;
+    slots.heading = "Inheriting".into();
+    let parents = skills(
+        m,
+        &s[16..],
+        word(&s, 0x320) as usize,
+        word(&s, 0x2d4),
+        word(&s, 0x2d8),
+        true,
+    )?;
+    // Both cursors persist. Only the focused grid should accept a click.
+    let (mut active, other) = if choosing {
+        (parents, slots)
+    } else {
+        (slots, parents)
+    };
+    active.other_skills = Some(Box::new(other));
+    let status = m.plain_read32(0x588fe8)?;
+    active.learnable = crate::inventory::learnable(m, status)?;
+    Some(active)
 }
 
 pub fn search_page(mode: u8) -> bool {
@@ -392,26 +443,7 @@ pub fn list(m: &Memory) -> Option<List> {
             preview.learnable = crate::inventory::learnable(m, status)?;
             Some(preview)
         }
-        15 => {
-            let s = words::<0x350>(m, ptr + 0x8b60)?;
-            let mut l = skills(
-                m,
-                &s[16..],
-                word(&s, 0x320) as usize,
-                word(&s, 0x2d4),
-                word(&s, 0x2d8),
-                true,
-            )?;
-            for i in 0..word(&s, 0x324).min(8) {
-                let id = half(&s, i as usize * 2);
-                l.secondary.push(if id == 0 {
-                    "- - -".into()
-                } else {
-                    skill_name(m, id)
-                });
-            }
-            Some(l)
-        }
+        15 => inheritance(m, ptr),
         5 | 6 | 9 => search::read(m, ptr, state),
         _ => None,
     }

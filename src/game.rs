@@ -519,7 +519,7 @@ impl Game {
         // all keep the command/list controller alive behind the message.
         let cathedral_line = match next.page {
             Page::Camp if matches!(next.mode, 8 | 10 | 11) => next.shortcuts,
-            Page::List if matches!(next.mode, 102..=105 | 108..=110 | crate::fusion::RECIPE | crate::fusion::COMPACT) => {
+            Page::List if matches!(next.mode, 102..=105 | crate::fusion::INHERIT | 108..=110 | crate::fusion::RECIPE | crate::fusion::COMPACT) => {
                 crate::actions::read(mem).unwrap_or_default()
             }
             _ => 0,

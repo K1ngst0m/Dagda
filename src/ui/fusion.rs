@@ -1,6 +1,77 @@
 use super::*;
 
 impl Ui {
+    pub(super) fn inheritance(
+        &mut self,
+        game: &Game,
+        active: &crate::inventory::List,
+        other: &crate::inventory::List,
+        hover: Option<u8>,
+    ) {
+        let inherited = if active.mode == crate::fusion::INHERIT {
+            active
+        } else {
+            other
+        };
+        for (focused, list) in [(false, other), (true, active)] {
+            let (x, y, w, h) = crate::controls::geometry(crate::game::View {
+                mode: list.mode,
+                count: list.entries.len() as u8,
+                ..game.view
+            });
+            let slots = list.mode == crate::fusion::INHERIT;
+            let n = list.entries.len();
+            self.panel(x - 14, y - 56, w + 28, 69 + h * n as i32);
+            self.label(
+                x + 10,
+                y - 20,
+                28.,
+                if focused { AQUA } else { LIGHT },
+                true,
+                &list.heading,
+                w - 112,
+            );
+            self.center(
+                x + w - 102,
+                y - 20,
+                99,
+                22.,
+                LIGHT,
+                &format!("{} / {}", list.start + u16::from(list.row) + 1, list.total),
+            );
+            self.list_frame(x, y, w, h, list, focused);
+            for (i, e) in list.entries.iter().enumerate() {
+                let t = y + i as i32 * h;
+                let selected = focused && i == usize::from(list.row);
+                if !focused && i == usize::from(list.row) {
+                    self.outline(x, t, w - 3, h, 2, AQUA);
+                }
+                if focused && hover == Some(i as u8) {
+                    self.rect(x + w - 6, t, 4, h, AQUA);
+                }
+                if !slots && e.id != 0 && inherited.entries.iter().any(|v| v.id == e.id) {
+                    self.shade(x, t + 2, w - 3, h - 4, 0x0188b1, 108);
+                }
+                self.skill_strip(
+                    (x, t + h / 2, w - 4, h),
+                    e,
+                    list.skills.get(i).unwrap_or(&Default::default()),
+                    selected,
+                );
+            }
+        }
+        self.panel(
+            487,
+            525,
+            397,
+            if active.learnable.len() > 7 { 75 } else { 50 },
+        );
+        self.learnable(493, 525, 380, &active.learnable);
+        self.help(&active.help);
+        self.camp_keys(game.view);
+        self.footer(true, game.view.ready);
+    }
+
     pub(super) fn fusion_results(
         &mut self,
         game: &Game,

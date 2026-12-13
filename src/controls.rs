@@ -67,6 +67,10 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
             316 - h / 2
         };
         (824, top, 394, gap)
+    } else if view.page == Page::List && view.mode == crate::fusion::INHERIT {
+        (574, 502 - i32::from(view.count.min(8)) * 36, 294, 36)
+    } else if view.page == Page::List && view.mode == crate::fusion::PARENTS {
+        (916, 188, 329, 38)
     } else if view.page == Page::List && crate::fusion::search_page(view.mode) {
         (39, 106, 433, 39)
     } else if view.page == Page::List && view.mode == crate::inventory::TERMINAL {
@@ -1587,6 +1591,26 @@ mod tests {
         view.choice = Some(0);
         view.count = 2;
         assert!(hit_test(view, (710., 683.)).is_none());
+    }
+    #[test]
+    fn fusion_slots_and_parents_only_take_clicks_when_focused() {
+        let mut v = View {
+            page: Page::List,
+            mode: crate::fusion::INHERIT,
+            ready: true,
+            count: 4,
+            ..Default::default()
+        };
+        assert!(matches!(hit_test(v, (630., 450.)), Some(Intent::Row(2))));
+        assert!(hit_test(v, (1060., 230.)).is_none());
+        v.mode = crate::fusion::PARENTS;
+        v.count = 10;
+        assert!(matches!(hit_test(v, (1060., 230.)), Some(Intent::Row(1))));
+        assert!(hit_test(v, (630., 450.)).is_none());
+        assert!(matches!(
+            hit_test(v, (1050., 596.)),
+            Some(Intent::Shortcut(Pad::X))
+        ));
     }
     #[test]
     fn teaching_only_clicks_in_the_active_column() {
