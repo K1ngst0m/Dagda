@@ -14,6 +14,14 @@ No game files are included. Supply your own legally obtained, decrypted USA v2 `
 - **Modding**: Ordered mod profiles (`profile.toml`), dependency and conflict checks, startup recovery UI, text patching with extended CJK font generation (up to 6,355 glyphs), zero-copy archive asset and model replacement, deterministic Rhai script hooks, and IPS/IPS32 code patches.
 - **RecompLauncher ready**: Includes a `recomplauncher.json` manifest for settings and full save/ExtData backup management.
 
+## Screenshots
+
+| | | |
+| :---: | :---: | :---: |
+| ![Shesha Boss Battle](media/screenshots/boss-shesha.webp)<br>Shesha Boss Battle | ![Sukuna-Hikona Boss Battle](media/screenshots/boss-sukuna-hikona.webp)<br>Sukuna-Hikona Boss Battle | ![Metropolitan Government Plaza](media/screenshots/explore-plaza.webp)<br>Metropolitan Government Plaza |
+| ![Shinjuku Exploration](media/screenshots/explore-shinjuku.webp)<br>Shinjuku Exploration | ![Battle Target Selection](media/screenshots/battle-targeting.webp)<br>Battle Target Selection | ![Camp & Party Overview](media/screenshots/camp-menu.webp)<br>Camp & Party Overview |
+| ![Field Skills & Ailments](media/screenshots/field-skills.webp)<br>Field Skills & Ailments | ![Cathedral of Shadows Fusion Search](media/screenshots/fusion-search.webp)<br>Cathedral of Shadows Fusion Search | ![Five-Slot Save & Load](media/screenshots/save-load.webp)<br>Five-Slot Save & Load |
+
 ## Usage
 
 Launch `smt4a` and select your decrypted game file, or pass it directly:
