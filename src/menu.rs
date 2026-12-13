@@ -412,7 +412,9 @@ pub fn source_slot(m: &Memory, mode: u8) -> Option<usize> {
             let (slot, _) = grid_cursor(m, p, 8, a[0x42] != 0)?;
             (slot >= 4).then_some(slot as usize)
         }
-        (2, 8, 21) => {
+        // The grid is already targeting on first entry (0). State 21
+        // is the return from a cast with another target available.
+        (2, 8, 0 | 21) => {
             let caster = half(&a, 0x38);
             if caster == u16::MAX {
                 return Some(0);
