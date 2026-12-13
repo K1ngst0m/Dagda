@@ -21,6 +21,22 @@ impl Plane {
             self.t + self.h / 2 + ((y - self.cy) as f32 * self.zoom).round() as i32,
         )
     }
+    /// Intersect the bearing from the player with the inset minimap
+    /// boundary. Clamping each axis separately would change the bearing.
+    fn destination(self, x: i32, y: i32) -> (i32, i32, Option<f32>) {
+        let (x, y) = self.screen(x, y);
+        if self.contains(x, y, 11) {
+            return (x, y, None);
+        }
+        let (cx, cy) = self.screen(self.cx, self.cy);
+        let (dx, dy) = ((x - cx) as f32, (y - cy) as f32);
+        let scale = ((self.w / 2 - 22) as f32 / dx.abs()).min((self.h / 2 - 22) as f32 / dy.abs());
+        (
+            cx + (dx * scale).round() as i32,
+            cy + (dy * scale).round() as i32,
+            Some((-dx).atan2(dy).to_degrees()),
+        )
+    }
     fn contains(self, x: i32, y: i32, r: i32) -> bool {
         x >= self.l + r && y >= self.t + r && x < self.l + self.w - r && y < self.t + self.h - r
     }
@@ -281,10 +297,18 @@ impl Ui {
                 }
             }
         }
+        // Only the local travel view follows the player. Panning and
+        // switching layers on the large map must keep absolute positions.
+        let destination = map
+            .markers
+            .iter()
+            .find(|m| m.kind == 7122)
+            .filter(|_| !big && map.world.is_some() && !map.goal && !map.unknown_goal)
+            .map(|m| view.destination(m.x, m.y));
         let radius = if big { 11 } else { 8 };
         for marker in &map.markers {
             let (x, y) = view.screen(marker.x, marker.y);
-            if map.goal && marker.kind == 7122 {
+            if (map.goal || destination.is_some()) && marker.kind == 7122 {
                 continue;
             }
             let r = match marker.kind {
@@ -316,52 +340,108 @@ impl Ui {
                 );
             }
         }
+        if let Some((x, y, bearing)) = destination {
+            if let Some(angle) = bearing {
+                self.sprite(
+                    "compass",
+                    [10, 2, 12, 7],
+                    [x - 7, y + 10, 14, 9],
+                    0xff3e44,
+                    1.,
+                    Some((angle, x, y)),
+                );
+            }
+            self.art(
+                "map",
+                [66, 79, 20, 20],
+                [x - 10, y - 10, 20, 20],
+                0xffffff,
+                1.,
+            );
+        }
         if let Some(region) = map.world.as_ref().filter(|r| r.names) {
             let (px, py) = view.screen(map.x, map.y);
             let mut occupied = vec![(px - 16, py - 16, px + 16, py + 16)];
-            let (font, height, advance, gap) = if big {
-                (21, 29, 13, 16)
+            let (font, height, advance, pad) = if big {
+                (21, 29, 12, 14)
             } else {
-                (15, 21, 9, 13)
+                (15, 20, 7, 9)
             };
+            let mut labels = Vec::new();
             for mark in &map.markers {
-                let (x, y) = view.screen(mark.x, mark.y);
-                let radius = if mark.kind == 7122 { 22 } else { 12 };
+                let goal = mark.kind == 7122;
+                let (x, y, radius) = match destination {
+                    Some((x, y, bearing)) if goal => {
+                        (x, y, if bearing.is_some() { 20 } else { 11 })
+                    }
+                    _ => {
+                        let (x, y) = view.screen(mark.x, mark.y);
+                        (x, y, if goal { 22 } else { pad })
+                    }
+                };
                 occupied.push((x - radius, y - radius, x + radius, y + radius));
-            }
-            for mark in &map.markers {
-                if mark.kind == 7122 {
-                    continue;
-                }
                 let name = region.name(mark.cat, mark.index, mark.kind);
-                let (x, y) = view.screen(mark.x, mark.y);
-                if !view.contains(x, y, 12) || name.is_empty() {
+                if !name.is_empty() && view.contains(x, y, pad) {
+                    labels.push((goal, x, y, radius + 1, name));
+                }
+            }
+            // A city and its active quest share a name and nearly the
+            // same position. Place that name first and draw it only once.
+            labels.sort_by_key(|&(goal, ..)| !goal);
+            let mut placed = Vec::new();
+            for (goal, x, y, gap, name) in labels {
+                if placed.contains(&name) {
                     continue;
                 }
-                let width = (name.chars().count() as i32 * advance + 12).clamp(46, 224);
+                let width = (name.chars().count() as i32 * advance + 10).clamp(46, 224);
                 let left = x - width / 2;
-                let Some((left, top)) = [
-                    (left, y - gap - height),
-                    (left, y + gap),
+                let above = y - gap - height;
+                let below = y + gap;
+                let mut candidates = [
+                    (left, above),
+                    (left, below),
                     (x + gap, y - height / 2),
                     (x - width - gap, y - height / 2),
-                    (left, y - height - 25),
-                    (left, y + 25),
-                ]
-                .into_iter()
-                .map(|(lx, ty)| (lx.clamp(l, l + w - width), ty))
-                .find(|&(x, y)| {
-                    y >= t
-                        && y + height <= t + h
-                        && !occupied
-                            .iter()
-                            .any(|&(a, b, c, d)| x < c && x + width > a && y < d && y + height > b)
-                }) else {
+                    (x - 9, above),
+                    (x - width + 9, above),
+                    (x - 9, below),
+                    (x - width + 9, below),
+                    (left, above - 12),
+                    (left, below + 12),
+                    (x + gap, above),
+                    (x - width - gap, above),
+                    (x + gap, below),
+                    (x - width - gap, below),
+                ];
+                // Keep the inside edge of a distant flag free for nearby
+                // streets when a label fits alongside its direction arrow.
+                if goal && destination.is_some_and(|(_, _, dir)| dir.is_some()) {
+                    candidates[..4].rotate_left(2);
+                }
+                let Some((left, top)) = candidates
+                    .into_iter()
+                    .map(|(lx, ty)| (lx.clamp(l, l + w - width), ty))
+                    .find(|&(x, y)| {
+                        y >= t
+                            && y + height <= t + h
+                            && !occupied.iter().any(|&(a, b, c, d)| {
+                                x < c && x + width > a && y < d && y + height > b
+                            })
+                    })
+                else {
                     continue;
                 };
+                placed.push(name);
                 occupied.push((left, top, left + width, top + height));
                 self.shade(left, top, width, height, BG, 214);
-                self.center(left + 3, top + font, width - 6, font as f32, LIGHT, name);
+                self.center(
+                    left + 3,
+                    top + font,
+                    width - 6,
+                    font as f32,
+                    if goal { 0xffedbe } else { LIGHT },
+                    name,
+                );
             }
         }
         let (x, y) = view.screen(map.x, map.y);
@@ -517,4 +597,23 @@ impl Ui {
             self.hint(left + 38, t + h + 36, 109, key, caption, true);
         }
     }
+}
+
+#[test]
+fn world_minimap_points_along_the_bearing_until_the_goal_is_visible() {
+    let view = Plane {
+        l: 0,
+        t: 0,
+        w: 252,
+        h: 192,
+        cx: 373,
+        cy: 210,
+        zoom: 1.,
+    };
+    assert_eq!(view.destination(373, 400), (126, 170, Some(0.)));
+    assert_eq!(view.destination(72, 210), (22, 96, Some(90.)));
+    let (x, y, angle) = view.destination(320, 320);
+    assert_eq!((x, y), (90, 170));
+    assert!((angle.unwrap() - 25.72).abs() < 0.1);
+    assert_eq!(view.destination(390, 246), (143, 132, None));
 }
