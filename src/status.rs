@@ -120,10 +120,7 @@ pub fn party(m: &Memory) -> Option<List> {
             let user = if hero {
                 Some(-1)
             } else {
-                (0..24i16).find(|i| {
-                    m.plain_read32(save + 0xf4 + 0x12c * (*i as u32) + 0x60)
-                        .is_some_and(|w| w >> 16 == u32::from(id))
-                })
+                demon_slot(m, save, id)
             };
             list.mode = if hero { HERO } else { DEMON };
             list.skills = list.entries.iter().map(|e| skill(m, user, e.id)).collect();
@@ -134,4 +131,68 @@ pub fn party(m: &Memory) -> Option<List> {
         }
         _ => None,
     }
+}
+
+// The Talk status widget stages a proposal alongside the current skill
+// array. The persistent demon changes only after the second confirmation.
+fn proposed_skill(status: &[u8; 0xc8]) -> Option<(usize, u16)> {
+    let row = word(status, 0xc4) as usize;
+    let new = u16::try_from(word(status, 0xc0)).ok()?;
+    (row < 8 && !matches!(new, 0 | 0xffff) && !matches!(half(status, 4 + 2 * row), 0 | 0xffff))
+        .then_some((row, new))
+}
+
+pub fn skill_change(m: &Memory) -> Option<List> {
+    let status = m
+        .plain_read32(0x588fe8)
+        .filter(|p| (0x100000..0x40000000).contains(p))?;
+    if m.plain_read32(status + 0x518)? != 0x0e {
+        return None;
+    }
+    let s = words::<0xc8>(m, status + 0x598)?;
+    let (row, new) = proposed_skill(&s)?;
+    let id = half(&s, 0);
+    let save = m
+        .plain_read32(0x57f69c)
+        .filter(|p| (0x100000..0x40000000).contains(p))?;
+    let user = demon_slot(m, save, id)?;
+    let mut list = List {
+        row: row as u8,
+        help: help(m),
+        ..Default::default()
+    };
+    let current = (0..8)
+        .map(|i| half(&s, 4 + i * 2))
+        .take_while(|id| !matches!(*id, 0 | 0xffff));
+    for id in current.chain([new]) {
+        list.entries.push(Entry {
+            id,
+            name: skill_name(m, id),
+            icon: inventory::skill_icon(m, id),
+            ..Default::default()
+        });
+        list.skills.push(skill(m, Some(user), id));
+    }
+    (row + 1 < list.entries.len()).then_some(list)
+}
+
+fn demon_slot(m: &Memory, save: u32, id: u16) -> Option<i16> {
+    (0..24i16).find(|i| {
+        m.plain_read32(save + 0xf4 + 0x12c * (*i as u32) + 0x60)
+            .is_some_and(|w| w >> 16 == u32::from(id))
+    })
+}
+
+#[test]
+fn a_proposal_needs_a_live_source_and_target() {
+    let mut s = [0u8; 0xc8];
+    s[6..8].copy_from_slice(&81u16.to_le_bytes());
+    s[0xc4] = 1;
+    assert_eq!(proposed_skill(&s), None);
+    s[0xc0] = 191;
+    assert_eq!(proposed_skill(&s), Some((1, 191)));
+    s[0xc4] = 2;
+    assert_eq!(proposed_skill(&s), None);
+    s[0xc4..].fill(255);
+    assert_eq!(proposed_skill(&s), None);
 }

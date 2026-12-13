@@ -51,7 +51,9 @@ pub fn price_visible(m: &Memory) -> bool {
 }
 
 pub fn origin(view: View) -> (i32, i32) {
-    if view.price_visible || matches!(view.mode, SERVICE_EXIT | SERVICE_CANCEL) {
+    if view.skill_change {
+        (38, 7)
+    } else if view.price_visible || matches!(view.mode, SERVICE_EXIT | SERVICE_CANCEL) {
         // Below the association name and to the left of the two totals.
         (
             788 - width(view.mode) * actions(view.mode).count() as i32,

@@ -74,6 +74,7 @@ pub struct View {
     pub partner_level: bool,
     pub partner_line: bool,
     pub price_visible: bool,
+    pub skill_change: bool,
     pub ready: bool,
     pub shortcuts: u16,
     pub mode: u8,
@@ -84,6 +85,7 @@ pub struct View {
 pub struct Game {
     pub title_notice: Option<u8>,
     pub dds_message: bool,
+    pub skill_change: Option<crate::inventory::List>,
     pub file_busy: bool,
     pub name: Option<crate::name::Form>,
     pub(crate) save_ptr: u32,
@@ -505,14 +507,27 @@ impl Game {
         // line. Publishing them now would disable the Next button itself.
         let battle_line = next.page == Page::Battle && next.shortcuts & crate::actions::NEXT != 0;
         let mut choices = crate::menu::choices(mem).filter(|c| c.interactive || !battle_line);
-        // DDS is still under the Camp controller while the game explains
-        // the offline service. Let its message window own the action bar.
-        let dds = next.page == Page::Camp
-            && self.camp.as_ref().is_some_and(|c| {
-                c.group == 9
-                    && c.state == 70
-                    && c.entries.get(c.row as usize).is_some_and(|e| e.id == 51)
-            });
+        // Party > Talk and DDS keep Camp alive while the message
+        // window owns input. A gift can lead straight into another
+        // conversation or a skill change, without reopening the menu.
+        let command = self
+            .camp
+            .as_ref()
+            .filter(|_| next.page == Page::Camp)
+            .and_then(|c| Some((c.group, c.state, c.entries.get(c.row as usize)?.id)));
+        let dds = command == Some((9, 70, 51));
+        let talk = command == Some((4, 74, 17));
+        if talk {
+            next.page = Page::Hidden;
+            next.mode = 0;
+        }
+        let change = (talk
+            && crate::actions::enabled(next, zakuro_core::services::hid::PadState::A))
+        .then(|| crate::status::skill_change(mem))
+        .flatten();
+        next.skill_change = change.is_some();
+        changed |= self.skill_change != change;
+        self.skill_change = change;
         let difficulty_message = next.page == Page::Difficulty && !next.ready;
         // The completion message can wait indefinitely for Next. Don't
         // leave a disabled slot selector on top of its action bar.
@@ -560,7 +575,11 @@ impl Game {
                 next.shortcuts = crate::actions::read(mem).unwrap_or_default();
             }
             if next.page == Page::Hidden {
-                let help = crate::menu::choice_help(mem);
+                let help = if self.skill_change.is_some() {
+                    vec![]
+                } else {
+                    crate::menu::choice_help(mem)
+                };
                 changed |= help != self.help;
                 self.help = help;
             }
@@ -572,6 +591,7 @@ impl Game {
         self.dds_message = dds;
         let results = (next.page == Page::Dialogue
             && !dds
+            && !talk
             && !field_message
             && !difficulty_message
             && !file_message
@@ -633,7 +653,7 @@ impl Game {
             writeln!(
                 out,
                 "{}",
-                json!({"f":frame,"whisper":changed.then_some(&self.whisper),"stats":changed.then_some(&self.stats),"results":changed.then_some(&self.results),"name":(changed&&next.page==Page::Name).then_some(&self.name),"samples":samples,"view":self.view,"map":(next.page==Page::Field&&changed).then_some(&self.map),"location":self.area,"prompt":self.choices,"unit_source":self.unit_source,"list":(changed&&next.page==Page::List).then_some(&self.list),"help":(changed&&matches!(next.page,Page::Units|Page::Battle)).then_some(&self.help),"settings":(old!=next).then_some(&self.settings),"roster":(changed&&next.page==Page::Camp).then_some(&self.roster),"battle":(next.page==Page::Battle && changed).then_some(&self.battle),"player":(old!=next).then_some(&self.player),"camp":(old!=next&&next.page==Page::Camp).then_some(&self.camp),"slots":(old!=next&&save.is_some()).then_some(&self.slots),"between":sys.shows_between(),"file_busy":self.file_busy,"flags":save.map(|x|x[..24].to_vec()),
+                json!({"f":frame,"skill_change":changed.then_some(&self.skill_change),"whisper":changed.then_some(&self.whisper),"stats":changed.then_some(&self.stats),"results":changed.then_some(&self.results),"name":(changed&&next.page==Page::Name).then_some(&self.name),"samples":samples,"view":self.view,"map":(next.page==Page::Field&&changed).then_some(&self.map),"location":self.area,"prompt":self.choices,"unit_source":self.unit_source,"list":(changed&&next.page==Page::List).then_some(&self.list),"help":(changed&&matches!(next.page,Page::Units|Page::Battle)).then_some(&self.help),"settings":(old!=next).then_some(&self.settings),"roster":(changed&&next.page==Page::Camp).then_some(&self.roster),"battle":(next.page==Page::Battle && changed).then_some(&self.battle),"player":(old!=next).then_some(&self.player),"camp":(old!=next&&next.page==Page::Camp).then_some(&self.camp),"slots":(old!=next&&save.is_some()).then_some(&self.slots),"between":sys.shows_between(),"file_busy":self.file_busy,"flags":save.map(|x|x[..24].to_vec()),
                    "title_bytes":title.map(|x|x[0x60..0x78].to_vec()),
                    "title":title.map(|x|json!([format!("{title_ptr:08x}"),word(&x,8),x[0x10],x[0x60],x[0x61],x[0x62],f32::from_bits(word(&x,0x6c))])),
                    "save":save.map(|x|json!([format!("{:08x}",self.save_ptr),x[4],x[7],x[8],x[0x12],x[0x14],x[0x15],x[0x5c],x[0x68],&x[0x2ec..0x2f1],word(&x,0x2f4),word(&x,0x2f8),x[0x30c],word(&x,0x448)])),

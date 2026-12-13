@@ -200,3 +200,45 @@ impl Ui {
         }
     }
 }
+
+impl Ui {
+    pub(super) fn skill_change(&mut self, list: &crate::inventory::List, confirming: bool) {
+        let (x, w) = (57, 424);
+        let last = list.entries.len() - 1;
+        let row = usize::from(list.row);
+        // Keep the two relevant skills above the reply box. The other
+        // rows return if the player chooses Reconsider.
+        let n = if confirming { 1 } else { last };
+        let h = if n > 6 { 32 } else { 40 };
+        let y = if confirming { 68 } else { 114 };
+        let bottom = y + n as i32 * h;
+        let new = bottom + 49;
+        self.panel(x - 15, y - 45, w + 30, new + h - y + 64);
+        self.center(x, y - 13, w, 25., AQUA, "Skills");
+        for i in 0..n {
+            let k = if confirming { row } else { i };
+            let top = y + h * i as i32;
+            self.metal_row(x, top, w, h);
+            if k == row {
+                self.rect(x, top, 5, h, 0xffcd5e);
+            }
+            self.skill_strip(
+                (x, top + h / 2, w, h),
+                &list.entries[k],
+                &list.skills[k],
+                false,
+            );
+        }
+        self.center(x, bottom + 32, w, 24., AQUA, "Changed skill");
+        self.focus_bar(x - 13, new - 3, w + 13, h + 6, true);
+        self.skill_strip(
+            (x, new + h / 2, w, h),
+            &list.entries[last],
+            &list.skills[last],
+            true,
+        );
+        if !confirming {
+            self.floating_help(x - 15, new + h + 23, w + 30, &list.help);
+        }
+    }
+}

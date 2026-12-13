@@ -46,7 +46,9 @@ fn story_reply(view: View) -> bool {
 
 pub const GEAR_SLOTS: (i32, i32, i32, i32) = (565, 113, 622, 48);
 pub fn geometry(view: View) -> (i32, i32, i32, i32) {
-    if partner_prompt(view) {
+    if view.skill_change && view.choice.is_some() {
+        (57, 312, 424, 58)
+    } else if partner_prompt(view) {
         (352, 650, 288, 53)
     } else if view.page == Page::Stats && view.choice.is_some() {
         // Between Nanashi's face and the two-line confirmation message.
@@ -752,6 +754,42 @@ mod tests {
             assert!(load.buttons.contains(Pad::A));
         }
     }
+    #[test]
+    fn talk_skill_controls_stay_left_of_the_speaker() {
+        let mut v = View {
+            page: Page::Hidden,
+            skill_change: true,
+            ready: true,
+            choice: Some(0),
+            count: 2,
+            shortcuts: 0x4a00,
+            ..Default::default()
+        };
+        let (l, t, w, h) = geometry(v);
+        assert!(l + w < 570 && t + h * 2 < 540);
+        for i in 0..2 {
+            assert!(
+                matches!(hit_test(v, ((l+50) as f32,(t+i*h+25) as f32)), Some(Intent::Row(n)) if i==i32::from(n))
+            );
+        }
+        for (x, y, _, _) in prompt_keys(v) {
+            assert!(x > 0 && x + 130 < 570 && y > 215 && y + 46 < t);
+            assert!(hit_test(v, ((x + 50) as f32, (y + 20) as f32)).is_some());
+        }
+        v.page = Page::Dialogue;
+        v.choice = None;
+        v.mode = 0x85;
+        v.count = 3;
+        let (x, y) = crate::dialogue::origin(v);
+        for i in 0..3 {
+            let px = x + crate::dialogue::width(v.mode) * i + 42;
+            assert!(px < 570);
+            assert!(
+                matches!(hit_test(v,(px as f32,(y+18) as f32)),Some(Intent::Row(n)) if i==i32::from(n))
+            );
+        }
+    }
+
     #[test]
     fn stat_confirmation_preserves_all_three_controls_below_the_choices() {
         let v = View {

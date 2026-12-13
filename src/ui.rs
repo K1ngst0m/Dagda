@@ -1035,6 +1035,10 @@ impl Ui {
             }
             _ => self.active = false,
         }
+        if let Some(change) = &game.skill_change {
+            self.skill_change(change, game.choices.is_some());
+            self.active = true;
+        }
         if game.choices.is_some() {
             self.prompt(game, hover);
             self.active = true
