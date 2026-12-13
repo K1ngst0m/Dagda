@@ -1641,25 +1641,33 @@ mod tests {
     }
     #[test]
     fn horizontal_command_rail_has_no_hidden_rows() {
-        let view = View {
-            page: Page::Battle,
-            mode: 1,
-            count: 6,
-            ready: true,
-            shortcuts: 0x227,
-            ..Default::default()
-        };
-        let (x, y, w, h) = geometry(view);
-        for i in 0..6 {
-            assert!(
-                matches!(hit_test(view,((x+w*i+8)as f32,(y+8)as f32)),Some(Intent::Row(n))if i==n as i32)
-            );
+        for count in [3, 4, 6] {
+            let view = View {
+                page: Page::Battle,
+                mode: 1,
+                count,
+                ready: true,
+                shortcuts: 0x227,
+                ..Default::default()
+            };
+            let (x, y, w, h) = geometry(view);
+            for i in 0..i32::from(count) {
+                assert!(
+                    matches!(hit_test(view,((x+w*i+8)as f32,(y+8)as f32)),Some(Intent::Row(n))if i==n as i32)
+                );
+            }
+            assert!(hit_test(view, ((x + 7) as f32, (y + h + 10) as f32)).is_none());
+            assert!(matches!(
+                hit_test(view, (1155., 673.)),
+                Some(Intent::Confirm)
+            ));
+            for edge in [x - 1, x + w * i32::from(count)] {
+                assert!(!matches!(
+                    hit_test(view, (edge as f32, (y + 8) as f32)),
+                    Some(Intent::Row(_))
+                ));
+            }
         }
-        assert!(hit_test(view, ((x + 7) as f32, (y + h + 10) as f32)).is_none());
-        assert!(matches!(
-            hit_test(view, (1155., 673.)),
-            Some(Intent::Confirm)
-        ));
     }
     #[test]
     fn scout_advances_and_selects_without_covering_the_speaker() {

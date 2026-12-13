@@ -340,7 +340,10 @@ impl Ui {
     }
     fn commands(&mut self, b: &crate::battle::Battle, x: i32, t: i32, w: i32, hover: Option<u8>) {
         // The command strip stays behind the open ability picker.
-        let count = if b.actor == 0 { 6 } else { 4 };
+        let count = b.commands.len() as i32;
+        if count == 0 {
+            return;
+        }
         let open = b.mode == 8;
         let active = if open { 0 } else { b.row };
         let edge = w - 10;
@@ -351,17 +354,10 @@ impl Ui {
             0xffffff,
             1.,
         );
-        let names = [
-            crate::i18n::SKILL_LABEL,
-            crate::i18n::ITEM_LABEL,
-            crate::i18n::TALK_LABEL,
-            crate::i18n::SWAP,
-            crate::i18n::FLEE,
-            crate::i18n::NEXT,
-        ];
-        for i in 0..count {
+        use crate::battle::Command;
+        for (i, &command) in b.commands.iter().enumerate() {
             let current = active == i as u8;
-            let j = if count == 4 && i > 0 { i + 2 } else { i };
+            let i = i as i32;
             let left = x + i * w + 5;
             let up = if open {
                 if current {
@@ -374,34 +370,24 @@ impl Ui {
             };
             let top = t + 9 - (up * 14.) as i32;
             self.command_tile(left, top, edge, current);
-            let (a, c) = match j {
-                0 => (0, 0),
-                1 => (0, 3),
-                2 => (4, 8),
-                3 => (0, 8),
-                4 => (6, 7),
-                _ => (0, 0),
+            let (atlas, rect) = match command {
+                Command::Skill => ("commands", [0, 0, 24, 24]),
+                Command::Item => ("commands", [0, 72, 24, 24]),
+                Command::Talk => ("war", [153, 25, 22, 22]),
+                Command::Swap => ("war", [128, 49, 23, 22]),
+                Command::Flee => ("war", [153, 49, 22, 22]),
+                Command::Next => ("war", [128, 72, 23, 23]),
             };
             let sz = edge * 2 / 3;
             let dst = [left + (edge - sz) / 2, top + (edge - sz) / 2 - 1, sz, sz];
             let tint = if current { 0xffffff } else { 0x181711 };
-            if j == 5 {
-                self.art("war", [128, 72, 23, 23], dst, tint, 1.);
-            } else if j == 2 {
-                self.art("war", [153, 25, 22, 22], dst, tint, 1.);
-            } else if j == 3 {
-                self.art("war", [128, 49, 23, 22], dst, tint, 1.);
-            } else if j == 4 {
-                self.art("war", [153, 49, 22, 22], dst, tint, 1.);
-            } else {
-                self.art("commands", [a * 24, c * 24, 24, 24], dst, tint, 1.);
-            }
+            self.art(atlas, rect, dst, tint, 1.);
             if !open && hover == Some(i as u8) {
                 self.outline(left, top, edge, edge, 3, 0xffffff);
             }
             // Full-height glyphs need room below the bright bottom edge,
             // including when the selected command is raised.
-            let name = names[j as usize];
+            let name = command.label();
             let (baseline, size) = if self.strings.get(name).is_ascii() {
                 (11, if current { 26. } else { 23. })
             } else {
@@ -723,7 +709,7 @@ impl Ui {
         let (x, t, w, h) = crate::controls::geometry(game.view);
         if b.mode == 8 || b.mode == 1 {
             if b.mode == 8 {
-                let count = if b.actor == 0 { 6 } else { 4 };
+                let count = b.commands.len() as i32;
                 self.commands(b, 1050 - count * 34, 519, 68, None);
                 self.ability_picker(b, hover, (x, t, w, h));
             } else {

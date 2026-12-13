@@ -310,8 +310,46 @@ fn callouts(m: &Memory, hud: u32) -> Callouts {
     marks
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Command {
+    Skill,
+    Item,
+    Talk,
+    Swap,
+    Flee,
+    Next,
+}
+
+impl Command {
+    pub fn label(self) -> &'static str {
+        use crate::i18n;
+        match self {
+            Self::Skill => i18n::SKILL_LABEL,
+            Self::Item => i18n::ITEM_LABEL,
+            Self::Talk => i18n::TALK_LABEL,
+            Self::Swap => i18n::SWAP,
+            Self::Flee => i18n::FLEE,
+            Self::Next => i18n::NEXT,
+        }
+    }
+
+    // A demon can lose Swap when the hunter falls. The controller
+    // retains the same compact strip while the skill list is open.
+    fn strip(actor: usize, count: u32) -> &'static [Self] {
+        use Command::*;
+        match (actor, count) {
+            (0, 6) => &[Skill, Item, Talk, Swap, Flee, Next],
+            (1..=3, 4) => &[Skill, Swap, Flee, Next],
+            (1..=3, 3) => &[Skill, Flee, Next],
+            _ => &[],
+        }
+    }
+}
+
 #[derive(Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Battle {
+    #[serde(skip)]
+    pub commands: &'static [Command],
     #[serde(skip_serializing_if = "Option::is_none")]
     pub holding: Option<crate::inventory::Entry>,
     pub mode: u8,
@@ -555,6 +593,9 @@ impl Battle {
             return Some(b);
         }
         let list = &cmd[0xbc + actor * 100..];
+        if matches!(mode, 1 | 8) {
+            b.commands = Command::strip(actor, word(list, 0x38));
+        }
         let grid = &cmd[0x24c..];
         let (skill_count, selected) = skill_cursor(grid);
         // Preview and target confirmation share a four-word MP delta
@@ -582,26 +623,12 @@ impl Battle {
         };
         match mode {
             1 => {
-                let count = word(list, 0x38);
                 b.row = word(list, 0x48) as u8;
-                let entries: &[&str] = match (actor, count) {
-                    (0, 6) => &[
-                        crate::i18n::SKILL_LABEL,
-                        crate::i18n::ITEM_LABEL,
-                        crate::i18n::TALK_LABEL,
-                        crate::i18n::SWAP,
-                        crate::i18n::FLEE,
-                        crate::i18n::NEXT,
-                    ],
-                    (_, 4) => &[
-                        crate::i18n::SKILL_LABEL,
-                        crate::i18n::SWAP,
-                        crate::i18n::FLEE,
-                        crate::i18n::NEXT,
-                    ],
-                    _ => &[],
-                };
-                b.rows = entries.iter().map(|s| s.to_string()).collect();
+                b.rows = b
+                    .commands
+                    .iter()
+                    .map(|cmd| cmd.label().to_owned())
+                    .collect();
             }
             4 => {
                 // The Enemy / Demon picker reuses the game's sort list.
@@ -876,6 +903,15 @@ mod tests {
         b.rows.clear();
         assert_eq!(b.party_focus(), None);
     }
+    #[test]
+    fn demon_strip_can_drop_swap_without_changing_the_last_two_commands() {
+        use super::Command::{self, *};
+        assert_eq!(Command::strip(3, 3), [Skill, Flee, Next]);
+        assert_eq!(Command::strip(3, 4), [Skill, Swap, Flee, Next]);
+        assert_eq!(Command::strip(0, 6), [Skill, Item, Talk, Swap, Flee, Next]);
+        assert!(Command::strip(4, 3).is_empty());
+    }
+
     #[test]
     fn actor_actions_follow_battle_slots_and_optional_gun() {
         let mut slots = [0; 16];
