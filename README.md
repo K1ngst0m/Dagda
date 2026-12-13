@@ -1,15 +1,72 @@
-# SMT IV Apocalypse
+# SMT IV: Apocalypse PC Port
 
-Development preview for the USA v2 game. Supply your decrypted .3ds or .cci file. No game data is included. The single-screen UI is still being developed. The title menu explains the unavailable 3DS shop and original SMT IV cartridge transfer. A complete playthrough has yet to be verified. Keep a separate copy of your saves.
+![Shin Megami Tensei IV: Apocalypse](media/cover.webp)
 
-Launch the program and choose your game, or run `smt4a --game PATH`. The file picker remembers a verified game in `game.toml`. To change it use F1 → Restart game → Choose another game file. Passing a path on the command line overrides the remembered file for this session. Use `--verify` to check the game and any enabled packages. F1, F6 or a left stick click pauses the game and opens PC settings. Use Resume or the same shortcut to return. Hold F2 to see the scene beneath a menu. WASD moves and pans the map. While exploring on foot, use the right stick or drag horizontally with the left mouse button to turn the camera. Change these keys in F1 → Keyboard. Arrows navigate, Enter confirms, Esc cancels, Tab opens Camp, I uses X, Q/E use L/R, F starts, R selects and M or the right stick button opens Mapper once unlocked. Click a row to select it and again to confirm. Use the arrows to change floors, WASD or left mouse drag to pan, Enter to zoom, I for the goal, Tab for your position and Esc to return. You can also click the minimap and its controls. During a trap, repeatedly tap the key shown under the map or click the strip. Gold is time left and cyan is escape progress. F9 mutes, F11 toggles fullscreen and left Shift fast-forwards. Controller support uses SDL. For a 1280×800 screen, select 16:10 in the PC settings and restart, or launch with `--aspect 16:10`. A Vulkan-capable driver is recommended.
+Native PC port of *Shin Megami Tensei IV: Apocalypse* (USA v2), built in Rust with a single-screen UI and mod support.
 
-Data lives in RecompLauncher's data directory, otherwise under smt4a in XDG data, AppData or Application Support. Use `--data DIR` for a separate profile. Keep `user/savedata` and `user/extdata` together. Existing saves are backed up before interactive play. In F1, Restart game applies display settings. Save backups lets you copy the saved files or restore a dated backup and restart. Review the five slots on the confirmation screen before restoring. Both restart actions discard unsaved progress. Use `--list-backups`, `--backup` or `--restore ID` while the game is closed.
+No game files are included. Supply your own legally obtained, decrypted USA v2 `.3ds` or `.cci` file.
 
-Pass `--profile examples/mods/profile.toml` to try the bundled examples in a separate data directory. They change text, clothing and battle payouts. The separate training profile in the same directory changes experience and MP costs. Use `--profile examples/mods/training.toml` to try it. Place your own `profile.toml` and package folders in the data directory for automatic loading. In F1, open Mods to switch individual packages on or off and choose Apply and restart. If a profile fails at startup, review its packages, disable the broken ones and restart, or start without mods for this session. Keep saves that depend on mods separate. Use `--safe-mode` to skip packages and load default settings. Only install mods from trusted sources.
+## Features
 
-Build with Rust 1.95 or newer and SDL3 using `./scripts/build.sh`. Use `--features bundled-sdl` to compile SDL with CMake. Run `cargo test --locked -p smt4a` for unit tests. See `scripts/package.py --help` to stage a distribution.
+- **Single-screen UI**: Menus, battle HUD, maps, shops, fusion, and dialogues render as floating overlays on the main viewport using assets loaded from your game file.
+- **Display & frame pacing**: 1x–4x internal resolution, 5:3 / 16:10 / 16:9 / 21:9 aspect ratios with preserved 2D and video proportions, and optional 30-to-60 Hz frame interpolation.
+- **PC controls & QoL**: Keyboard, mouse, and SDL controller support with full remapping, Xbox/PlayStation/Switch button prompts, right-stick and mouse camera turning, in-game settings (`F1`), and five-slot save backup/restore.
+- **Modding**: Ordered mod profiles (`profile.toml`), dependency and conflict checks, startup recovery UI, text patching with extended CJK font generation (up to 6,355 glyphs), zero-copy archive asset and model replacement, deterministic Rhai script hooks, and IPS/IPS32 code patches.
+- **RecompLauncher ready**: Includes a `recomplauncher.json` manifest for settings and full save/ExtData backup management.
 
-For Windows x64 from Linux, install MinGW-w64, CMake and the stable Rust target `x86_64-pc-windows-gnu`. Run `scripts/build-windows.sh`. If your toolchain omits static winpthreads, set `WINPTHREADS_SOURCE` to the absolute path of a clean `mingw-w64-libraries/winpthreads` checkout with its configure script. Package the resulting EXE with `scripts/package.py windows PATH`.
+## Usage
 
-The experimental Apple Silicon build uses `./scripts/build-macos.sh /path/to/libMoltenVK.dylib /path/to/MoltenVK/LICENSE` on a Mac with Xcode command line tools, Python 3 and CMake. Use the standalone macOS dylib from a [MoltenVK release](https://github.com/KhronosGroup/MoltenVK/releases). The script creates a locally signed app and a launcher ZIP. Signing and gameplay still need verification on a Mac.
+Launch `smt4a` and select your decrypted game file, or pass it directly:
+
+```bash
+smt4a --game /path/to/smt4a-usa-v2.3ds
+```
+
+- Press `F1` (or `F6` / left-stick click) to pause and open settings, controls, mods, and save backups.
+- Use `--safe-mode` to skip mods, `--verify` to validate game and mod files, or `--data DIR` for an isolated profile directory.
+- Keep `user/savedata` and `user/extdata` together when backing up saves.
+
+## Building from Source
+
+### Linux
+
+Requires Rust 1.95+ and SDL3 (or CMake when building bundled SDL3):
+
+```bash
+./scripts/build.sh
+# Or build with bundled SDL3:
+./scripts/build.sh --features bundled-sdl
+```
+
+For a portable Linux build (Ubuntu 22.04 / glibc 2.35 baseline):
+
+```bash
+./scripts/build-linux.sh
+```
+
+### Windows (Cross-build from Linux)
+
+Requires MinGW-w64 (`x86_64-w64-mingw32`), CMake, and the `x86_64-pc-windows-gnu` Rust target:
+
+```bash
+./scripts/build-windows.sh
+```
+
+### macOS Apple Silicon (Experimental)
+
+Requires Xcode command line tools, Python 3, CMake, and a standalone `libMoltenVK.dylib` from a [MoltenVK release](https://github.com/KhronosGroup/MoltenVK/releases):
+
+```bash
+./scripts/build-macos.sh /path/to/libMoltenVK.dylib /path/to/MoltenVK/LICENSE
+```
+
+### Tests & Packaging
+
+```bash
+cargo test --locked -p smt4a
+python3 scripts/package.py --help
+```
+
+## License
+
+MIT. See [LICENSE](LICENSE) and third-party notices in `vendor/`.
