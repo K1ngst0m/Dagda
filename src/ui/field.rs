@@ -793,7 +793,13 @@ fn escape_prompt_tracks_bindings_and_keeps_both_gauges_visible() -> crate::Resul
     };
     let root = tempfile::tempdir()?;
     let title = zakuro_fs::Title::load(std::path::Path::new(&path))?;
-    let mut ui = Ui::new(root.path(), &title, &Default::default(), false)?;
+    let mut ui = Ui::new(
+        root.path(),
+        &title,
+        &Default::default(),
+        false,
+        &Default::default(),
+    )?;
     let mut menu = Menu::new(Default::default(), root.path().to_owned());
     let index = ACTIONS.iter().position(|a| a.1 == Pad::X).unwrap();
     let keys = crate::map::FieldKeys::Trap {

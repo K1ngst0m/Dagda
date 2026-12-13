@@ -3,16 +3,16 @@
 use crate::{game::word, Result};
 use encoding_rs::SHIFT_JIS;
 
-fn encode(s: &str) -> Result<Vec<u8>> {
+fn encode(codec: &super::charset::Codec, s: &str) -> Result<Vec<u8>> {
     if s.is_empty() || s.chars().any(char::is_control) {
         return Err("Expected non-empty printable text".into());
     }
-    let wide = s
+    let wide = super::charset::nfc(s)
         .chars()
         .map(|c| match c {
             ' ' => '\u{3000}',
             '!'..='~' => char::from_u32(c as u32 + 0xfee0).unwrap(),
-            c => super::charset::encode(c),
+            c => codec.encode(c),
         })
         .collect::<String>();
     let (bytes, _, bad) = SHIFT_JIS.encode(&wide);
@@ -55,9 +55,15 @@ pub(super) fn directory(src: &[u8]) -> Result<(usize, usize)> {
     Ok((head, p))
 }
 
-pub fn patch(src: &[u8], id: u32, from: &str, to: &str) -> Result<Vec<u8>> {
-    let needle = encode(from)?;
-    let replacement = encode(to)?;
+pub fn patch(
+    codec: &super::charset::Codec,
+    src: &[u8],
+    id: u32,
+    from: &str,
+    to: &str,
+) -> Result<Vec<u8>> {
+    let needle = encode(&Default::default(), from)?;
+    let replacement = encode(codec, to)?;
     let (head, end) = directory(src)?;
     let n = (end - head) / 16;
     let mut out = src[..end].to_vec();
@@ -135,14 +141,42 @@ mod tests {
         ] {
             msg[o..o + 4].copy_from_slice(&v.to_le_bytes());
         }
-        msg.extend(encode("OK").unwrap());
+        msg.extend(encode(&Default::default(), "OK").unwrap());
         msg.extend([0xf8, 0x7d, 0, 0, 255, 255]);
-        msg.extend(encode("NO").unwrap());
+        msg.extend(encode(&Default::default(), "NO").unwrap());
         msg.extend([255, 255]);
-        let after = patch(&msg, 9, "OK", "Yes").unwrap();
+        let after = patch(&Default::default(), &msg, 9, "OK", "Yes").unwrap();
         assert_eq!(word(&after, 56), 76);
         assert_eq!(&msg[68..], &after[70..]);
-        assert_eq!(patch(&after, 9, "Yes", "OK").unwrap(), msg);
-        assert!(patch(&msg, 9, "No", "Yes").is_err());
+        assert_eq!(
+            patch(&Default::default(), &after, 9, "Yes", "OK").unwrap(),
+            msg
+        );
+        assert!(patch(&Default::default(), &msg, 9, "No", "Yes").is_err());
     }
+}
+
+#[test]
+fn holes_do_not_hide_offsets_after_the_declared_count() {
+    let mut d = vec![0; 80];
+    d[4..8].copy_from_slice(b"MSG2");
+    for (at, value) in [
+        (12, 72u32),
+        (16, 2),
+        (20, 32),
+        (36, 4),
+        (40, 80),
+        (64, 2),
+        (68, 4),
+        (72, 84),
+    ] {
+        d[at..at + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    let codec = Default::default();
+    d.extend(encode(&codec, "OK").unwrap());
+    d.extend(encode(&codec, "NO").unwrap());
+    let result = patch(&codec, &d, 0, "OK", "Yes").unwrap();
+    assert_eq!(word(&result, 72), 86);
+    assert_eq!(word(&result, 12), 74);
+    assert_eq!(result[86..], d[84..]);
 }

@@ -360,6 +360,7 @@ fn play(options: &mut Options) -> Result<Option<(preferences::Restart, preferenc
             system.title.as_ref().ok_or("Missing cartridge")?,
             &active.ui,
             options.safe_mode,
+            &system.memory.text_codec,
         )?)
     } else {
         None

@@ -1,17 +1,16 @@
 //! Read the in-memory game tables, including replacements already loaded by RomFS.
 use crate::game::{word, words};
 use serde::Serialize;
-use zakuro_core::memory::Memory;
+use zakuro_core::memory::{Memory, TextCodec};
 
 pub fn half(s: &[u8], i: usize) -> u16 {
     u16::from_le_bytes(s[i..i + 2].try_into().unwrap())
 }
-pub fn text(data: &[u8]) -> String {
+pub fn text(codec: &TextCodec, data: &[u8]) -> String {
     let end = data.iter().position(|&b| b == 0).unwrap_or(data.len());
-    let utf8 = std::str::from_utf8(&data[..end]);
-    let s = match utf8 {
-        Ok(valid) => std::borrow::Cow::Borrowed(valid),
-        Err(_) => {
+    let s = match codec {
+        TextCodec::Utf8 => String::from_utf8_lossy(&data[..end]),
+        _ => {
             encoding_rs::SHIFT_JIS
                 .decode_without_bom_handling(&data[..end])
                 .0
@@ -23,8 +22,8 @@ pub fn text(data: &[u8]) -> String {
         .map(|c| match c {
             '\u{3000}' => ' ',
             '\u{ff01}'..='\u{ff5e}' => char::from_u32(c as u32 - 0xfee0).unwrap(),
-            other if utf8.is_err() => crate::mods::charset::decode(other),
-            other => other,
+
+            other => codec.character(other),
         })
         .collect::<String>()
         .trim()
@@ -94,6 +93,7 @@ pub fn place(m: &Memory, kind: u16, sub: u16) -> String {
                     .then(|| words::<20>(m, 0x2b7bb8))
                     .flatten();
                 names.push(text(
+                    &m.text_codec,
                     platform
                         .as_ref()
                         .map_or(&row[..32], |label| label.as_slice()),
@@ -107,7 +107,7 @@ pub fn place(m: &Memory, kind: u16, sub: u16) -> String {
             .plain_read32(0x532210 + sub as u32 * 4)
             .and_then(|a| words::<64>(m, a))
         {
-            names.push(text(&p));
+            names.push(text(&m.text_codec, &p));
         }
     } else if kind < 102 {
         for i in 0..999 {
@@ -118,7 +118,7 @@ pub fn place(m: &Memory, kind: u16, sub: u16) -> String {
             }
             if id == kind as u32 && m.plain_read32(row + 4) == Some(sub as u32) {
                 if let Some(label) = words::<64>(m, row + 0x1c) {
-                    names.push(text(&label))
+                    names.push(text(&m.text_codec, &label))
                 }
                 break;
             }
@@ -134,11 +134,11 @@ pub fn place(m: &Memory, kind: u16, sub: u16) -> String {
 
 pub fn difficulty(m: &Memory, id: u8) -> Option<String> {
     let t = table(m, 0x36, 0)?;
-    difficulty_label(&words::<96>(m, t.base)?, id)
+    difficulty_label(&m.text_codec, &words::<96>(m, t.base)?, id)
 }
-pub fn difficulty_label(bytes: &[u8], id: u8) -> Option<String> {
+pub fn difficulty_label(codec: &TextCodec, bytes: &[u8], id: u8) -> Option<String> {
     let offset = 0x1e + 12 * [2usize, 1, 3, 0, 4].get(id as usize)?;
-    let name = text(bytes.get(offset..offset + 12)?);
+    let name = text(codec, bytes.get(offset..offset + 12)?);
     (!name.is_empty()).then_some(name)
 }
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
@@ -153,7 +153,7 @@ pub struct Slot {
 }
 impl Slot {
     pub fn read(m: &Memory, header: &[u8]) -> Self {
-        let name = text(&header[..18]);
+        let name = text(&m.text_codec, &header[..18]);
         let level = half(header, 0x64);
         let valid = !name.is_empty() && !name.contains('\u{fffd}') && (1..=999).contains(&level);
         Self {
@@ -181,8 +181,26 @@ mod tests {
     #[test]
     fn decode_width_and_zero_termination() {
         assert_eq!(
-            text(&[0x82, 0x60, 0x82, 0x81, 0x81, 0x40, 0x82, 0x50, 0, 0xff]),
+            text(
+                &TextCodec::ShiftJis,
+                &[0x82, 0x60, 0x82, 0x81, 0x81, 0x40, 0x82, 0x50, 0, 0xff]
+            ),
             "Aa 1"
         );
+    }
+}
+
+#[test]
+fn decoding_is_explicit_even_when_both_encodings_are_valid() {
+    let bytes = [0xc3, 0xa9];
+    assert_eq!(text(&TextCodec::Utf8, &bytes), "é");
+    assert_ne!(text(&TextCodec::ShiftJis, &bytes), "é");
+    let codec = crate::mods::charset::Codec::new("载완e\u{301}").unwrap();
+    let aliases = codec.encoding();
+    for c in "载완é".chars() {
+        let input = codec.encode(c).to_string();
+        let (bytes, _, bad) = encoding_rs::SHIFT_JIS.encode(&input);
+        assert!(!bad);
+        assert_eq!(text(&aliases, &bytes), c.to_string());
     }
 }

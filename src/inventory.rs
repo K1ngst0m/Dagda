@@ -100,7 +100,7 @@ pub fn item(m: &Memory, id: u16) -> Option<Entry> {
         .checked_add(0x2dbc + *storage.get(kind as usize)? + offset * 2)?;
     let qty = half(&words::<4>(m, base & !3)?, (base & 2) as usize);
     let p = item_record(m, kind, id)?;
-    let name = text(&words::<32>(m, p)?);
+    let name = text(&m.text_codec, &words::<32>(m, p)?);
     let r = words::<76>(m, p)?;
     let icon = category_icon(kind, &r);
     let detail = if (2..=8).contains(&kind) {
@@ -574,7 +574,7 @@ pub fn terminal(m: &Memory) -> Option<List> {
     let mut list = sort_menu(m)?;
     let origin = words::<60>(m, 0x56fd38 + u32::from(task[9]) * 60)?;
     list.mode = TERMINAL;
-    list.heading = text(&origin[7..]);
+    list.heading = text(&m.text_codec, &origin[7..]);
     Some(list)
 }
 
@@ -603,7 +603,7 @@ pub fn sort_menu(m: &Memory) -> Option<List> {
             let raw = words::<28>(m, p & !3)?;
             let offset = (p & 3) as usize;
             if half(&raw, offset) == u16::from(key) {
-                name = Some(text(&raw[offset + 2..offset + 24]));
+                name = Some(text(&m.text_codec, &raw[offset + 2..offset + 24]));
                 break;
             }
         }

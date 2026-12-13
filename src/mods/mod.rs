@@ -5,6 +5,7 @@ pub(crate) mod charset;
 mod code;
 mod donor;
 mod japanese;
+mod language;
 pub mod logic;
 mod message;
 mod model;
@@ -57,6 +58,7 @@ struct Manifest {
     battle_experience: Option<String>,
     skill_cost: Option<String>,
     font: Option<charset::Typeface>,
+    language: Option<language::Language>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -69,6 +71,7 @@ struct Message {
 
 #[derive(Default)]
 pub struct Active {
+    pub codec: charset::Codec,
     pub donor: Option<std::sync::Arc<zakuro_fs::layered::Donor>>,
     temp: Option<TempDir>,
     pub ui: BTreeMap<String, String>,
@@ -131,10 +134,9 @@ impl Active {
                     && !options.console =>
             {
                 log::error!("Mod profile could not load: {err}");
-                // A failed package may already have installed a charset. Drop all
-                // artifacts and isolate loose overrides as in safe mode. The
+                // Drop all artifacts and isolate loose overrides as in safe mode. The
                 // desktop stops before the first tick to let the player decide.
-                charset::Codec::default().install();
+
                 let default = options.data.join("profile.toml");
                 let path = options.profile.as_ref().unwrap_or(&default);
                 Ok(Self {
@@ -147,7 +149,6 @@ impl Active {
         }
     }
     fn load_inner(options: &Options, trial: Option<&Selection>) -> Result<Self> {
-        charset::Codec::default().install();
         let mut font_installed = false;
         let mut result = Self::default();
         let default = options.data.join("profile.toml");
@@ -202,9 +203,11 @@ impl Active {
         digest.update(CODE_SHA);
         digest.update(recomp_abi::ABI.to_le_bytes());
         digest.update(profile.as_bytes());
+        digest.update(options.prefs.text_locale.as_bytes());
         if localized {
             result.donor = Some(std::sync::Arc::new(donor::mount(
                 &options.prefs,
+                (!options.verify && trial.is_none()).then_some(options.data.as_path()),
                 &title,
                 &mut owners,
                 &mut digest,
@@ -235,6 +238,12 @@ impl Active {
             {
                 return Err(format!("Incompatible manifest for {id}").into());
             }
+            if m.language
+                .as_ref()
+                .is_some_and(|s| s.locale != options.prefs.text_locale)
+            {
+                continue;
+            }
             for dep in &m.requires {
                 if !active.contains(dep) {
                     return Err(format!("{id} requires {dep} earlier in load order").into());
@@ -246,6 +255,18 @@ impl Active {
                 }
             }
             digest.update(Sha256::digest(&manifest));
+            if let Some(spec) = &m.language {
+                for (target, source) in language::collect(&dir, spec)? {
+                    let name = target.to_ascii_lowercase();
+                    if translated.contains(&name) {
+                        return Err(format!("Translation conflict at {target}").into());
+                    }
+                    claim(&mut owners, format!("romfs/{name}"), &m)?;
+                    let bytes = local(&dir, &source)?;
+                    language::validate(&target, original(&title, &target)?, &bytes)?;
+                    content.insert(target, bytes);
+                }
+            }
             if let Some(spec) = &m.font {
                 if font_installed {
                     return Err("Only one text alphabet per profile".into());
@@ -266,7 +287,7 @@ impl Active {
                         codec.rasterize(&font, original(&title, &path)?)?,
                     );
                 }
-                codec.install();
+                result.codec = codec;
                 font_installed = true;
             }
             for (key, text) in &m.ui {
@@ -313,7 +334,7 @@ impl Active {
                     Some(v) => v,
                     None => original(&title, &edit.file)?,
                 };
-                let patched = message::patch(src, edit.id, &edit.from, &edit.to)?;
+                let patched = message::patch(&result.codec, src, edit.id, &edit.from, &edit.to)?;
                 content.insert(edit.file.clone(), patched);
             }
             if let Some(path) = &m.code_patch {

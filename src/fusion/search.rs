@@ -53,7 +53,10 @@ pub(super) fn race(m: &Memory, id: u16) -> Option<String> {
     if t.stride != 48 || u32::from(id) >= t.count {
         return None;
     }
-    Some(text(&words::<16>(m, t.base + t.stride * u32::from(id))?))
+    Some(text(
+        &m.text_codec,
+        &words::<16>(m, t.base + t.stride * u32::from(id))?,
+    ))
 }
 
 fn detail(m: &Memory, id: u32, f: &[u8; 36]) -> Option<String> {
@@ -100,7 +103,10 @@ fn name(m: &Memory, t: &Table, id: u32) -> Option<String> {
     if id >= t.count || id > 15 {
         return None;
     }
-    Some(text(&words::<52>(m, t.base + t.stride * id + 8)?))
+    Some(text(
+        &m.text_codec,
+        &words::<52>(m, t.base + t.stride * id + 8)?,
+    ))
 }
 
 fn option(

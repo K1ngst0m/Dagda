@@ -73,7 +73,7 @@ fn site_names(m: &Memory, markers: &[Marker]) -> Option<Vec<(u8, u8, String)>> {
             let Some(bytes) = words::<32>(m, names.base + names.stride * index) else {
                 return true;
             };
-            let name = text(&bytes);
+            let name = text(&m.text_codec, &bytes);
             if name.is_empty() {
                 return true;
             }
@@ -131,7 +131,7 @@ impl Region {
                     }
                     site.2.clone()
                 } else {
-                    text(&r[8..40])
+                    text(&m.text_codec, &r[8..40])
                 };
                 for j in [68, 70, 72] {
                     if r[j] == 0 || r[j + 1] == 0 || name.is_empty() {
@@ -150,7 +150,7 @@ impl Region {
         }
         let layer = m.plain_read32(save.checked_add(0x5388)?)? as u8;
         Some(Self {
-            area: text(&words::<64>(m, base + 0x205ac)?),
+            area: text(&m.text_codec, &words::<64>(m, base + 0x205ac)?),
             names,
             visible,
             locations,

@@ -63,7 +63,23 @@ pub struct MemoryInfo {
     pub state: u32,
 }
 
+/// Per-session decoding context for host views of guest strings. No pointers
+/// into the emulated address space, and never serialized into guest saves.
+#[derive(Clone,Default)]
+pub enum TextCodec {
+    #[default]
+    ShiftJis,
+    Aliases(std::sync::Arc<BTreeMap<char,char>>),
+    Utf8,
+}
+impl TextCodec {
+    pub fn character(&self,ch:char)->char{
+        match self {Self::Aliases(map)=>map.get(&ch).copied().unwrap_or(ch),_=>ch}
+    }
+}
+
 pub struct Memory {
+    pub text_codec: TextCodec,
     pub phys: PhysicalMemory,
 
     /// host ptr per 4 KiB page, null when unmapped
@@ -198,6 +214,7 @@ impl Memory {
 
     pub fn new(new3ds: bool, app_bytes: u32) -> Memory {
         Memory {
+            text_codec: TextCodec::default(),
             phys: PhysicalMemory::new(new3ds, app_bytes),
             read_table: vec![std::ptr::null_mut(); PAGE_TABLE_ENTRIES],
             write_table: vec![std::ptr::null_mut(); PAGE_TABLE_ENTRIES],

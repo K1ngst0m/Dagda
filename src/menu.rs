@@ -19,7 +19,7 @@ pub fn player(m: &Memory) -> Option<Player> {
     let data = words::<0xf4>(m, m.plain_read32(0x57f69c)?)?;
     let s = &data[0x90..];
     let p = Player {
-        name: text(&s[0x4c..0x5e]),
+        name: text(&m.text_codec, &s[0x4c..0x5e]),
         level: half(s, 0x62),
         hp: half(s, 0x2a),
         max_hp: half(s, 0x1c),
@@ -193,7 +193,7 @@ pub fn camp(m: &Memory) -> Option<Camp> {
                 }),
                 notice: notice(data[0], &flags, |n| bit(m, save + 0x5558, n)),
                 id: data[0],
-                help: text(&data[4..86]),
+                help: text(&m.text_codec, &data[4..86]),
             })
         })
         .collect::<Vec<_>>();
@@ -321,7 +321,7 @@ pub fn settings(m: &Memory) -> Option<Settings> {
             let h = table(m, 0x36, 1)?;
             let id = word(&p, 0x98 + 8 * row);
             let help = if id < h.count && h.stride == 68 {
-                text(&words::<68>(m, h.base + h.stride * id)?)
+                text(&m.text_codec, &words::<68>(m, h.base + h.stride * id)?)
             } else {
                 String::new()
             };
@@ -396,10 +396,13 @@ pub fn help(m: &Memory) -> Vec<String> {
             .filter(|s| !s.is_empty())
             .collect();
     }
-    [text(&work[8..72]), text(&work[72..136])]
-        .into_iter()
-        .filter(|s| !s.is_empty())
-        .collect()
+    [
+        text(&m.text_codec, &work[8..72]),
+        text(&m.text_codec, &work[72..136]),
+    ]
+    .into_iter()
+    .filter(|s| !s.is_empty())
+    .collect()
 }
 // Summon parks the stock cursor while the party cursor is active.
 // Healing instead keeps a save-record index for the caster. Convert
@@ -530,6 +533,9 @@ pub(crate) fn logical_lines(m: &Memory, ptr: u32, count: usize) -> Option<Vec<St
             line.push(code as u8)
         }
     }
-    let lines = lines.into_iter().map(|b| text(&b)).collect::<Vec<_>>();
+    let lines = lines
+        .into_iter()
+        .map(|b| text(&m.text_codec, &b))
+        .collect::<Vec<_>>();
     Some(lines)
 }

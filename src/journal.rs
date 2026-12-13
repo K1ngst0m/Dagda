@@ -15,7 +15,7 @@ fn name(m: &Memory, id: u16) -> Option<String> {
         for i in 0..t.count.min(400) {
             let row = t.base + i * t.stride;
             if m.plain_read32(row)? as u16 == id {
-                return Some(text(&words::<108>(m, row + 8)?));
+                return Some(text(&m.text_codec, &words::<108>(m, row + 8)?));
             }
         }
     }

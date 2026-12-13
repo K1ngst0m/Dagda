@@ -651,7 +651,7 @@ impl Map {
             return place(m, self.id as u16, self.section as u16);
         }
         if let Some(raw) = &self.caption {
-            let name = crate::data::text(raw);
+            let name = crate::data::text(&m.text_codec, raw);
             if !name.is_empty() {
                 return name;
             }
@@ -705,7 +705,10 @@ mod tests {
         let expected = floor_caption(raw);
         raw[10..].fill(b'X');
         assert_eq!(floor_caption(raw), expected);
-        assert_eq!(crate::data::text(&expected.unwrap()), "Sky Tower");
+        assert_eq!(
+            crate::data::text(&Default::default(), &expected.unwrap()),
+            "Sky Tower"
+        );
         assert_eq!(floor_caption([0; 128]), None);
         assert_eq!(floor_caption([b'X'; 128]), None);
     }

@@ -85,6 +85,8 @@ ab_glyph = "0.2"
 tiny-skia = "0.12"
 sdl3 = "0.23"
 encoding_rs = "0.8"
+icu_normalizer = {version="2.4",default-features=false,features=["compiled_data"]}
+unicode-segmentation = "1.13"
 tempfile = "3"
 rhai = { version = "1.23", features = ["no_float", "no_module", "only_i64"] }
 

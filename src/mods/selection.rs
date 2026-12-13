@@ -131,7 +131,7 @@ impl Selection {
         plan.packages.retain(|p| !self.staged.disabled.contains(p));
     }
     pub fn apply(&self, options: &Options) -> Result<()> {
-        // The loader installs a thread-local charset. Trial loads must not
+        // Trial loads must not
         // replace the current game's codec, receipt, hooks or generated files.
         std::thread::scope(|scope| {
             scope

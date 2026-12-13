@@ -116,7 +116,7 @@ pub fn apps(m: &Memory) -> Option<List> {
             return None;
         }
         let data = app(m, id)?;
-        let name = text(&data[..32]);
+        let name = text(&m.text_codec, &data[..32]);
         let cost = half(&data, 0x26);
         let owned = bit(m, save + 0x2d68, id);
         let available = level >= u32::from(half(&data, 0x2a) >> 6)
@@ -153,7 +153,7 @@ pub fn apps(m: &Memory) -> Option<List> {
             lines.extend(
                 data[2..]
                     .split(|b| *b == b'\n')
-                    .map(text)
+                    .map(|v| text(&m.text_codec, v))
                     .filter(|v| !v.is_empty())
                     .take(2),
             );

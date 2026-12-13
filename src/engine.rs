@@ -85,6 +85,7 @@ pub fn boot(
             ..Default::default()
         },
     )?;
+    system.memory.text_codec = active.codec.encoding();
     if !options.console && options.aspect != crate::projection::BASE {
         system.gpu.immediate_transform = Some((
             crate::projection::BASE / options.aspect,

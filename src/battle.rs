@@ -115,13 +115,16 @@ pub fn demon_name(m: &Memory, id: u16) -> Option<String> {
     if t.stride != 32 || id as u32 >= t.count {
         return None;
     }
-    let s = text(&words::<32>(m, t.base + t.stride * id as u32)?);
+    let s = text(
+        &m.text_codec,
+        &words::<32>(m, t.base + t.stride * id as u32)?,
+    );
     (!s.is_empty()).then_some(s)
 }
 pub fn skill_name(m: &Memory, id: u16) -> String {
     let p = m.plain_read32(0x57f7d4 + id as u32 * 4).unwrap_or(0);
     let s = words::<68>(m, p & !3)
-        .map(|bytes| text(&bytes[(p & 3) as usize..]))
+        .map(|bytes| text(&m.text_codec, &bytes[(p & 3) as usize..]))
         .unwrap_or_default();
     if s.is_empty() {
         format!("Skill {id}")
@@ -144,7 +147,7 @@ pub fn unit(m: &Memory, root: u32, index: i16) -> Option<Unit> {
     }
     Some(Unit {
         name: if hero {
-            text(&s[0x4c..0x5e])
+            text(&m.text_codec, &s[0x4c..0x5e])
         } else {
             demon_name(m, id).unwrap_or_else(|| format!("#{id}"))
         },

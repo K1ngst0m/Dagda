@@ -35,14 +35,14 @@ impl Form {
         };
         let codes = words::<180>(m, 0x532b5c)?;
         let mut keys = (0..90)
-            .map(|i| text(&half(&codes, 2 * i).to_be_bytes()))
+            .map(|i| text(&m.text_codec, &half(&codes, 2 * i).to_be_bytes()))
             .collect::<Vec<_>>();
         keys.extend(["Space".into(), "Back".into(), "Next".into(), "Enter".into()]);
         Some(Self {
             keys,
             phase,
             row,
-            current: text(&form[0xc0..0xd0]),
+            current: text(&m.text_codec, &form[0xc0..0xd0]),
             slot: form[0x32],
         })
     }

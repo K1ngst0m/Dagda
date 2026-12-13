@@ -105,14 +105,14 @@ fn catalog(m: &Memory, tutorial: bool) -> Option<List> {
         let (mut name, new, image) = if tutorial && t.stride == 68 {
             let r = words::<68>(m, at)?;
             (
-                text(&r[4..40]),
+                text(&m.text_codec, &r[4..40]),
                 marked(m, save + 0x2831c + id as u32),
                 false,
             )
         } else if !tutorial && t.stride == 124 {
             let r = words::<124>(m, at)?;
             (
-                text(&r[16..54]),
+                text(&m.text_codec, &r[16..54]),
                 marked(m, save + 0x280c4 + 2 * id as u32),
                 half(&r, 6) != 0,
             )
@@ -170,7 +170,7 @@ fn inbox(m: &Memory) -> Option<List> {
         };
         list.entries.push(Entry {
             id,
-            name: format!("No.{:02}  {}", r[2], text(&r[4..50])),
+            name: format!("No.{:02}  {}", r[2], text(&m.text_codec, &r[4..50])),
             detail: sender,
             icon: None,
         });
@@ -191,7 +191,7 @@ fn log(m: &Memory) -> Option<List> {
         }
         let r = words::<64>(m, t.base + 64 * u32::from(id))?;
         let v = m.plain_read32(p + 0x35c + 4 * id as u32)?;
-        let suffix = text(&r[55..63]);
+        let suffix = text(&m.text_codec, &r[55..63]);
         let detail = if r[63] == 1 {
             format!("{}H {}M", v / 3600, v / 60 % 60)
         } else if suffix == "0" {
@@ -201,7 +201,7 @@ fn log(m: &Memory) -> Option<List> {
         };
         list.entries.push(Entry {
             id,
-            name: text(&r[2..55]),
+            name: text(&m.text_codec, &r[2..55]),
             detail,
             icon: None,
         });

@@ -113,6 +113,7 @@ impl Ui {
         title: &zakuro_fs::Title,
         overrides: &std::collections::BTreeMap<String, String>,
         safe_mode: bool,
+        codec: &zakuro_core::memory::TextCodec,
     ) -> Result<Self> {
         let fallback = [
             data.join("fonts/Fallback.ttf"),
@@ -136,7 +137,7 @@ impl Ui {
         Ok(Self {
             edges: false,
             plates: Default::default(),
-            art: assets::Art::new(title),
+            art: assets::Art::new(title, codec),
             hints: Default::default(),
             camera: Default::default(),
             fallback,

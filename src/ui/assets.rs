@@ -72,7 +72,7 @@ pub(super) struct Art {
     pub portraits: HashMap<u16, Option<Pixmap>>,
 }
 impl Art {
-    pub fn new(t: &Title) -> Self {
+    pub fn new(t: &Title, codec: &zakuro_core::memory::TextCodec) -> Self {
         let mut sheets = HashMap::new();
         for (key, name) in [
             ("title", "title/title_down"),
@@ -109,7 +109,7 @@ impl Art {
                 sheets.insert(key, img);
             }
         }
-        let font = read(t, "font/TsukuMin_16_16.bcfnt").and_then(|v| BitmapFont::load(&v));
+        let font = read(t, "font/TsukuMin_16_16.bcfnt").and_then(|v| BitmapFont::load(&v, codec));
         // ConfigTable is unloaded outside the game's load and settings
         // windows. Backup previews are available even during the intro.
         let config = read(t, "camp/ConfigTable.tbb").and_then(|b| {
@@ -126,7 +126,7 @@ impl Art {
         let difficulty = std::array::from_fn(|i| {
             config
                 .as_ref()
-                .and_then(|b| crate::data::difficulty_label(b, i as u8))
+                .and_then(|b| crate::data::difficulty_label(codec, b, i as u8))
                 .unwrap_or_default()
         });
         Self {
@@ -196,7 +196,7 @@ pub(super) struct BitmapFont {
 }
 impl BitmapFont {
     // The USA 16px font uses Shift-JIS CMAP keys and tiled A4 pages.
-    fn load(d: &[u8]) -> Option<Self> {
+    fn load(d: &[u8], codec: &zakuro_core::memory::TextCodec) -> Option<Self> {
         if d.len() < 84 || d.get(0..4)? != b"CFNT" || d.get(20..24)? != b"FINF" || d[35] != 2 {
             return None;
         }
@@ -252,7 +252,7 @@ impl BitmapFont {
                     if bad || s.chars().count() != 1 {
                         return Some(());
                     }
-                    crate::mods::charset::decode(s.chars().next()?)
+                    codec.character(s.chars().next()?)
                 };
                 let g = id as usize;
                 let info = widths.get((g - start as usize) * 3..)?.get(..3)?;

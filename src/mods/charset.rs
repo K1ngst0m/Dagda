@@ -4,7 +4,8 @@
 use crate::{data::half, game::word, Result};
 use ab_glyph::{Font, FontArc, PxScale};
 use serde::Deserialize;
-use std::{cell::RefCell, collections::BTreeMap};
+use std::collections::BTreeMap;
+use zakuro_core::memory::TextCodec;
 
 const LEVEL_ONE: usize = 2965;
 const LEVEL_TWO: usize = 3390;
@@ -21,18 +22,22 @@ pub struct Codec {
     encode: BTreeMap<char, char>,
     slots: BTreeMap<u16, char>,
 }
-thread_local! { static ACTIVE:RefCell<Codec>=RefCell::new(Codec::default()); }
-pub fn decode(ch: char) -> char {
-    ACTIVE.with_borrow(|map| map.decode.get(&ch).copied().unwrap_or(ch))
-}
-pub fn encode(ch: char) -> char {
-    ACTIVE.with_borrow(|map| map.encode.get(&ch).copied().unwrap_or(ch))
+pub fn nfc(s: &str) -> std::borrow::Cow<'_, str> {
+    icu_normalizer::ComposingNormalizerBorrowed::new_nfc().normalize(s)
 }
 impl Codec {
-    pub fn install(self) {
-        ACTIVE.set(self)
+    pub fn encoding(&self) -> TextCodec {
+        if self.decode.is_empty() {
+            TextCodec::ShiftJis
+        } else {
+            TextCodec::Aliases(std::sync::Arc::new(self.decode.clone()))
+        }
+    }
+    pub fn encode(&self, ch: char) -> char {
+        self.encode.get(&ch).copied().unwrap_or(ch)
     }
     pub fn new(alphabet: &str) -> Result<Self> {
+        let alphabet = nfc(alphabet);
         let mut out = Self::default();
         if alphabet.is_empty() {
             return Err("Empty font alphabet".into());
@@ -307,13 +312,13 @@ mod tests {
         assert!(Codec::new("载载").is_err());
         assert!(Codec::new("载\n").is_err());
         let s = "载入완료é";
-        Codec::new(s).unwrap().install();
+        let c = Codec::new(s).unwrap();
         for ch in s.chars() {
-            assert_eq!(decode(encode(ch)), ch);
+            assert_eq!(c.encoding().character(c.encode(ch)), ch);
         }
-        assert_eq!(encode('A'), 'A');
-        Codec::default().install();
-        assert_eq!(encode('载'), '载');
+        assert_eq!(c.encode('A'), 'A');
+        let c = Codec::default();
+        assert_eq!(c.encode('载'), '载');
     }
 
     #[test]

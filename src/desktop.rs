@@ -862,7 +862,13 @@ fn desktop_options_round_trip() -> crate::Result<()> {
     let data = tempfile::tempdir()?;
     let mut host = Desktop::open(&Default::default(), data.path(), true)?;
     let title = zakuro_fs::Title::load(std::path::Path::new(&path))?;
-    let mut ui = crate::ui::Ui::new(data.path(), &title, &Default::default(), false)?;
+    let mut ui = crate::ui::Ui::new(
+        data.path(),
+        &title,
+        &Default::default(),
+        false,
+        &Default::default(),
+    )?;
     let memory = zakuro_core::memory::Memory::new(false, 0x4000);
     let queue = host._sdl.event()?;
     let creator = host.canvas.texture_creator();

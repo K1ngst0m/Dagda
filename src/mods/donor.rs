@@ -49,6 +49,7 @@ pub fn open(path: &Path) -> Result<Title> {
 
 pub fn mount(
     p: &Preferences,
+    cache: Option<&Path>,
     base: &Title,
     owners: &mut BTreeMap<String, String>,
     digest: &mut Sha256,
@@ -105,21 +106,15 @@ pub fn mount(
             digest.update(actual);
         }
         println!("donor_group={name} files={}", paths.clone().count());
+        if name == "text" {
+            for (path, data) in translated_files(cache, paths, base, &jp, &dst, &src)? {
+                owners.insert(format!("romfs/{}", path.to_ascii_lowercase()), "@ja".into());
+                content.insert(path, data);
+            }
+            continue;
+        }
         for path in paths {
             let f = &src[path];
-            if name == "text" {
-                let a = base
-                    .read_romfs(&dst[path], 0, dst[path].data_size as usize)
-                    .unwrap();
-                let b = jp.read_romfs(f, 0, f.data_size as usize).unwrap();
-                if let Some(bytes) = super::japanese::convert(path, a, b) {
-                    if bytes != a {
-                        owners.insert(format!("romfs/{}", path.to_ascii_lowercase()), "@ja".into());
-                        content.insert(path.to_string(), bytes);
-                    }
-                }
-                continue;
-            }
             owners.insert(
                 format!("romfs/{}", path.to_ascii_lowercase()),
                 "@donor".into(),
@@ -141,4 +136,96 @@ fn route_counts() {
             .iter()
             .all(|p| safe_path(p).is_ok() && !p.ends_with(".bf")));
     }
+}
+
+// Cache paths come exclusively from the compiled manifest. An empty record
+// means the verified USA asset stays in place. Never read a path from disk.
+fn translated_files(
+    cache: Option<&Path>,
+    paths: std::str::Lines<'_>,
+    base: &Title,
+    jp: &Title,
+    dst: &BTreeMap<String, FileEntry>,
+    src: &BTreeMap<String, FileEntry>,
+) -> Result<BTreeMap<String, Vec<u8>>> {
+    use std::io::Write;
+    let key = format!(
+        "{:x}",
+        Sha256::digest(format!("ja-1:{CODE_SHA}:{}:{TEXT}", JP.code))
+    );
+    let entry = cache.map(|p| p.join("language-cache").join(format!("{key}.bin")));
+    if let Some(file) = entry.as_ref().filter(|p| {
+        p.symlink_metadata()
+            .is_ok_and(|m| m.is_file() && m.len() <= 128 << 20)
+    }) {
+        if let Ok(bytes) = fs::read(file) {
+            if let Some(rows) = decode_cache(paths.clone(), &bytes) {
+                println!("language_cache=hit files={}", rows.len());
+                return Ok(rows);
+            }
+        }
+    }
+    let mut bytes = Vec::new();
+    let mut rows = BTreeMap::new();
+    for path in paths {
+        let a = base
+            .read_romfs(&dst[path], 0, dst[path].data_size as usize)
+            .ok_or("Missing USA extent")?;
+        let b = jp
+            .read_romfs(&src[path], 0, src[path].data_size as usize)
+            .ok_or("Missing donor extent")?;
+        let data = japanese::convert(path, a, b)
+            .filter(|d| d != a)
+            .unwrap_or_default();
+        bytes.extend_from_slice(&u32::try_from(data.len())?.to_le_bytes());
+        bytes.extend_from_slice(&data);
+        if !data.is_empty() {
+            rows.insert(path.to_string(), data);
+        }
+    }
+    let checksum = Sha256::digest(&bytes);
+    println!(
+        "language_cache=generated files={} sha256={checksum:x}",
+        rows.len()
+    );
+    bytes.extend_from_slice(&checksum);
+    if let Some(path) = entry {
+        let dir = path.parent().unwrap();
+        let write = || -> Result<()> {
+            fs::create_dir_all(dir)?;
+            let mut f = tempfile::NamedTempFile::new_in(dir)?;
+            f.write_all(&bytes)?;
+            f.as_file().sync_all()?;
+            f.persist(&path)?;
+            Ok(())
+        };
+        if let Err(e) = write() {
+            log::warn!("Language cache: {e}")
+        }
+    }
+    Ok(rows)
+}
+
+fn decode_cache<'a>(
+    paths: impl Iterator<Item = &'a str>,
+    bytes: &[u8],
+) -> Option<BTreeMap<String, Vec<u8>>> {
+    let (mut data, hash) = bytes.split_at_checked(bytes.len().checked_sub(32)?)?;
+    let digest = Sha256::digest(data);
+    if format!("{digest:x}") != "d9481f87eb5b4194dc6267130fc859e49f60740d03d8103d5279b5dae3c21da2"
+        || &digest[..] != hash
+    {
+        return None;
+    }
+    let mut rows = BTreeMap::new();
+    for path in paths {
+        let (length, rest) = data.split_at_checked(4)?;
+        let n = u32::from_le_bytes(length.try_into().ok()?) as usize;
+        let (row, next) = rest.split_at_checked(n)?;
+        if n > 0 {
+            rows.insert(path.to_string(), row.to_vec());
+        }
+        data = next;
+    }
+    data.is_empty().then_some(rows)
 }
