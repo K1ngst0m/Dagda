@@ -22,6 +22,7 @@ No game files are included. Supply your own legally obtained, decrypted USA v2 `
 | ![Shinjuku Exploration](media/screenshots/explore-shinjuku.webp)<br>Shinjuku Exploration | ![Battle Target Selection](media/screenshots/battle-targeting.webp)<br>Battle Target Selection | ![Camp & Party Overview](media/screenshots/camp-menu.webp)<br>Camp & Party Overview |
 | ![Field Skills & Ailments](media/screenshots/field-skills.webp)<br>Field Skills & Ailments | ![Cathedral of Shadows Fusion Search](media/screenshots/fusion-search.webp)<br>Cathedral of Shadows Fusion Search | ![Five-Slot Save & Load](media/screenshots/save-load.webp)<br>Five-Slot Save & Load |
 | ![Hunter Association Bar](media/screenshots/hunter-association.webp)<br>Hunter Association Bar | ![Tokyo Overworld Mapper](media/screenshots/tokyo-mapper.webp)<br>Tokyo Overworld Mapper | ![Tokyo Overworld Exploration](media/screenshots/tokyo-overworld.webp)<br>Tokyo Overworld Exploration |
+| ![Horde Battle Targeting](media/screenshots/battle-horde.webp)<br>Horde Battle Targeting | ![Compendium Fusion Results](media/screenshots/fusion-results.webp)<br>Compendium Fusion Results | ![Fusion Results List View](media/screenshots/fusion-list.webp)<br>Fusion Results List View |
 
 ## Usage
 
