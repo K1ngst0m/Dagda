@@ -1,12 +1,72 @@
 use super::*;
 use crate::status::{DEMON, EQUIPMENT, ORDER};
-use crate::{database::*, game::View, inventory::List};
+use crate::{database::*, inventory::List};
 use zakuro_core::services::hid::PadState as Pad;
 impl Ui {
-    pub(super) fn database(&mut self, view: View, list: &List, hover: Option<u8>) {
+    pub(super) fn database(&mut self, game: &Game, list: &List, hover: Option<u8>) {
+        let view = game.view;
         let reading = matches!(view.mode, READING | ILLUSTRATED);
         let (x, y, w, h) = crate::controls::geometry(view);
-        if view.mode == PARTNER_SKILLS {
+        if view.mode == crate::fusion::RECOMMENDED {
+            if let Some(c) = &game.camp {
+                self.recommendations(c, x, y, w, Some(view.row), hover);
+                self.floating_help(
+                    x - 12,
+                    y + h * i32::from(view.count) + 8,
+                    w + 24,
+                    &list.help,
+                );
+            }
+        } else if matches!(
+            view.mode,
+            crate::fusion::BOOK | crate::fusion::REGISTER | crate::fusion::PREVIOUS
+        ) {
+            let height = h * list.entries.len() as i32;
+            let current = view.mode == crate::fusion::REGISTER;
+            self.panel(x - 16, y - 50, w + 32, height + 66);
+            self.label(x, y - 16, 28., AQUA, true, &list.heading, w - 158);
+            self.label(x + w - 148, y - 16, 22., LIGHT, true, "Summon cost", 148);
+            self.list_frame(x, y, w, h, list, true);
+            for (i, e) in list.entries.iter().enumerate() {
+                let top = y + i as i32 * h;
+                let on = i == usize::from(list.row);
+                let color = if on {
+                    AQUA
+                } else if e.id == 0 {
+                    PALE
+                } else {
+                    LIGHT
+                };
+                if e.id != 0 {
+                    self.face(e.id, x + 2, top + 1, h - 2);
+                }
+                self.label(x + 42, top + 27, 22., color, true, &e.detail, 146);
+                self.label(
+                    x + 194,
+                    top + 27,
+                    if on { 28. } else { 24. },
+                    color,
+                    true,
+                    &e.name,
+                    221,
+                );
+                if let Some(value) = list.secondary.get(i) {
+                    let space = 92;
+                    self.center(
+                        x + w - space,
+                        top + 27,
+                        space,
+                        25.,
+                        if current { 0xa9f26c } else { color },
+                        value,
+                    );
+                }
+                if hover == Some(i as u8) {
+                    self.rect(x + w - 4, top + 3, 3, h - 6, LIGHT);
+                }
+            }
+            self.floating_help(x - 16, y + height + 21, w + 32, &list.help);
+        } else if view.mode == PARTNER_SKILLS {
             self.panel(23, y - 11, 1234, 648 - y);
             for (i, e) in list.entries.iter().enumerate() {
                 let l = x + i as i32 / 4 * w;

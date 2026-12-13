@@ -149,33 +149,7 @@ impl Ui {
             if c.pairs.is_empty() {
                 return true;
             }
-            let w = 535;
-            self.panel(34, 103, w, 58 + 94 * c.pairs.len() as i32);
-            self.label(59, 143, 29., AQUA, true, "Recommended", 485);
-            for (i, pair) in c.pairs.iter().enumerate() {
-                let y = 160 + 94 * i as i32;
-                if !c.open && i as u8 == c.row {
-                    self.focus_bar(42, y, w - 16, 86, true);
-                } else {
-                    self.metal_row(43, y, w - 18, 86);
-                }
-                for (j, id) in pair.portraits.iter().enumerate() {
-                    self.face(*id, 56 + j as i32 * 71, y + 13, 56);
-                }
-                self.label(112, y + 50, 22., LIGHT, true, "+", 19);
-                self.label(182, y + 50, 22., LIGHT, true, "=", 19);
-                self.label(
-                    268,
-                    y + 36,
-                    22.,
-                    LIGHT,
-                    true,
-                    &format!("Lv. {}", pair.level),
-                    72,
-                );
-                self.label(349, y + 36, 27., AQUA, true, &pair.result, 196);
-                self.label(268, y + 68, 21., LIGHT, true, &pair.parents, 277);
-            }
+            self.recommendations(c, 42, 160, 519, None, None);
             true
         } else {
             false
@@ -187,7 +161,7 @@ impl Ui {
             return;
         };
         if crate::database::is_page(list.mode) {
-            self.database(game.view, list, hover);
+            self.database(game, list, hover);
             return;
         }
         let (x, y, w, h) = crate::controls::geometry(game.view);

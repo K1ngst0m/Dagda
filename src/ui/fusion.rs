@@ -1,6 +1,45 @@
 use super::*;
 
 impl Ui {
+    pub(super) fn recommendations(
+        &mut self,
+        c: &crate::menu::Camp,
+        x: i32,
+        top: i32,
+        w: i32,
+        row: Option<u8>,
+        hover: Option<u8>,
+    ) {
+        self.panel(x - 9, top - 54, w + 18, 54 + 94 * c.pairs.len() as i32);
+        self.label(x + 14, top - 17, 29., AQUA, true, "Recommended", w - 28);
+        for (i, pair) in c.pairs.iter().enumerate() {
+            let y = top + 94 * i as i32;
+            if row == Some(i as u8) {
+                self.focus_bar(x - 7, y - 2, w + 7, 90, true);
+            } else {
+                self.metal_row(x, y, w, 86);
+            }
+            for (j, id) in pair.portraits.iter().enumerate() {
+                self.face(*id, x + 10 + j as i32 * 71, y + 14, 56);
+            }
+            self.label(x + 68, y + 51, 22., LIGHT, true, "+", 19);
+            self.label(x + 139, y + 51, 22., LIGHT, true, "=", 19);
+            self.label(
+                x + 220,
+                y + 36,
+                23.,
+                LIGHT,
+                true,
+                &format!("Lv. {}", pair.level),
+                76,
+            );
+            self.label(x + 301, y + 36, 28., AQUA, true, &pair.result, w - 311);
+            self.label(x + 220, y + 68, 22., LIGHT, true, &pair.parents, w - 227);
+            if hover == Some(i as u8) {
+                self.rect(x + w - 5, y + 3, 4, 80, AQUA);
+            }
+        }
+    }
     pub(super) fn inheritance(
         &mut self,
         game: &Game,

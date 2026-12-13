@@ -1,6 +1,7 @@
 //! Database lists follow the live controllers. Selection indices are relative
 //! to the visible window. Reading the static tables in file order would expose
 //! locked entries and discard the player's sort order.
+use crate::fusion::{BOOK, PREVIOUS, REGISTER};
 use crate::{
     battle::{demon_name, demon_record},
     data::{half, table, text},
@@ -21,7 +22,10 @@ pub const SKILLS: u8 = 149;
 pub const PARTNER_SKILLS: u8 = 155;
 pub fn is_page(mode: u8) -> bool {
     (ANALYZE..=crate::status::ORDER).contains(&mode)
-        || mode == PARTNER_SKILLS
+        || matches!(
+            mode,
+            PARTNER_SKILLS | BOOK | REGISTER | PREVIOUS | crate::fusion::RECOMMENDED
+        )
         || skill_page(mode)
         || biography(mode)
 }
@@ -357,6 +361,36 @@ use crate::status::{DEMON, EQUIPMENT, HERO, ORDER};
 use zakuro_core::services::hid::PadState as Pad;
 pub fn actions(mode: u8) -> &'static [(Pad, &'static str)] {
     match mode {
+        crate::fusion::RECOMMENDED => &[
+            (Pad::L, "Profile"),
+            (Pad::R, "Skill"),
+            (Pad::B, "Back"),
+            (Pad::A, "OK"),
+        ],
+        BOOK => &[
+            (Pad::L, "Profile"),
+            (Pad::R, "Skill"),
+            (Pad::Y, "Switch"),
+            (Pad::X, "Sort"),
+            (Pad::B, "Back"),
+            (Pad::A, "Summon"),
+        ],
+        REGISTER => &[
+            (Pad::L, "Profile"),
+            (Pad::R, "Skill"),
+            (Pad::Y, "Old"),
+            (Pad::X, "Register all"),
+            (Pad::B, "Back"),
+            (Pad::A, "Register"),
+        ],
+        PREVIOUS => &[
+            (Pad::L, "Profile"),
+            (Pad::R, "Skill"),
+            (Pad::Y, "New"),
+            (Pad::X, "Register all"),
+            (Pad::B, "Back"),
+            (Pad::A, "Register"),
+        ],
         ILLUSTRATED => &[
             (Pad::L, "Image"),
             (Pad::Y, "Down"),

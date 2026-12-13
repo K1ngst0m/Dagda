@@ -5,7 +5,10 @@ impl Ui {
         if let Some(m) = game.map.as_ref().filter(|m| m.world.is_some()) {
             self.art.world(title, m.id);
         }
-        if let Some(c) = game.camp.as_ref().filter(|_| game.view.page == Page::Camp) {
+        if let Some(c) = game.camp.as_ref().filter(|_| {
+            game.view.page == Page::Camp
+                || game.view.page == Page::List && game.view.mode == crate::fusion::RECOMMENDED
+        }) {
             for p in &c.pairs {
                 for id in p.portraits {
                     self.art.portrait(title, id);
@@ -21,7 +24,14 @@ impl Ui {
         }
         if let Some(l) = game.list.as_ref().filter(|l| {
             game.view.page == Page::List
-                && matches!(l.mode, 108 | crate::fusion::RECIPE | crate::fusion::COMPACT)
+                && matches!(
+                    l.mode,
+                    108 | crate::fusion::RECIPE
+                        | crate::fusion::COMPACT
+                        | crate::fusion::BOOK
+                        | crate::fusion::REGISTER
+                        | crate::fusion::PREVIOUS
+                )
         }) {
             for e in &l.entries {
                 if e.id != 0 {

@@ -87,6 +87,10 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
             crate::database::PARTNER_SKILLS => {
                 (42, 633 - 36 * i32::from(view.count.min(4)), 363, 36)
             }
+            crate::fusion::BOOK | crate::fusion::REGISTER | crate::fusion::PREVIOUS => {
+                (719, 161, 514, 37)
+            }
+            crate::fusion::RECOMMENDED => (699, 490 - 94 * i32::from(view.count.min(3)), 527, 94),
             crate::database::ANALYZE => (659, 135, 201, 36),
             crate::status::EQUIPMENT => (654, 135, 519, 46),
             crate::status::ORDER => (675, (510 - 35 * i32::from(view.count)).min(322), 421, 35),
@@ -1651,6 +1655,31 @@ mod tests {
         assert!(hit_test(v, (630., 450.)).is_none());
         assert!(matches!(
             hit_test(v, (1050., 596.)),
+            Some(Intent::Shortcut(Pad::X))
+        ));
+    }
+    #[test]
+    fn cathedral_rows_and_tabs_share_the_visible_hit_regions() {
+        let mut v = View {
+            page: Page::List,
+            ready: true,
+            mode: crate::fusion::RECOMMENDED,
+            count: 2,
+            ..Default::default()
+        };
+        assert!(matches!(hit_test(v, (711., 430.)), Some(Intent::Row(1))));
+        assert!(hit_test(v, (711., 270.)).is_none());
+        v.mode = crate::fusion::BOOK;
+        v.count = 10;
+        assert!(matches!(hit_test(v, (780., 515.)), Some(Intent::Row(9))));
+        assert!(hit_test(v, (780., 545.)).is_none());
+        let left = crate::database::actions_left(v.mode) as f32;
+        assert!(matches!(
+            hit_test(v, (left + 330., 688.)),
+            Some(Intent::Shortcut(Pad::Y))
+        ));
+        assert!(matches!(
+            hit_test(v, (left + 494., 688.)),
             Some(Intent::Shortcut(Pad::X))
         ));
     }

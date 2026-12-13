@@ -50,7 +50,15 @@ use crate::{
     data::half,
     inventory::{skill_icon, Entry},
 };
-fn skills(m: &Memory, slots: &[u8], n: usize, row: u32, start: u32, editing: bool) -> Option<List> {
+fn skills(
+    m: &Memory,
+    species: u16,
+    slots: &[u8],
+    n: usize,
+    row: u32,
+    start: u32,
+    editing: bool,
+) -> Option<List> {
     if row >= 10 || n > 96 || start as usize > n {
         return None;
     }
@@ -65,11 +73,7 @@ fn skills(m: &Memory, slots: &[u8], n: usize, row: u32, start: u32, editing: boo
             continue;
         }
         let id = half(slots, i * 2);
-        let cost = crate::inventory::base_cost(m, id);
-        skills.push(crate::inventory::SkillInfo {
-            cost: cost.filter(|v| *v > 0).map(u32::from),
-            ..Default::default()
-        });
+        skills.push(crate::inventory::preview_skill(m, species, id).unwrap_or_default());
         entries.push(Entry {
             id,
             name: if id == 0 {
@@ -128,11 +132,14 @@ pub const PARENTS: u8 = 103;
 fn inheritance(m: &Memory, ptr: u32) -> Option<List> {
     let s = words::<0x350>(m, ptr + 0x8b60)?;
     let (count, row, choosing) = inheritance_grids(&s)?;
-    let mut slots = skills(m, &s[..16], count, row, 0, false)?;
+    let status = m.plain_read32(0x588fe8)?;
+    let species = m.plain_read32(status.checked_add(0x598)?)? as u16;
+    let mut slots = skills(m, species, &s[..16], count, row, 0, false)?;
     slots.mode = INHERIT;
     slots.heading = "Inheriting".into();
     let parents = skills(
         m,
+        species,
         &s[16..],
         word(&s, 0x320) as usize,
         word(&s, 0x2d4),
@@ -146,7 +153,6 @@ fn inheritance(m: &Memory, ptr: u32) -> Option<List> {
         (slots, parents)
     };
     active.other_skills = Some(Box::new(other));
-    let status = m.plain_read32(0x588fe8)?;
     active.learnable = crate::inventory::learnable(m, status)?;
     Some(active)
 }
@@ -158,6 +164,34 @@ pub fn search_page(mode: u8) -> bool {
 pub const COMPACT: u8 = 160;
 pub const RECIPE: u8 = 159;
 pub const PREVIEW: u8 = 102;
+pub const RECOMMENDED: u8 = 164;
+pub fn recommended(m: &Memory, camp: &crate::menu::Camp) -> Option<List> {
+    if camp.selected_unit as usize >= camp.pairs.len() {
+        return None;
+    }
+    match camp.state {
+        6 => {
+            let mut list = crate::database::grid(
+                RECOMMENDED,
+                "Recommended",
+                camp.pairs.len() as u32,
+                0,
+                camp.selected_unit.into(),
+            );
+            for pair in &camp.pairs {
+                list.entries.push(Entry {
+                    name: pair.result.clone(),
+                    detail: pair.parents.clone(),
+                    ..Entry::default()
+                });
+            }
+            list.help = crate::menu::help(m);
+            Some(list)
+        }
+        8 => inspect(m, false),
+        _ => None,
+    }
+}
 
 // USA v2, 0x2c277c. App bonuses replace one another. The value at
 // Unite+0x90a4 is derived from registered demons, not the player's cap.
@@ -434,6 +468,7 @@ pub fn list(m: &Memory) -> Option<List> {
             let cursor = words::<12>(m, status.checked_add(0x608)?)?;
             let mut preview = skills(
                 m,
+                m.plain_read32(status.checked_add(0x598)?)? as u16,
                 &s,
                 (word(&cursor, 0) as usize).min(8),
                 word(&cursor, 4),
@@ -449,47 +484,8 @@ pub fn list(m: &Memory) -> Option<List> {
     }
 }
 
-pub fn book(m: &Memory, register: bool) -> Option<List> {
-    let p = m
-        .plain_read32(0x57f0bc)
-        .filter(|v| (0x100000..0x40000000).contains(v))?;
-    let grid = words::<12>(m, p + 0x41cc)?;
-    let n = word(&grid, 0);
-    let row = word(&grid, 4);
-    let start = word(&grid, 8);
-    if n > 1000 || row >= 11 || row + start >= n {
-        return None;
-    }
-    let mut entries = vec![];
-    for i in start..n.min(start + 11) {
-        let raw = words::<32>(m, p + 0x49e8 + i * 32)?;
-        let id = half(&raw, 0);
-        let name = demon_name(m, id).unwrap_or_else(|| "???".into());
-        let price = word(&raw, 8);
-        let level = half(&raw, 12);
-        entries.push(Entry {
-            id,
-            name,
-            detail: if register {
-                format!("Lv. {level}")
-            } else {
-                format!("Lv. {level}    {price}")
-            },
-            icon: None,
-        });
-    }
-    Some(List {
-        mode: 107,
-        heading: if register { "Register" } else { "Compendium" }.into(),
-        row: row as u8,
-        start: start as u16,
-        total: n as u16,
-        entries,
-        ready: true,
-        help: crate::menu::help(m),
-        ..Default::default()
-    })
-}
+mod book;
+pub use book::{book, BOOK, PREVIOUS, REGISTER};
 
 // Basic fusion uses the shared party cursor. The party controller builds
 // a per-slot table of prospective offspring after the first selection.

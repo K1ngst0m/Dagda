@@ -266,6 +266,9 @@ pub fn list(m: &Memory, camp: &crate::menu::Camp) -> Option<List> {
     if camp.group == 4 && matches!(camp.state, 23 | 27 | 76) {
         return crate::status::party(m);
     }
+    if camp.group == 8 && matches!(camp.state, 6 | 8) && camp.selected_unit < 3 {
+        return crate::fusion::recommended(m, camp);
+    }
     if camp.group == 7 && camp.state > 6 {
         return crate::database::read(m, camp.state);
     }
@@ -485,11 +488,34 @@ fn affinity_marks_use_the_learned_level_or_signed_demon_rating() {
     assert_eq!([-2, 0, 1].map(|v| display_rank(v, false)), [-2, 0, 1]);
 }
 pub fn skill_cost(m: &Memory, user: i16, id: u16) -> Option<i32> {
-    let root = m.plain_read32(0x57f69c)?;
     let r = words::<0x88>(m, keyed(m, 4, id)?)?;
-    let rank = learned_rank(m, user, id)?;
-    let mut cost = ranked_cost(&r, rank, user == -1);
-    if user >= 0 {
+    adjusted_cost(m, id, &r, learned_rank(m, user, id)?, user == -1)
+}
+
+// The result has no stock slot yet. Its species sets the affinity for
+// each inherited skill, including those currently in the parents' list.
+pub fn preview_skill(m: &Memory, species: u16, id: u16) -> Option<SkillInfo> {
+    if id == 0 || id >= 401 {
+        return None;
+    }
+    let r = words::<0x88>(m, keyed(m, 4, id)?)?;
+    let data = crate::battle::demon_record(m, species)?;
+    let affinities = words::<20>(m, data.checked_add(0xa0)?)?;
+    let rank = *affinities.get(usize::from(r[0x26]))? as i8;
+    Some(SkillInfo {
+        rank,
+        cost: if r[0x22] == 0 {
+            None
+        } else {
+            Some(adjusted_cost(m, id, &r, rank, false)? as u32)
+        },
+        caster: None,
+    })
+}
+fn adjusted_cost(m: &Memory, id: u16, r: &[u8; 0x88], rank: i8, hero: bool) -> Option<i32> {
+    let mut cost = ranked_cost(r, rank, hero);
+    if !hero {
+        let root = m.plain_read32(0x57f69c)?;
         let bits = m.plain_read32(root.checked_add(0x2d68)?)?;
         for i in 12..16 {
             if bits & (1 << i) != 0 {
