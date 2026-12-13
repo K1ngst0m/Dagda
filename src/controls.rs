@@ -34,9 +34,22 @@ pub fn partner_prompt(view: View) -> bool {
         && view.choice.is_some()
         && view.count == 2
 }
+// Story replies have no Back or Cancel action. Leave room for the
+// speaker's face above them, even when there are three possible answers.
+fn story_reply(view: View) -> bool {
+    view.page == Page::Hidden
+        && view.choice.is_some()
+        && (2..=3).contains(&view.count)
+        && crate::actions::enabled(view, Pad::A)
+        && !crate::actions::enabled(view, Pad::B)
+}
+
 pub fn geometry(view: View) -> (i32, i32, i32, i32) {
     if partner_prompt(view) {
         (352, 650, 288, 53)
+    } else if story_reply(view) {
+        let gap = if view.count == 3 { 50 } else { 64 };
+        (824, 502 - gap * i32::from(view.count), 394, gap)
     } else if view.choice.is_some() {
         let space = if view.page == Page::Hidden { 360 } else { 432 };
         let gap = (space / (view.count as i32).max(1)).min(64);
@@ -136,9 +149,14 @@ pub fn difficulty_buttons(view: View) -> [(i32, i32, Intent, Pad, &'static str);
 pub fn prompt_keys(view: View) -> impl Iterator<Item = (i32, i32, Pad, &'static str)> {
     let (l, t, w, _) = geometry(view);
     let keys = crate::actions::choice_buttons(view);
-    let start = l + w - 130 * (keys.clone().count() as i32);
+    let (right, y) = if story_reply(view) {
+        (l - 22, 456)
+    } else {
+        (l + w, t - 66)
+    };
+    let start = right - 130 * (keys.clone().count() as i32);
     keys.enumerate()
-        .map(move |(i, (key, label))| (start + i as i32 * 130, t - 66, key, label))
+        .map(move |(i, (key, label))| (start + i as i32 * 130, y, key, label))
 }
 pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
     if !view.ready {
@@ -783,6 +801,25 @@ mod tests {
             Some(Intent::Shortcut(Pad::B))
         ));
         assert!(hit_test(view, (700., 690.)).is_none());
+    }
+    #[test]
+    fn story_replies_clear_the_face_and_subtitles() {
+        let v = View {
+            page: Page::Hidden,
+            ready: true,
+            count: 3,
+            choice: Some(0),
+            shortcuts: (1 << 11) | (1 << 9),
+            ..View::default()
+        };
+        assert!(hit_test(v, (988., 263.)).is_none());
+        for i in 0..3 {
+            assert!(
+                matches!(hit_test(v,(977.,376.+50.*i as f32)), Some(Intent::Row(row)) if row==i)
+            );
+        }
+        assert!(matches!(hit_test(v, (718., 470.)), Some(Intent::Confirm)));
+        assert!(hit_test(v, (983., 520.)).is_none());
     }
     #[test]
     fn priced_dialogue_keeps_clicks_clear_of_the_total() {
