@@ -512,7 +512,7 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
         return crate::journal::buttons(view.shortcuts)
             .find(|&(left, top, width, _, _)| {
                 (left as f32..(left + width) as f32).contains(&x)
-                    && ((top - 23) as f32..(top + 7) as f32).contains(&y)
+                    && ((top - 30) as f32..(top + 12) as f32).contains(&y)
             })
             .map(|(_, _, _, key, _)| {
                 if key == Pad::B {
@@ -1633,12 +1633,14 @@ mod tests {
         };
         for (x, y, key) in [
             (960., 663., Pad::L),
+            (960., 624., Pad::L),
             (1180., 663., Pad::R),
             (980., 690., Pad::X),
         ] {
             assert!(matches!(hit_test(v,(x,y)),Some(Intent::Shortcut(k)) if k==key));
             assert!(hit_test(View { shortcuts: 16, ..v }, (x, y)).is_none());
         }
+        assert!(hit_test(v, (960., 665.)).is_none());
         v.shortcuts = 16;
         assert!(matches!(hit_test(v, (1180., 690.)), Some(Intent::Back)));
         assert!(matches!(hit_test(v, (720., 684.)), Some(Intent::Row(3))));

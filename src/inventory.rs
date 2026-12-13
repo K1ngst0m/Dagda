@@ -14,6 +14,7 @@ pub enum Marker {
     Unavailable,
     Moving,
     Fresh,
+    Thanks,
     Purchased,
     App {
         fresh: bool,

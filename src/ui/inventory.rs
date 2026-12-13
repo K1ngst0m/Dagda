@@ -447,47 +447,69 @@ impl Ui {
                 if hover == Some(i as u8) {
                     self.rect(left + w - 4, top, 3, h - 1, LIGHT);
                 }
+                use crate::inventory::Marker;
+                let mut title = left + 31;
+                let tag = match e.marker {
+                    Marker::Fresh => Some((crate::i18n::NEW, 0xf4ff36)),
+                    Marker::Thanks => Some((crate::i18n::THANKS, 0xffaf32)),
+                    _ => None,
+                };
+                if let Some((label, color)) = tag {
+                    let width = (self.pixels(label, 20.) + 10).clamp(58, 82);
+                    self.rect(title, top + 6, width, 27, 0x161707);
+                    self.outline(title, top + 6, width, 27, 2, color);
+                    self.center(title + 3, top + 27, width - 6, 20., color, label);
+                    title += width + 7;
+                }
+                let right = left + w - 9;
+                let end = if e.detail.is_empty() {
+                    right
+                } else {
+                    let color = if e.detail == crate::i18n::DONE {
+                        0xffee55
+                    } else {
+                        AQUA
+                    };
+                    self.rect(right - 84, top + 6, 84, 27, 0x030910);
+                    self.center(right - 81, top + 27, 78, 20., color, &e.detail);
+                    right - 90
+                };
                 self.label(
-                    left + 31,
+                    title,
                     top + 27,
                     23.,
                     if sel { AQUA } else { LIGHT },
                     true,
                     &e.name,
-                    w - 126,
-                );
-                self.label(
-                    left + w - 91,
-                    top + 27,
-                    19.,
-                    if e.marker == crate::inventory::Marker::Fresh {
-                        0xe4f451
-                    } else {
-                        PALE
-                    },
-                    true,
-                    &e.detail,
-                    86,
+                    end - title,
                 );
             }
-            self.panel(902, 608, 358, 101);
-            self.center(912, 635, 241, 22., AQUA, &list.heading);
+            self.panel(902, 590, 358, 125);
+            self.center(912, 615, 241, 22., AQUA, &list.heading);
             self.center(
                 1153,
-                635,
+                615,
                 94,
                 20.,
                 LIGHT,
                 &format!("{} / {}", list.start + u16::from(list.row) + 1, list.total),
             );
             for (x, y, w, key, label) in crate::journal::buttons(game.view.shortcuts) {
-                match key {
-                    Pad::L => {
-                        self.center(x, y, 70, 21., AQUA, &self.binding(key));
+                if matches!(key, Pad::L | Pad::R) {
+                    let name = self.binding(key);
+                    let width = (self.pixels(&name, 21.) + 14).clamp(31, 64);
+                    let left = if key == Pad::L {
+                        x + 5
+                    } else {
+                        x + w - width - 5
+                    };
+                    let ink = if game.view.ready { 0xffffff } else { 0x828791 };
+                    self.keycap(left, y - 25, width, 32, &name, ink);
+                    if key == Pad::L {
                         self.center(x + 70, y, 165, 22., LIGHT, label);
                     }
-                    Pad::R => self.center(x + w - 70, y, 70, 21., AQUA, &self.binding(key)),
-                    _ => self.hint(x, y, w, key, label, game.view.ready),
+                } else {
+                    self.hint(x, y, w, key, label, game.view.ready);
                 }
             }
             return;

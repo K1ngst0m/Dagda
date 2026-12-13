@@ -2,7 +2,7 @@
 use crate::{
     data::{half, table, text},
     game::{word, words},
-    inventory::{Entry, List},
+    inventory::{Entry, List, Marker},
 };
 use zakuro_core::{memory::Memory, services::hid::PadState as Pad};
 pub const MODE: u8 = 100;
@@ -46,15 +46,12 @@ pub fn read(m: &Memory) -> Option<List> {
         } else {
             0
         };
+        let (marker, progress) = status(main, flags);
         entries.push(Entry {
-            marker: if flags & 0x18_0000 == 0x08_0000 || flags & 0x28 == 0x20 {
-                crate::inventory::Marker::Fresh
-            } else {
-                Default::default()
-            },
+            marker,
             id,
             name,
-            detail: status(flags).into(),
+            detail: progress.into(),
             icon: None,
         });
     }
@@ -75,18 +72,24 @@ pub fn read(m: &Memory) -> Option<List> {
     })
 }
 
-// A thank-you letter has separate received and read bits. The active
-// bit (2) remains set after the player has visited an open quest.
-fn status(flags: u32) -> &'static str {
-    if flags & 0x18_0000 == 0x08_0000 {
-        crate::i18n::THANKS
-    } else if flags & 8 != 0 {
-        crate::i18n::DONE
-    } else if flags & 0x20 != 0 {
-        crate::i18n::NEW
+// The left marker describes unread mail or a new assignment. The right
+// column is independent. Open challenges leave that column empty.
+fn status(main: bool, flags: u32) -> (Marker, &'static str) {
+    let marker = if flags & 0x18_0000 == 0x08_0000 {
+        Marker::Thanks
+    } else if flags & 0x28 == 0x20 {
+        Marker::Fresh
     } else {
+        Marker::Normal
+    };
+    let progress = if flags & 8 != 0 {
+        crate::i18n::DONE
+    } else if main {
         crate::i18n::ACTIVE
-    }
+    } else {
+        ""
+    };
+    (marker, progress)
 }
 
 pub fn shortcuts(m: &Memory) -> Option<u16> {
@@ -120,10 +123,10 @@ pub fn buttons(mask: u16) -> impl Iterator<Item = (i32, i32, i32, Pad, &'static 
     .copied()
     .unwrap_or("");
     [
-        (!label.is_empty()).then_some((925, 665, 140, Pad::L, label)),
-        (!label.is_empty()).then_some((1090, 665, 140, Pad::R, label)),
-        (mask & 8 != 0).then_some((925, 695, 140, Pad::X, crate::i18n::SORT)),
-        (mask & 16 != 0).then_some((1090, 695, 140, Pad::B, crate::i18n::BACK)),
+        (!label.is_empty()).then_some((925, 652, 140, Pad::L, label)),
+        (!label.is_empty()).then_some((1090, 652, 140, Pad::R, label)),
+        (mask & 8 != 0).then_some((925, 696, 140, Pad::X, crate::i18n::SORT)),
+        (mask & 16 != 0).then_some((1090, 696, 140, Pad::B, crate::i18n::BACK)),
     ]
     .into_iter()
     .flatten()
@@ -134,11 +137,14 @@ mod tests {
     use super::*;
     #[test]
     fn quest_and_message_read_states_are_independent() {
-        assert_eq!(status(0x23), crate::i18n::NEW);
-        assert_eq!(status(3), crate::i18n::ACTIVE);
-        assert_eq!(status(0x28_001d), crate::i18n::THANKS);
-        assert_eq!(status(0x38_001d), crate::i18n::DONE);
-        assert_eq!(status(0x51d), crate::i18n::DONE);
+        use crate::i18n::{ACTIVE, DONE};
+        assert_eq!(status(true, 0x263), (Marker::Fresh, ACTIVE));
+        assert_eq!(status(true, 3), (Marker::Normal, ACTIVE));
+        assert_eq!(status(false, 0x23), (Marker::Fresh, ""));
+        assert_eq!(status(false, 3), (Marker::Normal, ""));
+        assert_eq!(status(false, 0x28_001d), (Marker::Thanks, DONE));
+        assert_eq!(status(false, 0x38_001d), (Marker::Normal, DONE));
+        assert_eq!(status(true, 0x51d), (Marker::Normal, DONE));
         assert_eq!(buttons(16).map(|b| b.3).collect::<Vec<_>>(), [Pad::B]);
     }
 }
