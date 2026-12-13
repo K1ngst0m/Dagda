@@ -63,6 +63,13 @@ pub fn table(m: &Memory, slot: u32, section: u32) -> Option<Table> {
     })
 }
 
+// The area lookup at 0x2b7af0 substitutes a title literal for the two
+// observation platforms. A save slot can refer to either floor while
+// the active mapper belongs to a different location.
+fn sky_platform(kind: u16, sub: u16) -> bool {
+    kind == 10 && matches!(sub, 9 | 10)
+}
+
 pub fn place(m: &Memory, kind: u16, sub: u16) -> String {
     if kind == 0 {
         return String::new();
@@ -83,7 +90,14 @@ pub fn place(m: &Memory, kind: u16, sub: u16) -> String {
                 break;
             }
             if id == kind {
-                names.push(text(&row[..32]));
+                let platform = sky_platform(kind, sub)
+                    .then(|| words::<20>(m, 0x2b7bb8))
+                    .flatten();
+                names.push(text(
+                    platform
+                        .as_ref()
+                        .map_or(&row[..32], |label| label.as_slice()),
+                ));
                 break;
             }
         }
@@ -156,6 +170,14 @@ impl Slot {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn sky_tower_name_only_applies_to_observation_platforms() {
+        assert!(sky_platform(10, 9));
+        assert!(sky_platform(10, 10));
+        assert!(!sky_platform(10, 8));
+        assert!(!sky_platform(10, 11));
+        assert!(!sky_platform(9, 10));
+    }
     #[test]
     fn decode_width_and_zero_termination() {
         assert_eq!(
