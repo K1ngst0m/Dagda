@@ -34,6 +34,11 @@ impl Ui {
             }
         }
         if let Some(list) = &game.list {
+            if list.mode == crate::inventory::MIKADO {
+                if let Some(place) = list.entries.get(usize::from(list.row)) {
+                    self.art.place(title, place.id);
+                }
+            }
             for skill in &list.skills {
                 if let Some(caster) = &skill.caster {
                     self.art.portrait(title, caster.portrait);
@@ -173,7 +178,7 @@ impl Ui {
             Self::blit(&mut self.canvas, piece.as_ref(), dest, alpha);
         }
     }
-    fn blit(canvas: &mut Pixmap, img: PixmapRef<'_>, dest: [i32; 4], opacity: f32) {
+    pub(super) fn blit(canvas: &mut Pixmap, img: PixmapRef<'_>, dest: [i32; 4], opacity: f32) {
         let [x, y, w, h] = dest;
         let tf = Transform::from_row(
             w as f32 / img.width() as f32,

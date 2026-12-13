@@ -284,6 +284,95 @@ impl Ui {
         }
     }
 
+    fn district(
+        &mut self,
+        view: crate::game::View,
+        list: &crate::inventory::List,
+        hover: Option<u8>,
+    ) {
+        let (x, y, w, h) = crate::controls::geometry(view);
+        let row = usize::from(list.row);
+        let Some(place) = list.entries.get(row) else {
+            return;
+        };
+        let height = list.entries.len() as i32 * h;
+        let left = x - 11;
+        let width = w + 22;
+        self.panel(left, y - 12, width, height + 26);
+        if self.art.places.get(&place.id).is_some_and(Option::is_some) {
+            self.rect(x + 19, 22, 330, 198, 0x050914);
+            self.outline(x + 20, 23, 328, 196, 2, 0xa9d6e2);
+            if let Some(Some(img)) = self.art.places.get(&place.id) {
+                Self::blit(
+                    &mut self.canvas,
+                    img.as_ref(),
+                    [x + 23, 26, 322, 190],
+                    0.33 + self.motion.slide() * 0.67,
+                );
+            }
+        }
+        self.list_frame(x, y, w, h, list, true);
+        for (i, e) in list.entries.iter().enumerate() {
+            let mid = y + i as i32 * h + h / 2;
+            let selected = i == row;
+            let offset = if selected { -7 } else { 10 };
+            let size = (h - if selected { 9 } else { 15 }).min(35);
+            let glyph = match (e.icon, e.id) {
+                (Some(1), 14) => Some((0, 0, true)),
+                (Some(1 | 2), _) => Some((1, 0, true)),
+                (Some(3), _) => Some((0, 1, false)),
+                (Some(4), _) => Some((1, 1, false)),
+                (Some(5 | 9), _) => Some((2, 3, false)),
+                (Some(7), 0) => Some((3, 3, false)),
+                (Some(7), 11) => Some((3, 0, true)),
+                _ => None,
+            };
+            if let Some((a, b, blue)) = glyph {
+                self.art(
+                    "map",
+                    [a * 15, b * 15, 14, 14],
+                    [x + offset, mid - size / 2, size, size],
+                    if blue { 0x10bfff } else { 0xffdf24 },
+                    1.,
+                );
+            }
+            if hover == Some(i as u8) {
+                self.rect(x + w - 8, mid - h / 2 + 4, 4, h - 8, AQUA);
+            }
+            let l = x + offset + size + 9;
+            self.label(
+                l,
+                mid + 9,
+                if selected { 30. } else { 25. },
+                if selected { AQUA } else { LIGHT },
+                true,
+                &e.name,
+                x + w - l - 14,
+            );
+        }
+        let top = y + height + 18;
+        self.panel(left - 62, top, width + 62, 94);
+        for (n, line) in self
+            .wrap(&list.help, 22., false, width + 30, 3)
+            .iter()
+            .enumerate()
+        {
+            self.label(
+                left - 46,
+                top + 28 + n as i32 * 27,
+                22.,
+                LIGHT,
+                false,
+                line,
+                width + 30,
+            );
+        }
+        self.panel(757, 646, 502, 62);
+        for (l, width, key, label) in crate::controls::district_keys(view) {
+            self.hint(l, 685, width, key, label, view.ready);
+        }
+    }
+
     pub(super) fn inventory(&mut self, game: &Game, hover: Option<u8>) {
         let Some(list) = &game.list else {
             return;
@@ -341,6 +430,12 @@ impl Ui {
                 crate::i18n::SET_MAIN,
                 game.can_confirm(),
             );
+            return;
+        }
+        if list.mode == crate::inventory::MIKADO {
+            if game.choices.is_none() {
+                self.district(game.view, list, hover);
+            }
             return;
         }
         if list.mode == crate::inventory::TERMINAL {

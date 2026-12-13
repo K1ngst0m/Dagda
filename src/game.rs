@@ -412,6 +412,7 @@ impl Game {
         }
         if next.page == Page::Hidden {
             let list = crate::inventory::terminal(mem)
+                .or_else(|| crate::inventory::mikado(mem))
                 .or_else(|| crate::results::replacement(mem))
                 .or_else(|| crate::shop::read(mem));
             self.install_list(list, &mut next, &mut changed);
@@ -477,6 +478,9 @@ impl Game {
                 next.ready = true;
                 next.count = 0;
             }
+        } else if next.page == Page::List && next.mode == crate::inventory::MIKADO {
+            next.shortcuts = crate::actions::read(mem).unwrap_or_default();
+            next.ready = next.shortcuts & crate::actions::CONFIRM != 0;
         } else if next.page == Page::List && crate::inventory::gear_page(next.mode) {
             next.shortcuts = crate::actions::gear_actions(mem).unwrap_or_default();
         } else if next.page == Page::Camp

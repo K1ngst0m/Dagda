@@ -103,6 +103,8 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
         (916, 188, 329, 38)
     } else if view.page == Page::List && crate::fusion::search_page(view.mode) {
         (39, 106, 433, 39)
+    } else if view.page == Page::List && view.mode == crate::inventory::MIKADO {
+        (869, 230, 368, (301 / i32::from(view.count.max(1))).min(49))
     } else if view.page == Page::List && view.mode == crate::inventory::TERMINAL {
         // The system voice subtitle stays on screen while picking a destination.
         // Reserve room for the heading and two help lines above that subtitle.
@@ -252,11 +254,44 @@ pub fn replacement_keys(view: View) -> impl Iterator<Item = (i32, i32, Pad, &'st
     keys.enumerate()
         .map(move |(i, (k, label))| (left + 167 * i as i32, 656, k, label))
 }
+pub fn district_keys(view: View) -> impl Iterator<Item = (i32, i32, Pad, &'static str)> {
+    [
+        (773, 141, Pad::Y, crate::i18n::MENU),
+        (925, 147, Pad::B, crate::i18n::BACK),
+        (1083, 156, Pad::A, crate::i18n::OK),
+    ]
+    .into_iter()
+    .filter(move |&(_, _, key, _)| key != Pad::B || crate::actions::enabled(view, key))
+}
 pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
     if !view.ready {
         return None;
     }
     let (x, y) = point;
+    if view.page == Page::List && view.mode == crate::inventory::MIKADO && view.choice.is_none() {
+        if (649.0..704.0).contains(&y) {
+            let (_, _, key, _) = district_keys(view)
+                .find(|&(left, w, _, _)| (left as f32..(left + w) as f32).contains(&x))?;
+            return Some(match key {
+                Pad::A => Intent::Confirm,
+                Pad::B => Intent::Back,
+                _ => Intent::Shortcut(key),
+            });
+        }
+        let (l, t, w, h) = geometry(view);
+        let top = t + h * i32::from(view.row);
+        if ((l - 18) as f32..(l + w) as f32).contains(&x)
+            && ((top - 3) as f32..(top + h + 3) as f32).contains(&y)
+        {
+            return Some(Intent::Row(view.row));
+        }
+        if (l as f32..(l + w) as f32).contains(&x)
+            && (t as f32..(t + h * i32::from(view.count)) as f32).contains(&y)
+        {
+            return Some(Intent::Row(((y - t as f32) / h as f32) as u8));
+        }
+        return None;
+    }
     if view.page == Page::List && view.mode == crate::fusion::CEREMONY && view.choice.is_none() {
         let (l, t, w) = crate::fusion::SKIP_BUTTON;
         return ((l as f32..(l + w) as f32).contains(&x)
@@ -1369,6 +1404,40 @@ mod tests {
         nav.apply(&game, &mut input, 1);
         assert_eq!(input.buttons, Pad::A);
     }
+    #[test]
+    fn mikado_uses_the_raised_row_and_district_specific_actions() {
+        let mut v = View {
+            page: Page::List,
+            mode: crate::inventory::MIKADO,
+            count: 7,
+            row: 2,
+            ready: true,
+            shortcuts: crate::actions::CONFIRM,
+            ..View::default()
+        };
+        let (x, y, _, h) = geometry(v);
+        for (left, top) in [(x - 17, y + h * 2 - 2), (x + 15, y + h * 3 + 2)] {
+            assert!(matches!(
+                hit_test(v, (left as f32, top as f32)),
+                Some(Intent::Row(2))
+            ));
+        }
+        assert!(matches!(
+            hit_test(v, (1000., (y + h * 3 + 5) as f32)),
+            Some(Intent::Row(3))
+        ));
+        assert!(hit_test(v, (970., 679.)).is_none());
+        assert!(matches!(
+            hit_test(v, (820., 679.)),
+            Some(Intent::Shortcut(Pad::Y))
+        ));
+        assert!(matches!(hit_test(v, (1180., 679.)), Some(Intent::Confirm)));
+        v.shortcuts |= 1 << 5;
+        assert!(matches!(hit_test(v, (970., 679.)), Some(Intent::Back)));
+        v.ready = false;
+        assert!(hit_test(v, (1180., 679.)).is_none());
+    }
+
     #[test]
     fn terminal_lists_keep_help_above_the_system_voice_subtitle() {
         for count in 1..=10 {

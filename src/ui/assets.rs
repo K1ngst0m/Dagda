@@ -70,6 +70,7 @@ pub(super) struct Art {
     pub difficulty: [String; 5],
     pub sheets: HashMap<&'static str, Pixmap>,
     pub portraits: HashMap<u16, Option<Pixmap>>,
+    pub places: HashMap<u16, Option<Pixmap>>,
 }
 impl Art {
     pub fn new(t: &Title, codec: &zakuro_core::memory::TextCodec) -> Self {
@@ -136,7 +137,24 @@ impl Art {
             difficulty,
             sheets,
             portraits: HashMap::new(),
+            places: HashMap::new(),
         }
+    }
+    pub fn place(&mut self, title: &Title, id: u16) {
+        if id > 32 {
+            return;
+        }
+        self.places.entry(id).or_insert_with(|| {
+            let path = format!("tex/stex/mikadomenu/mikadoplace_{id:02}.stex");
+            let pic = stex(&read(title, &path)?)?;
+            // The bottom quarter of the texture stores smaller copies.
+            pic.clone_rect(tiny_skia::IntRect::from_xywh(
+                0,
+                0,
+                pic.width(),
+                pic.height() * 3 / 4,
+            )?)
+        });
     }
     pub fn world(&mut self, t: &Title, id: u32) {
         let Some(key) = region_key(id) else { return };

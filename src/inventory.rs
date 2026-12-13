@@ -659,6 +659,51 @@ pub fn base_cost(m: &Memory, id: u16) -> Option<u8> {
     Some(r[0x22])
 }
 
+pub const MIKADO: u8 = 165;
+// A visit to a district builds a filtered array of MikadoTable records.
+// Story progress can replace a destination without moving its row.
+pub fn mikado(m: &Memory) -> Option<List> {
+    let task = m.plain_read32(0x588014)?;
+    let p = word(&words::<12>(m, task)?, 8);
+    let cursor = words::<40>(m, p.checked_add(0x28)?)?;
+    if word(&cursor, 0) != 5 {
+        return None;
+    }
+    let count = m.plain_read32(p.checked_add(0x884)?)?;
+    let row = word(&cursor, 0x24);
+    if count > 10 || row >= count {
+        return None;
+    }
+    let mut entries = Vec::with_capacity(count as usize);
+    let mut help = Vec::new();
+    for i in 0..count {
+        let record = m.plain_read32(p.checked_add(0x888 + 4 * i)?)?;
+        let r = words::<0xd0>(m, record)?;
+        let name = text(&m.text_codec, &r[..32]);
+        if name.is_empty() {
+            return None;
+        }
+        if row == i {
+            help.push(text(&m.text_codec, &r[0x80..]));
+        }
+        entries.push(Entry {
+            id: half(&r, 0x5a),
+            name,
+            icon: Some(r[0x21]),
+            ..Default::default()
+        });
+    }
+    Some(List {
+        mode: MIKADO,
+        row: row as u8,
+        total: count as u16,
+        entries,
+        help,
+        ready: true,
+        ..Default::default()
+    })
+}
+
 pub const TERMINAL: u8 = 154;
 pub fn terminal(m: &Memory) -> Option<List> {
     let p = m.plain_read32(0x56fd30)?;
