@@ -18,21 +18,12 @@ fn runs(d: &[u8]) -> Vec<std::ops::Range<usize>> {
     let mut ruby = false;
     while p + 1 < d.len() {
         if d[p] == 0xf8 {
-            let args = match d[p + 1] {
-                0x17 => {
-                    ruby = true;
-                    0
-                }
-                0x18 => {
-                    ruby = false;
-                    0
-                }
-                0x01 | 0x02 | 0x12 | 0x16 | 0x7e => 0,
-                0x13 | 0x7b => 4,
-                0x14 => 2,
-                0x1b => 6,
-                _ => 1,
-            };
+            let args = arguments(d[p + 1]);
+            match d[p + 1] {
+                0x17 => ruby = true,
+                0x18 => ruby = false,
+                _ => {}
+            }
             p += 2 + args * 2;
         } else if !ruby && matches!(d[p],0x81..=0x9f|0xe0..=0xef) {
             let start = p;
@@ -47,11 +38,85 @@ fn runs(d: &[u8]) -> Vec<std::ops::Range<usize>> {
     spans
 }
 
+// A substitution can be at the beginning of a Japanese sentence even if its
+// English counterpart is in the middle. Keep explicit empty slots around
+// commands. When the opcode streams agree, copy only the donor's text.
+fn aligned(usa: &[u8], jp: &[u8]) -> Option<Vec<u8>> {
+    fn slots(d: &[u8]) -> Option<(Vec<Vec<u8>>, Vec<&[u8]>)> {
+        let mut text = vec![Vec::new()];
+        let mut commands = vec![];
+        let mut i = 0;
+        let mut ruby = false;
+        while i < d.len() {
+            let code = d.get(i..i + 2)?;
+            if code[0] == 0xf8 && matches!(code[1], 0x16..=0x18) {
+                ruby = code[1] == 0x17;
+                i += 2;
+                continue;
+            }
+            if matches!(code[0],0x81..=0x9f|0xe0..=0xef) {
+                if !ruby {
+                    text.last_mut()?.extend_from_slice(code)
+                }
+                i += 2;
+            } else {
+                let n = if code[0] == 0xf8 {
+                    2 + arguments(code[1]) * 2
+                } else {
+                    2
+                };
+                commands.push(d.get(i..i + n)?);
+                text.push(Vec::new());
+                i += n;
+            }
+        }
+        Some((text, commands))
+    }
+    let (_, old) = slots(usa)?;
+    let (words, new) = slots(jp)?;
+    if old.len() != new.len()
+        || old
+            .iter()
+            .zip(new)
+            .any(|(a, b)| a[..2] != b[..2] || a[0] == 0xf8 && a[1] == 0x7d && *a != b)
+    {
+        return None;
+    }
+    let mut out = Vec::new();
+    for (i, word) in words.into_iter().enumerate() {
+        out.extend(word);
+        if let Some(command) = old.get(i) {
+            out.extend_from_slice(command)
+        }
+    }
+    Some(out)
+}
+
+fn arguments(op: u8) -> usize {
+    match op {
+        0x01 | 0x02 | 0x12 | 0x16..=0x18 | 0x7e => 0,
+        0x13 | 0x7b => 4,
+        0x14 => 2,
+        0x1b => 6,
+        _ => 1,
+    }
+}
+
+#[test]
+fn substitution_can_move_to_initial_position() {
+    let old = [0x82, 0x60, 0xf8, 0x7d, 14, 0, 0x82, 0x61, 0xff, 0xff];
+    let new = [0xf8, 0x7d, 14, 0, 0x82, 0xa0, 0xff, 0xff];
+    assert_eq!(merge_body(&old, &new), new);
+}
+
 fn merge_body(usa: &[u8], jp: &[u8]) -> Vec<u8> {
     let old = runs(usa);
     let new = runs(jp);
     if old.is_empty() || new.is_empty() {
         return usa.to_vec();
+    }
+    if let Some(body) = aligned(usa, jp) {
+        return body;
     }
     let mut out = Vec::new();
     let mut offset = 0;
@@ -123,6 +188,9 @@ fn fields(name: &str, n: usize) -> &'static [(usize, usize, usize, usize)] {
         ("PartyPanelHelp", 0) => &[(1, 90, 1, 82)],
         ("SortMenuTable", 0) => &[(2, 22, 2, 18), (24, 80, 20, 80)],
         ("CampComTable", 0) => &[(4, 82, 4, 82)],
+        ("ResultMsgFileName", 1) => &[(0, 80, 0, 80)],
+        ("CampCecSample", 0) => &[(14, 32, 14, 32)],
+        ("SkillName", 0) => &[(2, 30, 2, 22)],
         ("CampCecTable", 0) => &[(0, 32, 0, 32)],
         ("QuestData" | "SubQuestData", 0) => &[(8, 56, 8, 32), (64, 52, 40, 32), (116, 56, 72, 40)],
         ("SubQuestData", 1) => &[(0, 64, 0, 64)],
@@ -134,7 +202,7 @@ fn fields(name: &str, n: usize) -> &'static [(usize, usize, usize, usize)] {
         ("PartnerInfoTable", 1) => &[(36, 64, 36, 64)],
         ("HunterDataTable", 0) => &[(16, 38, 16, 38), (54, 40, 54, 32)],
         ("ItemTable", 0..=4 | 6)
-        | ("SkillData" | "SkillName" | "GauntletAppTable" | "NpcData" | "ms_search_Table", 0)
+        | ("GauntletAppTable" | "NpcData" | "ms_search_Table", 0)
         | ("NKMSortIndex", 1) => &[(0, 32, 0, 32)],
         ("NKMSortIndex", 0) => &[(0, 16, 0, 16), (16, 16, 16, 16)],
         ("BattleComTable", 0 | 1) => &[(3, 80, 3, 80)],
@@ -184,7 +252,12 @@ fn table(path: &str, usa: &[u8], jp: &[u8]) -> Vec<u8> {
             continue;
         }
         for i in 0..count {
-            for &(off, len, from, cap) in fields(name, n) {
+            let schema = match (name, n, x, y) {
+                ("NKMSortIndex", 0, 50, 50) => &[(2, 16, 2, 16), (18, 16, 18, 16)][..],
+                ("NKMSortIndex", 1, 40, 40) => &[(2, 32, 2, 32)][..],
+                _ => fields(name, n),
+            };
+            for &(off, len, from, cap) in schema {
                 if off + len > x || from + cap > y {
                     continue;
                 }

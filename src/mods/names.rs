@@ -49,12 +49,70 @@ pub(super) fn patch(usa: &[u8], jp: &[u8]) -> Result<Vec<u8>> {
         }
         record(a + 28, name);
     }
-    // The observation-platform literal is embedded next to the area lookup.
-    let tower = label(jp, 0x1b5e18)?;
-    if tower.len() > label(usa, 0x1b7bb8)?.len() {
-        return Err("Platform name too long".into());
+    // Fixed literals used by attack banners, target descriptions, ailments
+    // and the two observation decks. These are strings, never instructions.
+    for (dst, src) in [
+        (0x1b7bb8, 0x1b5e18),
+        (0x18d73c, 0x18c0e4),
+        (0x274e40, 0x2724e8),
+        (0x274e50, 0x2724f0),
+        (0x3aa70c, 0x3a8778),
+        (0x3aa724, 0x3a8790),
+        (0x3aa734, 0x3a8798),
+        (0x3aa744, 0x3a87a0),
+        (0x42b4b4, 0x428404),
+        (0x130cb8, 0x428750),
+        (0x130cc8, 0x428758),
+        (0x130ce0, 0x428778),
+        (0x130cec, 0x428780),
+        (0x130d00, 0x42878c),
+        (0x130d1c, 0x428760),
+        (0x18ac98, 0x1896c0),
+        (0x18aca8, 0x1896cc),
+        (0x18acc0, 0x1896d8),
+        (0x18acd8, 0x1896ec),
+        (0x18ace4, 0x1896f4),
+        (0x18ad00, 0x1896fc),
+        (0x18ad10, 0x189700),
+        (0x18ad1c, 0x189708),
+        (0x18ad28, 0x189710),
+        (0x18ad34, 0x189718),
+        (0x18ad40, 0x189720),
+        (0x18ad4c, 0x189728),
+        (0x18ad58, 0x189730),
+        (0x10d2f8, 0x10d144),
+        (0x10d304, 0x10d14c),
+        (0x10d30c, 0x10d150),
+        (0x10d318, 0x10d158),
+        (0x10d320, 0x10d160),
+        (0x10d32c, 0x10d168),
+        (0x10d338, 0x10d170),
+        (0x10d344, 0x10d178),
+        (0x10d350, 0x10d180),
+        (0x10d360, 0x10d184),
+        (0x10d36c, 0x10d18c),
+        (0x10d378, 0x10d194),
+        (0x10d384, 0x10d19c),
+        (0x10d390, 0x10d1a4),
+        (0x10d39c, 0x10d1ac),
+        (0x10d3a8, 0x10d1b4),
+        (0x10d3b4, 0x10d1bc),
+        (0x10d3c0, 0x10d1c4),
+        (0x3e3f7c, 0x3e1ef4),
+        (0x3e3f88, 0x3e1efc),
+        (0x3e3f90, 0x3e1f00),
+        (0x3e3f9c, 0x3e1f08),
+        (0x3e3fa4, 0x3e1f10),
+        (0x3e3fb0, 0x3e1f18),
+        (0x3e3fbc, 0x3e1f20),
+        (0x3e3fc8, 0x3e1f28),
+    ] {
+        let replacement = label(jp, src)?;
+        if replacement.len() > label(usa, dst)?.len() {
+            return Err("Literal too long".into());
+        }
+        record(dst, replacement);
     }
-    record(0x1b7bb8, tower);
     // Some skill names use suffix sharing. Only reuse an entire string if
     // no other aligned pointer references it or any interior position.
     let mut refs = vec![0u8; 0x468000 - 0x450000];
