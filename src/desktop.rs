@@ -89,7 +89,6 @@ pub struct Desktop {
     pad: Option<Gamepad>,
     sound: Option<AudioStreamOwner>,
     deadline: Instant,
-    paused: bool,
     focus: bool,
     pub pointer: Option<(f32, f32)>,
     pub clicked: bool,
@@ -161,7 +160,6 @@ impl Desktop {
             pad: None,
             sound,
             deadline: Instant::now(),
-            paused: false,
             focus: true,
             pointer: None,
             clicked: false,
@@ -355,11 +353,10 @@ impl Desktop {
             self.menu.remap(key, button);
             return Ok(false);
         }
-        if key == Some(Key::F1) || button == Some(Button::LeftStick) {
+        if matches!(key, Some(Key::F1 | Key::F6)) || button == Some(Button::LeftStick) {
             self.menu.toggle();
             self.mouse_pulse = (Pad::empty(), 0);
             self.neutral = true;
-            self.paused = false;
             return Ok(false);
         }
         let mut direction = match (key, button) {
@@ -488,7 +485,7 @@ impl Desktop {
                 let toggle = matches!(
                     event,
                     Event::KeyDown {
-                        scancode: Some(Key::F1),
+                        scancode: Some(Key::F1 | Key::F6),
                         repeat: false,
                         ..
                     } | Event::GamepadButtonDown {
@@ -509,13 +506,15 @@ impl Desktop {
                 {
                     self.stop_turning();
                     self.map_drag(false);
+                    // A wheel or right-click from the same poll as pause must
+                    // not queue a four-tick command for the resumed game.
+                    extra = Pad::empty();
                     if self.menu_event(&event)? {
                         return Ok(false);
                     }
                     continue;
                 }
-                if self.focus && !self.paused && !self.naming && request.is_none() && !self.neutral
-                {
+                if self.focus && !self.naming && request.is_none() && !self.neutral {
                     match event {
                         Event::KeyDown {
                             scancode: Some(key),
@@ -559,7 +558,6 @@ impl Desktop {
                         }
                         self.menu.notice = "Resume to finish file access before quitting.".into();
                         self.menu.touch();
-                        self.paused = false;
                         self.neutral = true;
                         self.mouse_pulse = Default::default();
                         extra = Pad::empty();
@@ -617,7 +615,6 @@ impl Desktop {
                                 stream.set_gain(self.menu.prefs.gain())?
                             }
                         }
-                        Keycode::F6 => self.paused = !self.paused,
                         _ => {
                             if let (Some(s), Some(req)) = (&mut self.text, request) {
                                 match key {
@@ -696,7 +693,7 @@ impl Desktop {
                     _ => {}
                 }
             }
-            if !self.paused && (self.focus || self.bounded) {
+            if self.focus || self.bounded {
                 break;
             }
             std::thread::sleep(Duration::from_millis(30));
@@ -941,6 +938,29 @@ fn desktop_options_round_trip() -> crate::Result<()> {
     key(Key::F1)?;
     assert!(host.poll(None)?);
     assert!(!host.menu.open && host.input.buttons.is_empty());
+    // The pause shortcut uses the same visible Resume action as F1.
+    queue.push_event(Event::MouseButtonDown {
+        timestamp: 0,
+        window_id: 0,
+        which: 0,
+        mouse_btn: MouseButton::Right,
+        clicks: 1,
+        x: 0.,
+        y: 0.,
+    })?;
+    key(Key::F6)?;
+    assert!(host.poll(None)?);
+    assert!(host.menu.open && host.menu.row == 0);
+    key(Key::Return)?;
+    for _ in 0..5 {
+        assert!(host.poll(None)?);
+        assert!(!host.menu.open && host.input.buttons.is_empty());
+    }
+    for open in [true, false] {
+        key(Key::F6)?;
+        assert!(host.poll(None)?);
+        assert_eq!(host.menu.open, open);
+    }
     let loaded = crate::preferences::Preferences::load(data.path())?;
     assert_eq!(loaded.volume, 95);
     assert_eq!(loaded.keyboard["Confirm"], "H");
