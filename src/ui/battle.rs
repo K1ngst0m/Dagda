@@ -555,7 +555,18 @@ impl Ui {
             let focus = b.party_focus();
             for (i, unit) in b.party.iter().enumerate() {
                 if let Some(u) = unit {
-                    self.vitals(23, y, u, focus == Some(i));
+                    let group = b.mode == 35 && u.hp != 0;
+                    self.vitals(23, y, u, group || focus == Some(i));
+                    if group {
+                        self.shade(
+                            25,
+                            y + 2,
+                            282,
+                            90,
+                            0x29dfff,
+                            (28. + self.motion.pulse() * 53.) as u8,
+                        );
+                    }
                     if u.hp != 0 {
                         if let Some(rank) = b.order[i] {
                             self.turn_badge(25, y + 2, rank);
@@ -572,6 +583,21 @@ impl Ui {
                     self.impact(u, y, b.impacts[4]);
                 }
             }
+        }
+        if b.mode == 35 {
+            // All-ally actions have Back and OK but no selectable rows.
+            if let Some(skill) = b.skill.as_deref() {
+                self.metal_row(868, 548, 366, 53);
+                if let Some(icon) = b.skill_icon {
+                    self.affinity_icon(icon, 876, 555, 38, b.skill_rank, true);
+                }
+                self.label(921, 585, 26., LIGHT, true, skill, 207);
+                if b.cost > 0 {
+                    self.price_mp(1139, 575, b.cost, false, false);
+                }
+            }
+            self.floating_help(666, 609, 585, &game.help);
+            return;
         }
         if !active {
             return;

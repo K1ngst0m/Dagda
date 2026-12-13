@@ -361,7 +361,7 @@ impl Battle {
     pub fn visible(&self) -> bool {
         !self.rows.is_empty()
             || (self.party.iter().any(Option::is_some)
-                && matches!(self.mode, 1..=25 | 28..=32 | 34 | 40 | 41 | 45))
+                && matches!(self.mode, 1..=25 | 28..=32 | 34 | 35 | 40 | 41 | 45))
     }
     fn read_effects(&mut self, m: &Memory, save: u32) -> Option<()> {
         let hud = m.plain_read32(0x57a9c8)?;
@@ -576,24 +576,26 @@ impl Battle {
                 } else {
                     b.rows.clear()
                 }
-                if mode == 19 && word(list, 0x48) == 0 {
-                    if let Some((rows, ids, gun)) = skills() {
-                        b.skill = rows.get(selected as usize).cloned();
-                        b.skill_icon = match selected {
-                            0 => Some(7),
-                            1 if gun => Some(9),
-                            n => ids.get(n as usize - 1 - usize::from(gun)).and_then(|&id| {
-                                let user = half(&slots, 2 * actor) as i16;
-                                b.skill_rank =
-                                    crate::inventory::skill_rank(m, user, id).unwrap_or_default();
-                                crate::inventory::skill_icon(m, id)
-                            }),
-                        };
-                    }
-                    b.cost = pending_cost().unwrap_or(0);
-                }
             }
             _ => {}
+        }
+        // The group confirmation has no enemy cursor. It retains the
+        // selected command and pending cost just like an enemy target.
+        if matches!(mode, 19 | 35) && word(list, 0x48) == 0 {
+            if let Some((rows, ids, gun)) = skills() {
+                b.skill = rows.get(selected as usize).cloned();
+                b.skill_icon = match selected {
+                    0 => Some(7),
+                    1 if gun => Some(9),
+                    n => ids.get(n as usize - 1 - usize::from(gun)).and_then(|&id| {
+                        let user = half(&slots, 2 * actor) as i16;
+                        b.skill_rank =
+                            crate::inventory::skill_rank(m, user, id).unwrap_or_default();
+                        crate::inventory::skill_icon(m, id)
+                    }),
+                };
+            }
+            b.cost = pending_cost().unwrap_or(0);
         }
         if b.row as usize >= b.rows.len() {
             b.rows.clear();
@@ -628,6 +630,35 @@ mod tests {
         assert_eq!(super::horde_icons(&record), Some(faces));
         record[16..18].copy_from_slice(&640u16.to_le_bytes());
         assert!(super::horde_icons(&record).is_none());
+    }
+
+    #[test]
+    fn group_confirmation_does_not_need_a_target_cursor() {
+        let mut b = super::Battle {
+            mode: 35,
+            actor: 2,
+            ..Default::default()
+        };
+        assert!(!b.visible());
+        b.party[2] = Some(Default::default());
+        assert!(b.visible());
+        assert!(b.rows.is_empty());
+        assert_eq!(b.party_focus(), None);
+        let mut g = crate::game::Game::default();
+        g.view = crate::game::View {
+            page: crate::game::Page::Battle,
+            mode: 35,
+            ready: true,
+            shortcuts: (1 << 5) | crate::actions::CONFIRM,
+            ..Default::default()
+        };
+        let mut nav = crate::controls::Navigation::default();
+        let click = crate::controls::hit_test(g.view, (215., 547.)).unwrap();
+        assert!(matches!(click, crate::controls::Intent::Confirm));
+        assert!(nav.command(&g, g.view, click, 20));
+        let mut input = zakuro_core::services::hid::InputState::default();
+        nav.apply(&g, &mut input, 20);
+        assert_eq!(input.buttons, zakuro_core::services::hid::PadState::A);
     }
 
     #[test]
