@@ -485,6 +485,7 @@ impl Game {
         };
         if let Some(w) = &whisper {
             next.page = Page::Whisper;
+            next.shortcuts = crate::actions::read(mem).unwrap_or_default();
             next.ready = matches!(w.mode, 3 | 4);
             next.mode = w.mode;
             next.row = w.row;

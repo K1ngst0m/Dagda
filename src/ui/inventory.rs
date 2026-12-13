@@ -317,9 +317,7 @@ impl Ui {
                 top += 50;
             }
             self.floating_help(x - 12, top, w + 24, &list.help);
-            for (left, top, key, label) in crate::controls::replacement_keys(game.view) {
-                self.hint(left, top + 30, 164, key, label, game.view.ready);
-            }
+            self.skill_keys(game.view);
             return;
         }
         if list.mode == crate::fusion::CEREMONY {

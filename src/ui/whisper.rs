@@ -42,6 +42,7 @@ impl Ui {
                 }
             }
         }
+        self.skill_keys(game.view);
         if game.view.choice.is_some() {
             return;
         }
@@ -54,6 +55,5 @@ impl Ui {
             650,
             &info.help,
         );
-        self.footer(info.mode == 4, game.view.ready);
     }
 }

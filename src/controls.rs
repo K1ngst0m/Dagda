@@ -220,7 +220,10 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
             && (t as f32..(t + 45) as f32).contains(&y))
         .then_some(Intent::Shortcut(Pad::X));
     }
-    if view.page == Page::List && view.mode == crate::results::REPLACE && y >= 620. {
+    if y >= 620.
+        && (view.page == Page::Whisper
+            || view.page == Page::List && view.mode == crate::results::REPLACE)
+    {
         return replacement_keys(view)
             .find(|(l, t, _, _)| {
                 (*l as f32..(*l + 167) as f32).contains(&x)
@@ -470,7 +473,8 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
     // Route those clicks to the topmost row before ordinary row division.
     if view.choice.is_none()
         && view.row < view.count
-        && ((view.page == Page::Battle && !matches!(view.mode, 1 | 8 | 19))
+        && (view.page == Page::Whisper
+            || (view.page == Page::Battle && !matches!(view.mode, 1 | 8 | 19))
             || (view.page == Page::List
                 && !matches!(
                     view.mode,
@@ -1237,9 +1241,15 @@ mod tests {
     }
     #[test]
     fn raised_row_owns_its_border_even_over_a_neighbour() {
-        for mode in [crate::fusion::SEARCH, crate::status::DEMON, 2] {
+        for (page, mode) in [
+            (Page::List, crate::fusion::SEARCH),
+            (Page::List, crate::status::DEMON),
+            (Page::List, 2),
+            (Page::Whisper, 3),
+            (Page::Whisper, 4),
+        ] {
             let v = View {
-                page: Page::List,
+                page,
                 row: 2,
                 count: 5,
                 ready: true,
@@ -1824,6 +1834,36 @@ mod tests {
             hit_test(v, (left + 494., 688.)),
             Some(Intent::Shortcut(Pad::X))
         ));
+    }
+    #[test]
+    fn whisper_keys_follow_the_guest_even_while_confirming_end() {
+        let mut v = View {
+            page: Page::Whisper,
+            mode: 3,
+            count: 5,
+            ready: true,
+            shortcuts: (1 << 11) | crate::actions::CONFIRM,
+            ..Default::default()
+        };
+        assert!(matches!(
+            hit_test(v, (800., 675.)),
+            Some(Intent::Shortcut(Pad::R))
+        ));
+        assert!(matches!(hit_test(v, (995., 675.)), Some(Intent::Confirm)));
+        assert!(hit_test(v, (1150., 675.)).is_none());
+        v.shortcuts |= 1 << 14;
+        for mode in [4, 3, 100] {
+            v.mode = mode;
+            v.choice = (mode == 100).then_some(0);
+            assert!(matches!(
+                hit_test(v, (640., 675.)),
+                Some(Intent::Shortcut(Pad::R))
+            ));
+            assert!(matches!(hit_test(v, (800., 675.)), Some(Intent::Back)));
+            assert!(matches!(hit_test(v, (995., 675.)), Some(Intent::Confirm)));
+        }
+        v.ready = false;
+        assert!(hit_test(v, (995., 675.)).is_none());
     }
     #[test]
     fn teaching_only_clicks_in_the_active_column() {
