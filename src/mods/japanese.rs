@@ -175,7 +175,53 @@ fn merge_body(usa: &[u8], jp: &[u8]) -> Vec<u8> {
     out
 }
 
-fn mbm(usa: &[u8], jp: &[u8]) -> Vec<u8> {
+// The add-on error file has a sparse MSG2 directory, but uses little
+// endian Unicode with LF separators instead of the game's SJIS bytecode.
+// Keep the USA line budget and terminator, padding unused final lines.
+fn unicode_body(usa: &[u8], jp: &[u8]) -> Option<Vec<u8>> {
+    fn lines(data: &[u8]) -> Option<(usize, &[u8])> {
+        let body = data.strip_suffix(&[0, 0])?;
+        if body.len() % 2 != 0 {
+            return None;
+        }
+        let mut n = 0;
+        for ch in char::decode_utf16(
+            body.chunks_exact(2)
+                .map(|c| u16::from_le_bytes([c[0], c[1]])),
+        ) {
+            match ch.ok()? {
+                '\n' => n += 1,
+                c if c.is_control() => return None,
+                _ => {}
+            }
+        }
+        Some((n, body))
+    }
+    let (capacity, _) = lines(usa)?;
+    let (used, text) = lines(jp)?;
+    let mut out = text.to_vec();
+    for _ in 0..capacity.checked_sub(used)? {
+        out.extend_from_slice(&[10, 0]);
+    }
+    out.extend_from_slice(&[0, 0]);
+    Some(out)
+}
+
+#[test]
+fn unicode_messages_keep_the_us_line_budget() {
+    let bytes = |s: &str| {
+        s.encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect::<Vec<_>>()
+    };
+    let us = bytes("Ａ\nＢ\0");
+    assert_eq!(unicode_body(&us, &bytes("確認\0")), Some(bytes("確認\n\0")));
+    assert!(unicode_body(&us, &bytes("甲\n乙\n丙\0")).is_none());
+    assert!(unicode_body(&us, &[0, 216, 0, 0]).is_none());
+    assert!(unicode_body(&us, &bytes("甲\0乙\0")).is_none());
+}
+
+fn mbm(usa: &[u8], jp: &[u8], unicode: bool) -> Vec<u8> {
     let mut lookup = BTreeMap::new();
     for (_, id, r) in messages(jp).filter(|v| !v.2.is_empty()) {
         lookup
@@ -190,7 +236,11 @@ fn mbm(usa: &[u8], jp: &[u8]) -> Vec<u8> {
         let pos = out.len();
         let body = &usa[r.clone()];
         if let Some(Some(other)) = lookup.get(&id) {
-            out.extend(merge_body(body, other));
+            if unicode {
+                out.extend(unicode_body(body, other).unwrap_or_else(|| body.to_vec()));
+            } else {
+                out.extend(merge_body(body, other));
+            }
         } else {
             out.extend_from_slice(body)
         }
@@ -335,7 +385,7 @@ fn layout(data: &[u8]) -> Option<[u8; 16]> {
 
 pub fn convert(path: &str, usa: &[u8], jp: &[u8]) -> Option<Vec<u8>> {
     if path.ends_with(".mbm") || path.ends_with(".mbm2") {
-        return Some(mbm(usa, jp));
+        return Some(mbm(usa, jp, path.ends_with(".mbm2")));
     }
     if path.ends_with(".tbb") {
         return Some(table(path, usa, jp));

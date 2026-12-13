@@ -155,7 +155,7 @@ fn translated_files(
     use std::io::Write;
     let key = format!(
         "{:x}",
-        Sha256::digest(format!("ja-3:{CODE_SHA}:{}:{TEXT}", JP.code))
+        Sha256::digest(format!("ja-4:{CODE_SHA}:{}:{TEXT}", JP.code))
     );
     let entry = cache.map(|p| p.join("language-cache").join(format!("{key}.bin")));
     if let Some(file) = entry.as_ref().filter(|p| {
@@ -216,7 +216,7 @@ fn decode_cache<'a>(
 ) -> Option<BTreeMap<String, Vec<u8>>> {
     let (mut data, hash) = bytes.split_at_checked(bytes.len().checked_sub(32)?)?;
     let digest = Sha256::digest(data);
-    if format!("{digest:x}") != "0f5391dea4d55c2819243619f22343fe3e977882260ccb6f85e22fa66de52a2d"
+    if format!("{digest:x}") != "76066a5f186d03af9934982bd0d0a15dc73da5ec58692a2e13f4c2c800b9ff5a"
         || &digest[..] != hash
     {
         return None;
