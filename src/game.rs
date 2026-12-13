@@ -97,6 +97,20 @@ impl View {
         self.count.max(4 + stock).min(28)
     }
 
+    // These controllers queue the answers while the question still
+    // waits for a separate button press. Only the strip can take input.
+    pub fn reading_question(self) -> bool {
+        self.choice.is_some()
+            && !self.ready
+            && matches!(
+                (self.page, self.mode),
+                (Page::Stats | Page::Whisper, _)
+                    | (
+                        Page::List,
+                        crate::camp::PARTNER | crate::fusion::BOOK | crate::results::REPLACE
+                    )
+            )
+    }
     pub fn prompt_controls(self) -> bool {
         // Replacement skills and battle choices keep their own action bars.
         self.choice.is_some()
@@ -688,7 +702,7 @@ impl Game {
             next.choice = Some(dialog.row);
             next.speakers = dialog.speech.is_some();
             if next.prompt_controls() {
-                next.shortcuts = crate::actions::read(mem).unwrap_or_default();
+                next.shortcuts = crate::actions::prompt(mem, next).unwrap_or_default();
             }
             if next.page == Page::Hidden {
                 let help = if self.skill_change.is_some() {
@@ -751,6 +765,7 @@ impl Game {
         changed |= self.choices != choices;
         self.choices = choices;
         if old.page != next.page
+            || old.reading_question() != next.reading_question()
             || old.shop_current != next.shop_current
             || (old.group_targets != 0) != (next.group_targets != 0)
             || old.speakers != next.speakers
@@ -822,6 +837,9 @@ impl Game {
         self.list = list;
     }
     pub fn can_confirm(&self) -> bool {
+        if self.view.reading_question() {
+            return self.view.shortcuts & crate::actions::CONFIRM != 0;
+        }
         if self.view.group_targets != 0 && self.view.choice.is_none() {
             return self.view.ready && self.view.shortcuts & crate::actions::CONFIRM != 0;
         }

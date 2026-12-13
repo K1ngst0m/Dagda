@@ -3,9 +3,26 @@ use crate::game::{word, words, Page, View};
 use zakuro_core::{memory::Memory, services::hid::PadState as Pad};
 // The help controller publishes the actual available actions. Auto is
 // available before the first turn, even when there is no command cursor.
-pub fn read(m: &Memory) -> Option<u16> {
+fn slots(m: &Memory) -> Option<[u8; 60]> {
     let help = m.plain_read32(0x57f0c8)?;
-    let slots = words::<60>(m, help.checked_add(0x5ac)?)?;
+    words(m, help.checked_add(0x5ac)?)
+}
+pub fn read(m: &Memory) -> Option<u16> {
+    Some(decode(&slots(m)?))
+}
+pub fn prompt(m: &Memory, view: View) -> Option<u16> {
+    let slots = slots(m)?;
+    // Before the price question opens, A still carries Summon. It can
+    // advance the message, but the underlying compendium is locked.
+    if view.reading_question()
+        && view.mode == crate::fusion::BOOK
+        && view.page == Page::List
+        && slots[52] == 1
+        && slots[55] == 0
+        && word(&slots, 20) == 0x140001
+    {
+        return Some(CONFIRM);
+    }
     Some(decode(&slots))
 }
 fn decode(slots: &[u8; 60]) -> u16 {

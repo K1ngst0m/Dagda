@@ -66,6 +66,9 @@ pub const GEAR_SLOTS: (i32, i32, i32, i32) = (565, 113, 622, 48);
 pub fn geometry(view: View) -> (i32, i32, i32, i32) {
     if view.page == Page::List && view.mode == crate::results::REPLACE && view.choice.is_some() {
         (467, 354, 297, 58)
+    } else if view.page == Page::Whisper && view.choice.is_some() {
+        // Between the two skill columns, above the demon's subtitle.
+        (443, 344, 394, 57)
     } else if view.skill_change && view.choice.is_some() {
         (57, 312, 424, 58)
     } else if partner_prompt(view) {
@@ -264,7 +267,7 @@ pub fn district_keys(view: View) -> impl Iterator<Item = (i32, i32, Pad, &'stati
     .filter(move |&(_, _, key, _)| key != Pad::B || crate::actions::enabled(view, key))
 }
 pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
-    if !view.ready {
+    if !view.ready && !view.reading_question() {
         return None;
     }
     let (x, y) = point;
@@ -337,6 +340,9 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
                 });
             }
         }
+    }
+    if !view.ready {
+        return None;
     }
     if view.page == Page::Difficulty && view.choice.is_none() {
         for (l, t, intent, _, _) in difficulty_buttons(view) {
@@ -768,8 +774,22 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
 impl Navigation {
     /// A click selects. Confirming the same row requires a new command against the current view.
     pub fn command(&mut self, game: &Game, observed: View, intent: Intent, tick: u64) -> bool {
-        if observed != game.view || !game.view.ready {
+        if observed != game.view {
             return false;
+        }
+        if !observed.ready {
+            if !observed.reading_question() {
+                return false;
+            }
+            let key = match intent {
+                Intent::Row(_) => return false,
+                Intent::Confirm => Pad::A,
+                Intent::Back => Pad::B,
+                Intent::Shortcut(k) => k,
+            };
+            if !crate::actions::choice_buttons(observed).any(|(k, _)| k == key) {
+                return false;
+            }
         }
         let key = match intent {
             Intent::Row(index) if index >= observed.count => return false,
@@ -1205,6 +1225,56 @@ mod tests {
         }
     }
 
+    #[test]
+    fn queued_answers_accept_only_the_live_message_buttons() {
+        for (page, mode) in [
+            (Page::List, crate::camp::PARTNER),
+            (Page::List, crate::fusion::BOOK),
+            (Page::Stats, 0),
+            (Page::List, crate::results::REPLACE),
+            (Page::Whisper, 100),
+        ] {
+            let mut g = Game::default();
+            g.view = View {
+                page,
+                mode,
+                choice: Some(0),
+                count: 2,
+                shortcuts: 0x4a00,
+                ..View::default()
+            };
+            let v = g.view;
+            let (x, y, w, h) = geometry(v);
+            let row = ((x + w / 2) as f32, (y + h / 2) as f32);
+            assert!(hit_test(v, row).is_none());
+            let mut nav = Navigation::default();
+            assert!(!nav.command(&g, v, Intent::Row(0), 0));
+            assert!(!nav.command(&g, v, Intent::Shortcut(Pad::X), 0));
+            let keys: Vec<_> = if v.prompt_controls() {
+                prompt_keys(v).collect()
+            } else {
+                replacement_keys(v).collect()
+            };
+            assert_eq!(keys.len(), 3);
+            for (x, y, key, _) in keys {
+                let hit = hit_test(v, ((x + 50) as f32, (y + 20) as f32)).unwrap();
+                let mut nav = Navigation::default();
+                assert!(nav.command(&g, v, hit, 10));
+                let mut input = InputState::default();
+                nav.apply(&g, &mut input, 10);
+                assert_eq!(input.buttons, key);
+            }
+            g.view.shortcuts = 0;
+            assert!(!nav.command(&g, g.view, Intent::Confirm, 11));
+            g.view = View {
+                ready: true,
+                epoch: v.epoch + 1,
+                ..v
+            };
+            assert!(!nav.command(&g, v, Intent::Confirm, 12));
+            assert!(matches!(hit_test(g.view, row), Some(Intent::Row(0))));
+        }
+    }
     #[test]
     fn stat_confirmation_preserves_all_three_controls_below_the_choices() {
         let v = View {
@@ -2418,7 +2488,12 @@ mod tests {
             assert!(matches!(hit_test(v, (800., 675.)), Some(Intent::Back)));
             assert!(matches!(hit_test(v, (995., 675.)), Some(Intent::Confirm)));
         }
+        // The queued end question still needs OK. The locked skill
+        // picker has no such action after the question goes away.
         v.ready = false;
+        v.count = 2;
+        assert!(matches!(hit_test(v, (995., 675.)), Some(Intent::Confirm)));
+        v.choice = None;
         assert!(hit_test(v, (995., 675.)).is_none());
     }
     #[test]

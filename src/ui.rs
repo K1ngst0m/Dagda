@@ -1049,6 +1049,9 @@ impl Ui {
                 self.hint(x + 3, y + 30, 124, key, label, true);
             }
         }
+        if game.view.reading_question() {
+            return;
+        }
         if game.view.page == Page::Hidden {
             if t >= 219 {
                 self.floating_help(l - 51, t - 149, w + 58, &game.help);

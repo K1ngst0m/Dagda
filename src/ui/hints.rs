@@ -23,7 +23,14 @@ impl Ui {
     }
     pub(super) fn skill_keys(&mut self, view: crate::game::View) {
         for (left, top, key, label) in crate::controls::replacement_keys(view) {
-            self.hint(left, top + 30, 164, key, label, view.ready);
+            self.hint(
+                left,
+                top + 30,
+                164,
+                key,
+                label,
+                view.ready || view.reading_question(),
+            );
         }
     }
     pub fn input_source(&mut self, menu: &Menu) {

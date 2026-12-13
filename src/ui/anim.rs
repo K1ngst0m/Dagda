@@ -150,6 +150,7 @@ impl Motion {
         let entering = (!self.live && visible)
             || v.page != self.last.page
             || v.choice.is_some() != self.last.choice.is_some()
+            || v.reading_question() != self.last.reading_question()
             || (v.mode != self.last.mode
                 && matches!(v.page, Page::Camp | Page::Field | Page::List));
         if entering {
