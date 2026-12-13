@@ -63,27 +63,28 @@ impl Ui {
     pub(super) fn dialogue(&mut self, mode: u8, hover: Option<u8>) {
         use crate::dialogue::*;
         let origin = left(mode);
+        let width = width(mode);
         let y = top(mode);
-        self.panel(origin - 9, y, actions(mode).count() as i32 * WIDTH + 16, 49);
+        self.panel(origin - 9, y, actions(mode).count() as i32 * width + 16, 49);
         for (i, (key, name)) in actions(mode).enumerate() {
-            let x = origin + i as i32 * WIDTH;
+            let x = origin + i as i32 * width;
             if i != 0 {
                 self.rect(x, y + 10, 1, 26, RULE);
             }
             if hover == Some(i as u8) {
-                self.shade(x + 3, y + 5, WIDTH - 6, 37, 0x216890, 145);
+                self.shade(x + 3, y + 5, width - 6, 37, 0x216890, 145);
             }
             if key == Pad::A {
                 self.shade(
                     x + 7,
                     y + 41,
-                    WIDTH - 17,
+                    width - 17,
                     2,
                     AQUA,
                     (110. + 120. * self.motion.pulse()) as u8,
                 );
             }
-            self.hint(x + 5, y + 31, WIDTH - 11, key, name, true)
+            self.hint(x + 5, y + 31, width - 11, key, name, true)
         }
     }
 }

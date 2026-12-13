@@ -76,6 +76,7 @@ fn rewards(m: &Memory, p: u32, phase: u32) -> Option<Vec<Reward>> {
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub enum Summary {
     Stock {
+        entrance: u8,
         entries: Vec<Gain>,
         partners: Vec<Gain>,
         rewards: Vec<Reward>,
@@ -149,7 +150,14 @@ impl Summary {
             return None;
         }
         match phase {
-            3..=8 => {
+            2..=8 => {
+                // The entrance runs for 17 ticks before the same counter
+                // starts revealing items. The last partner can still be moving.
+                let entrance = match phase {
+                    2 => m.plain_read32(p + 0x437c)?.min(17) as u8,
+                    3 => 17 + m.plain_read32(p + 0x437c)?.min(4) as u8,
+                    _ => 21,
+                };
                 let slots = words::<28>(m, root + 0x1d14)?;
                 let mut stock = vec![];
                 for &i in slots[..24]
@@ -166,7 +174,12 @@ impl Summary {
                 }
                 let partners = reserve_partners(m, root, p).unwrap_or_default();
                 (!stock.is_empty() || !partners.is_empty()).then_some(Self::Stock {
-                    rewards: rewards(m, p, phase)?,
+                    entrance,
+                    rewards: if phase == 2 {
+                        Vec::new()
+                    } else {
+                        rewards(m, p, phase)?
+                    },
                     entries: stock,
                     partners,
                 })

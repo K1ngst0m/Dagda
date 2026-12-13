@@ -1,5 +1,27 @@
 use super::*;
 use crate::results::Summary;
+
+// The result task steps each of six stock rows, then the partners, one
+// tick apart. The original adds the current row translation for *each*
+// portrait, including those drawn offscreen. Use the same curve in 3DS
+// pixels and scale only the final displacement to the four-column strip.
+fn slide(tick: u8, row: usize) -> i32 {
+    const CURVE: [i32; 11] = [320, 265, 215, 170, 130, 95, 65, 40, 20, 5, 0];
+    let step = usize::from(tick).saturating_sub(3 + row);
+    CURVE[step.min(CURVE.len() - 1)]
+}
+
+#[test]
+fn result_rows_follow_the_roll_in_until_the_first_reward() {
+    assert_eq!(slide(3, 0), 320);
+    assert_eq!(slide(9, 0), 65);
+    assert_eq!(slide(11, 0) * 4 + slide(11, 1), 120);
+    assert_eq!(slide(13, 0), 0);
+    assert_eq!(slide(13, 1) * 3 + slide(13, 6), 145);
+    assert_eq!(slide(18, 6), 5);
+    assert_eq!(slide(21, 8), 0);
+}
+
 impl Ui {
     pub(super) fn learnable(&mut self, x: i32, bottom: i32, w: i32, learnable: &[Option<u8>]) {
         self.label(x + 8, bottom + 33, 21., AQUA, true, "Learnable", 108);
@@ -28,6 +50,7 @@ impl Ui {
                 self.center(1010, 327, 129, 31., AQUA, &total.to_string());
             }
             Summary::Stock {
+                entrance,
                 entries,
                 partners,
                 rewards,
@@ -82,6 +105,7 @@ impl Ui {
                 let h = (176 / rows.max(1)).min(68);
                 let mut y = 700 - rows * h;
                 self.panel(610, y - 9, 650, rows * h + 19);
+                let mut offset = 0;
                 for (group, label, human) in
                     [(entries, "Stock", false), (partners, "Partner", true)]
                 {
@@ -91,7 +115,11 @@ impl Ui {
                     self.rect(620, y, 630, 1, RULE);
                     self.label(623, y + (h / 2 + 6).min(30), 20., AQUA, true, label, 82);
                     for (i, g) in group.iter().enumerate() {
-                        let x = 709 + i as i32 % 4 * 135;
+                        offset += slide(*entrance, i / 4 + if human { 6 } else { 0 });
+                        let x = 709 + i as i32 % 4 * 135 + offset * 135 / 74;
+                        if x >= 1280 {
+                            continue;
+                        }
                         let top = y + i as i32 / 4 * h;
                         let sz = (h - 7).min(47);
                         if human {

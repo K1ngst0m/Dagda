@@ -206,7 +206,7 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
         let dy = y - top(view.mode) as f32;
         if (0.0..49.0).contains(&dy) && pos >= 0. {
             return actions(view.mode)
-                .nth((pos / WIDTH as f32) as usize)
+                .nth((pos / width(view.mode) as f32) as usize)
                 .map(|(button, _)| Intent::Shortcut(button));
         }
         let (l, t, w, h) = geometry(view);
@@ -221,8 +221,11 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
         use crate::dialogue::*;
         let pos = x - left(view.mode) as f32;
         let y = y - top(view.mode) as f32;
-        if (0.0..49.0).contains(&y) && pos >= 0. && pos < WIDTH as f32 * view.count as f32 {
-            return Some(Intent::Row((pos / WIDTH as f32) as u8));
+        if (0.0..49.0).contains(&y)
+            && pos >= 0.
+            && pos < width(view.mode) as f32 * view.count as f32
+        {
+            return Some(Intent::Row((pos / width(view.mode) as f32) as u8));
         }
         return None;
     }
@@ -728,6 +731,24 @@ mod tests {
         let mut input = InputState::default();
         nav.apply(&g, &mut input, 2);
         assert!(input.buttons.is_empty());
+    }
+    #[test]
+    fn quest_completion_click_advances_without_fast_forwarding() {
+        let mut game = Game::default();
+        game.view = View {
+            page: Page::Dialogue,
+            mode: 8,
+            count: 1,
+            ready: true,
+            ..View::default()
+        };
+        assert!(hit_test(game.view, (989., 685.)).is_none());
+        let next = hit_test(game.view, (1180., 685.)).unwrap();
+        let mut nav = Navigation::default();
+        assert!(nav.command(&game, game.view, next, 1));
+        let mut input = InputState::default();
+        nav.apply(&game, &mut input, 1);
+        assert_eq!(input.buttons, Pad::A);
     }
     #[test]
     fn quest_and_story_actions_follow_their_visible_bounds() {
