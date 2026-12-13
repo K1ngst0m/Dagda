@@ -54,6 +54,7 @@ pub fn mount(
     owners: &mut BTreeMap<String, String>,
     digest: &mut Sha256,
     content: &mut BTreeMap<String, Vec<u8>>,
+    names: &mut Option<(Vec<u8>, Vec<u8>)>,
 ) -> Result<Donor> {
     let jp = open(
         p.jp_donor
@@ -107,6 +108,9 @@ pub fn mount(
         }
         println!("donor_group={name} files={}", paths.clone().count());
         if name == "text" {
+            let usa = base.code()?;
+            let patch = super::names::patch(&usa, &jp.code()?)?;
+            *names = Some((usa, patch));
             for (path, data) in translated_files(cache, paths, base, &jp, &dst, &src)? {
                 owners.insert(format!("romfs/{}", path.to_ascii_lowercase()), "@ja".into());
                 content.insert(path, data);

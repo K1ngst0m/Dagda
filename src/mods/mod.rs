@@ -9,6 +9,7 @@ mod language;
 pub mod logic;
 mod message;
 mod model;
+mod names;
 mod selection;
 use crate::{
     engine::{CODE_SHA, TITLE},
@@ -205,6 +206,7 @@ impl Active {
         digest.update(profile.as_bytes());
         digest.update(options.prefs.text_locale.as_bytes());
         if localized {
+            let mut names = None;
             result.donor = Some(std::sync::Arc::new(donor::mount(
                 &options.prefs,
                 (!options.verify && trial.is_none()).then_some(options.data.as_path()),
@@ -212,7 +214,14 @@ impl Active {
                 &mut owners,
                 &mut digest,
                 &mut content,
+                &mut names,
             )?));
+            if let Some((base, patch)) = names {
+                patches.add("@ja", &patch, base.len())?;
+                digest.update(Sha256::digest(&patch));
+                original_code = Some(base);
+                owners.insert("code/name_tables".into(), "@ja".into());
+            }
         }
         for id in &plan.packages {
             if id.is_empty()
