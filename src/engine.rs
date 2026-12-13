@@ -81,10 +81,19 @@ pub fn boot(
             device,
             interpolate: options.interpolate,
             hardware_renderer: true,
+            texture_packs: !options.console && active.textures.is_none(),
             find_recompiled: false,
             ..Default::default()
         },
     )?;
+    if !options.console {
+        system.gpu.enable_anisotropy();
+        if let Some(rules) = &active.textures {
+            let dir = mods::textures(data, TITLE);
+            let pack = zakuro_gpu::pack::Pack::open_with(&dir, rules);
+            system.gpu.set_texture_pack(pack.map(std::sync::Arc::new));
+        }
+    }
     system.memory.text_codec = active.codec.encoding();
     if !options.console && options.aspect != crate::projection::BASE {
         system.gpu.immediate_transform = Some((

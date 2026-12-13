@@ -201,12 +201,18 @@ impl Ui {
         } else {
             [71, 101, 109, 255]
         };
+        let (kx, ky) = self.density();
+        let stride = self.canvas.width() as usize;
+        let xs = |x: i32| (x as f32 * kx).round() as i32;
+        let ys = |y: i32| (y as f32 * ky).round() as i32;
         let buf = self.canvas.data_mut();
-        for y in top.max(view.t)..bottom.min(view.t + view.h) {
+        for py in ys(top.max(view.t))..ys(bottom.min(view.t + view.h)) {
+            let y = ((py as f32 + 0.5) / ky) as i32;
             let dy = ((y - top) as f32 / view.zoom) as i32;
             let mut seen = false;
             let mut cell = -1;
-            for x in left.max(view.l)..right.min(view.l + view.w) {
+            for px in xs(left.max(view.l))..xs(right.min(view.l + view.w)) {
+                let x = ((px as f32 + 0.5) / kx) as i32;
                 let dx = ((x - left) as f32 / view.zoom) as i32;
                 if dx / 24 != cell {
                     cell = dx / 24;
@@ -216,7 +222,7 @@ impl Ui {
                             .contains(&(r.cat, r.x + cell * 24, r.y + (dy / 24) * 24));
                 }
                 if seen && dx < r.w && dy < r.h && atlas.path(r.u + dx, r.v + dy) {
-                    let p = (y as usize * W as usize + x as usize) * 4;
+                    let p = (py as usize * stride + px as usize) * 4;
                     buf[p..p + 4].copy_from_slice(&tint);
                 }
             }
@@ -247,13 +253,19 @@ impl Ui {
                 continue;
             }
             let [u, v, sw, sh] = item.crop;
+            let (kx, ky) = self.density();
+            let stride = self.canvas.width() as usize;
+            let xs = |x: i32| (x as f32 * kx).round() as i32;
+            let ys = |y: i32| (y as f32 * ky).round() as i32;
             let buf = self.canvas.data_mut();
-            for y in y0..y1 {
+            for py in ys(y0)..ys(y1) {
+                let y = ((py as f32 + 0.5) / ky) as i32;
                 let sy = v + source(y - top, bottom - top, sh);
-                for x in x0..x1 {
+                for px in xs(x0)..xs(x1) {
+                    let x = ((px as f32 + 0.5) / kx) as i32;
                     let sx = u + source(x - left, right - left, sw);
                     if let Some(rgb) = atlas.pixel(sx, sy) {
-                        let p = (y as usize * W as usize + x as usize) * 4;
+                        let p = (py as usize * stride + px as usize) * 4;
                         buf[p..p + 4].copy_from_slice(&rgb);
                     }
                 }
@@ -619,10 +631,13 @@ impl Ui {
             }
             self.rect(l + 194, top + 15, 6, 6, 0x106577);
             if shift > 0 {
-                for y in top..top + 36 {
-                    let a = ((y * W as i32 + l) * 4) as usize;
-                    let b = a + (w * 4) as usize;
-                    let n = (shift * 4) as usize;
+                let (sx, sy) = self.density();
+                let xs = |x: i32| (x as f32 * sx).round() as usize;
+                let ys = |y: i32| (y as f32 * sy).round() as usize;
+                for y in ys(top)..ys(top + 36) {
+                    let a = (y * self.canvas.width() as usize + xs(l)) * 4;
+                    let b = a + (xs(l + w) - xs(l)) * 4;
+                    let n = xs(shift) * 4;
                     let row = self.canvas.data_mut();
                     row.copy_within(a + n..b, a);
                     row[b - n..b].fill(0);

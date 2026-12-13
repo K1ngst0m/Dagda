@@ -1,0 +1,138 @@
+#version 450
+// Derived from Gigaherz's LCD3x (public domain) and Hyllian's single-pass
+// CRT-Hyllian Classic (MIT). See NOTICES.txt for authors and licence.
+// GRID prepares a normalized 400x240 source. Display evaluates the filter at
+// actual output pixel centres. The MRT is never visible to the guest.
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=0,rgba8) uniform readonly image2D game;
+layout(binding=1,rgba8) uniform readonly image2D coverage;
+layout(binding=2,std430) buffer Grid { vec4 samples[]; };
+layout(binding=3,std430) readonly buffer Overlay { uint host[]; };
+layout(binding=4,std430) writeonly buffer Output { uint result[]; };
+layout(push_constant) uniform Params {
+    ivec2 size;
+    ivec2 origin;
+    int scale;
+    int style;
+    int mask;
+    float gain;
+    ivec2 canvas;
+    vec2 offset;
+    float gap;
+    float opacity;
+} pc;
+const ivec2 grid = ivec2(400,240);
+ivec2 src(ivec2 p) {
+    return pc.origin - clamp(p,ivec2(0),grid*pc.scale-1).yx;
+}
+vec4 ui(vec2 pos) {
+    if (pc.canvas.x == 0) return vec4(0.);
+    vec2 at=pos-pc.offset;
+    if (at.y >= pc.canvas.y*0.5) {
+        at.y-=pc.gap;
+        if(at.y<pc.canvas.y*0.5) return vec4(0.);
+    }
+    ivec2 p=ivec2(floor(at));
+    if(any(lessThan(p,ivec2(0))) || any(greaterThanEqual(p,pc.canvas))) return vec4(0.);
+    return unpackUnorm4x8(host[p.y*pc.canvas.x+p.x])*pc.opacity;
+}
+int role(ivec2 p) {
+    vec3 tag=imageLoad(coverage,src(p)).rgb;
+    // Keep antialiased text, shadow and sprite edges sharp even at fractional scales.
+    return tag.b>0.01 ? 4 : tag.g>0.01 ? 2 : 1;
+}
+#ifdef GRID
+void main(){
+    ivec2 id=ivec2(gl_GlobalInvocationID.xy);
+    if(any(greaterThanEqual(id,grid)))return;
+    vec3 rgb=vec3(0.);
+    float weight=0.;
+    for(int y=0;y<pc.scale;y++) for(int x=0;x<pc.scale;x++){
+        ivec2 p=id*pc.scale+ivec2(x,y);
+        if((role(p)&pc.mask)!=0){
+            rgb+=imageLoad(game,src(p)).rgb;
+            weight++;
+        }
+    }
+    int at=id.y*400+id.x;
+    samples[at]=vec4(rgb/max(weight,1.),weight);
+    if(pc.canvas.x!=0 && (pc.mask&4)!=0){
+        vec4 sum=vec4(0.);
+        ivec2 n=(pc.size+grid-1)/grid;
+        vec2 cell=vec2(pc.size)/vec2(grid);
+        for(int y=0;y<n.y;y++)for(int x=0;x<n.x;x++){
+            sum+=ui((vec2(id)+(vec2(x,y)+.5)/vec2(n))*cell);
+        }
+        samples[96000+at]=vec4(sum.rgb/max(sum.a,.000001),sum.a);
+    }
+}
+#else
+vec3 compensate(vec3 rgb){
+    if(pc.gain<=1.)return rgb;
+    vec3 c=max(rgb,vec3(0.))*pc.gain;
+    float p=max(max(c.x,c.y),c.z);
+    if(p<=.70)return c;
+    return c*((.70+.296*(1.-exp(-(p-.70)/.296)))/p);
+}
+vec3 tap(ivec2 p,int index,vec3 fallback){
+    ivec2 a=clamp(p,ivec2(0),grid-1);
+    vec4 s=samples[index+a.y*400+a.x];
+    return s.a>0.?s.rgb:fallback;
+}
+vec3 filterRGB(vec2 pos,int index,vec3 fallback){
+    vec2 cell=pos*vec2(grid)/vec2(pc.size);
+    vec3 mid=tap(ivec2(cell),index,fallback);
+    if(pc.style==1){
+        vec2 angle=cell*6.28318530718;
+        vec3 x=(4.+cos(angle.x-vec3(0.,2.09439510239,4.18879020479)))/5.;
+        return compensate(mid*x*((16.+sin(angle.y))/17.));
+    }
+    // Catmull-Rom (B=0, C=1/2) on two rows in linear light.
+    vec2 q=cell-.5;
+    vec2 f=fract(q);
+    ivec2 lo=ivec2(floor(q));
+    float t=f.x,t2=t*t,t3=t2*t;
+    vec4 weights=vec4(-t3+2.*t2-t,3.*t3-5.*t2+2.,-3.*t3+4.*t2+t,t3-t2)*.5;
+    vec3 c[2],mn=vec3(1.),mx=vec3(0.);
+    for(int j=0;j<2;j++){
+        c[j]=vec3(0.);
+        for(int i=0;i<4;i++){
+            vec3 v=pow(tap(lo+ivec2(i-1,j),index,mid),vec3(2.5));
+            c[j]+=v*weights[i];
+            if(i==1||i==2){mn=min(mn,v);mx=max(mx,v);}
+        }
+    }
+    vec3 color=vec3(0.);
+    for(int j=0;j<2;j++){
+        vec3 line=mix(c[j],clamp(c[j],mn,mx),.8);
+        vec3 dist=clamp(abs(float(j)-f.y)/(.8600001+.14*line),0.,1.);
+        color+=line*exp(-5.*dist*dist);
+    }
+    vec3 phosphor=(int(pos.x)&1)==0 ? vec3(1.,.7,1.) : vec3(.7,1.,.7);
+    return compensate(pow(clamp(color,0.,1.)*1.5*phosphor,vec3(1./2.2)));
+}
+void main(){
+    ivec2 id=ivec2(gl_GlobalInvocationID.xy);
+    if(any(greaterThanEqual(id,pc.size))) return;
+    vec2 pos=vec2(id)+.5;
+    vec2 at=pos*vec2(grid*pc.scale)/vec2(pc.size)-.5;
+    ivec2 p=ivec2(floor(at));
+    vec2 f=fract(at);
+    vec3 col=vec3(0.);
+    int layer=1;
+    for(int j=0;j<2;j++)for(int i=0;i<2;i++){
+        ivec2 a=p+ivec2(i,j);
+        float weight=abs(1.-i-f.x)*abs(1.-j-f.y);
+        col+=imageLoad(game,src(a)).rgb*weight;
+        if(weight>0.)layer=max(layer,role(a));
+    }
+    if(pc.style>0 && (layer&pc.mask)!=0) col=filterRGB(pos,0,col);
+    vec4 h=ui(pos);
+    if(h.a>0.){
+        vec3 ink=h.rgb;
+        if(pc.style>0 && (pc.mask&4)!=0)ink=filterRGB(pos,96000,h.rgb/h.a)*h.a;
+        col=ink+(1.-h.a)*col;
+    }
+    result[id.y*pc.size.x+id.x]=packUnorm4x8(vec4(col,1.));
+}
+#endif

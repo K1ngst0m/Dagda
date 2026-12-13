@@ -22,6 +22,25 @@ pub enum Hashing {
     Rows,
 }
 
+/// Applies to directory components, before traversal, hashing and duplicate resolution.
+#[derive(Default, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Rules {
+    pub exclude: Vec<String>,
+    pub prewarm: bool,
+}
+impl Rules {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.exclude.iter().any(|s| s.trim().is_empty() || matches!(s.as_str(), "." | "..") || s.contains(['/', '\\', '\0'])) {
+            return Err("textures.exclude expects directory names, one component each".into());
+        }
+        Ok(())
+    }
+    fn excludes(&self, name: &str) -> bool {
+        self.exclude.iter().any(|s| s.eq_ignore_ascii_case(name))
+    }
+}
+
 /// a texture pack, its pictures by the hash of the texture each replaces
 pub struct Pack {
     hashing: Hashing,
@@ -32,6 +51,7 @@ pub struct Pack {
 pub struct Material {
     hash: u64,
     path: PathBuf,
+    prewarm: bool,
     /// are the rows stored bottom up, so they get flipped on reading
     flipped: bool,
     state: Mutex<State>,
@@ -69,12 +89,16 @@ const MAX_SIZE: u32 = 8192;
 impl Pack {
     /// the pack in dir, none when it holds no picture
     pub fn open(dir: &Path) -> Option<Pack> {
+        Self::open_with(dir, &Rules::default())
+    }
+
+    pub fn open_with(dir: &Path, rules: &Rules) -> Option<Pack> {
         if !dir.is_dir() {
             return None;
         }
         let mut files = Vec::new();
         let mut scanned = HashSet::from_iter(dir.canonicalize().ok());
-        scan(dir, 0, &mut scanned, &mut files);
+        scan(dir, rules, 0, &mut scanned, &mut files);
         // the pack.json at the top, or for a pack put in w/ the folders around it (like its title id's) the one nearest the top
         let top = dir.join("pack.json");
         let nested = files.iter().filter(|path| path.file_name().is_some_and(|name| name == "pack.json")).min_by_key(|path| path.components().count());
@@ -98,6 +122,7 @@ impl Pack {
                         entry.insert(Arc::new(Material {
                             hash,
                             path: path.clone(),
+                            prewarm: rules.prewarm,
                             flipped: !config.upright,
                             state: Mutex::new(State::OnDisk),
                         }));
@@ -137,6 +162,10 @@ impl Pack {
 }
 
 impl Material {
+    pub(crate) fn prewarm(&self) -> bool {
+        self.prewarm
+    }
+
     /// the hash of the textures it replaces, which tells its pictures apart
     pub fn hash(&self) -> u64 {
         self.hash
@@ -148,6 +177,20 @@ impl Material {
         let mut state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         match &mut *state {
             State::Read(picture) => Some(picture.clone()),
+            // Opt-in profiles prepare a cold picture before the first draw
+            // can sample it. Never eagerly expand a whole multi-GB pack.
+            State::OnDisk if self.prewarm => {
+                *state = State::Reading { wanted: true };
+                drop(state);
+                self.read(kept);
+                let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                if let State::Read(picture) = &*state {
+                    log::debug!("prepared replacement {:016X} before first draw", self.hash);
+                    Some(picture.clone())
+                } else {
+                    None
+                }
+            }
             State::OnDisk => {
                 *state = State::Reading { wanted: true };
                 let material = Arc::downgrade(self);
@@ -205,7 +248,7 @@ fn readers() -> &'static rayon::ThreadPool {
     READERS.get_or_init(|| {
         let cores = std::thread::available_parallelism().map_or(2, |cores| cores.get());
         rayon::ThreadPoolBuilder::new()
-            .num_threads((cores / 2).clamp(1, 4))
+            .num_threads((cores / 2).clamp(1, 2))
             .thread_name(|index| format!("texture pack {index}"))
             .build()
             .expect("threads to read texture packs on")
@@ -363,21 +406,29 @@ fn without_comments(text: &str) -> String {
 /// every file under dir, each folder's entries in the order Windows lists them,
 /// which decides between pictures of the same hash like in Citra
 /// links get followed, to a folder not scanned already
-fn scan(dir: &Path, depth: u32, scanned: &mut HashSet<PathBuf>, files: &mut Vec<PathBuf>) {
+fn scan(dir: &Path, rules: &Rules, depth: u32, scanned: &mut HashSet<PathBuf>, files: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     let mut entries: Vec<(String, PathBuf)> =
         entries.filter_map(Result::ok).map(|entry| (entry.file_name().to_string_lossy().to_uppercase(), entry.path())).collect();
     entries.sort();
-    for (_, path) in entries {
+    for (name, path) in entries {
         if path.is_dir() {
+            if rules.excludes(&name) {
+                continue;
+            }
             let new = path.canonicalize().is_ok_and(|real| scanned.insert(real));
             if new && depth < 64 {
-                scan(&path, depth + 1, scanned, files);
+                scan(&path, rules, depth + 1, scanned, files);
             }
         } else {
             files.push(path);
         }
     }
+}
+
+/// Identity of a texture's raw base level, independent of pack layout.
+pub fn texture_id(bytes: &[u8]) -> u64 {
+    cityhasher::hash(bytes)
 }
 
 /// a texture's hash as the pack's were taken, none for a texture no pack can have
@@ -820,6 +871,22 @@ mod tests {
     }
 
     #[test]
+    fn excluded_directories_do_not_win_and_first_draw_is_ready() {
+        let dir = std::env::temp_dir().join(format!("zakuro-pack-prewarm-{}", std::process::id()));
+        for (name, id) in [("Backgrounds", "AA"), ("UI/Font", "BB"), ("UI/Font Icons", "AA")] {
+            std::fs::create_dir_all(dir.join(name)).unwrap();
+            write_png(&dir.join(format!("{name}/tex1_8x8_00000000000000{id}_0.png")), 1, 1, &[7, 8, 9, 255]);
+        }
+        let rules = Rules { exclude: vec!["backgrounds".into(), "FONT".into()], prewarm: true };
+        let pack = Pack::open_with(&dir, &rules).unwrap();
+        assert_eq!(pack.materials.len(), 1);
+        let chosen = &pack.materials[&0xaa];
+        assert!(chosen.path.starts_with(dir.join("UI/Font Icons")));
+        assert_eq!(&chosen.picture(8).unwrap().texels[..4], &[7, 8, 9, 255]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn a_pack_takes_the_first_of_a_hash_and_leaves_out_what_it_cannot_read() {
         let dir = std::env::temp_dir().join(format!("zakuro-pack-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -875,7 +942,8 @@ mod tests {
         let format = TextureFormat::Rgba8;
         let bytes = hash(Hashing::Bytes, &data, format, 8, 8, &mut rows).unwrap();
         let laid_out = hash(Hashing::Rows, &data, format, 8, 8, &mut rows).unwrap();
-        let material = |hash| Arc::new(Material { hash, path: PathBuf::new(), flipped: false, state: Mutex::new(State::OnDisk) });
+        let material =
+            |hash| Arc::new(Material { prewarm: false, hash, path: PathBuf::new(), flipped: false, state: Mutex::new(State::OnDisk) });
         for hashing in [Hashing::Bytes, Hashing::Rows] {
             for named in [bytes, laid_out] {
                 let pack = Pack { hashing, materials: HashMap::from([(named, material(named))]) };
@@ -889,7 +957,8 @@ mod tests {
     fn a_picture_let_go_of_while_read_is_not_kept() {
         let path = std::env::temp_dir().join(format!("zakuro-material-{}.png", std::process::id()));
         write_png(&path, 1, 1, &[1, 2, 3, 255]);
-        let material = Material { hash: 1, path: path.clone(), flipped: false, state: Mutex::new(State::Reading { wanted: true }) };
+        let material =
+            Material { prewarm: false, hash: 1, path: path.clone(), flipped: false, state: Mutex::new(State::Reading { wanted: true }) };
         material.release();
         material.read(4096);
         assert!(matches!(*material.state.lock().unwrap(), State::OnDisk));
@@ -945,4 +1014,14 @@ mod tests {
         assert_eq!(&picture.texels[..4], &[200; 4]);
         std::fs::remove_file(&path).unwrap();
     }
+}
+
+#[test]
+fn exact_components_only() {
+    let mut rules = Rules { exclude: vec!["Backgrounds".into(), "Font".into()], prewarm: true };
+    assert!(rules.validate().is_ok());
+    assert!(rules.excludes("BACKGROUNDS") && rules.excludes("font"));
+    assert!(!rules.excludes("Font Icons"));
+    rules.exclude.push("../Font".into());
+    assert!(rules.validate().is_err());
 }

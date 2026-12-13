@@ -24,7 +24,7 @@
   "config": [
     {
       "id":"main","format":"toml","file":[{"path":"{data}/settings.toml"}],
-      "new":{"resolution":"2","interpolation":"true","fullscreen":"false","aspect":"\"16:9\"","volume":"100","mute":"false"}
+      "new":{"filter":"\"off\"","filter_gain":"10","filter_scene":"true","filter_actors":"true","filter_ui":"false","resolution":"2","interpolation":"true","fullscreen":"false","aspect":"\"16:9\"","volume":"100","mute":"false"}
     }
   ],
   "settings": [
@@ -48,6 +48,7 @@
       {"label":"On","set":{"interpolation":"true"}},
       {"label":"Off","set":{"interpolation":"false"}}
     ],"defaults":{"interpolation":"true"}},
+    {"id":"filter","label":"Display preset","choices":[{"label":"Native HD","set":{"filter":"\"off\"","filter_gain":"10","filter_scene":"true","filter_actors":"true","filter_ui":"false"}},{"label":"Handheld LCD","set":{"filter":"\"lcd\"","filter_gain":"11","filter_scene":"true","filter_actors":"true","filter_ui":"false"}},{"label":"Retro CRT","set":{"filter":"\"crt\"","filter_gain":"11","filter_scene":"true","filter_actors":"true","filter_ui":"false"}}],"defaults":{"filter":"\"off\"","filter_gain":"10","filter_scene":"true","filter_actors":"true","filter_ui":"false"}},
     {"id":"volume","label":"Master volume","slider":{"key":"volume","min":0,"max":100,"step":5},"defaults":{"volume":"100"}}
   ]
 }

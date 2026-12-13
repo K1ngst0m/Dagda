@@ -5,7 +5,7 @@ pub struct Layout {
     pub scale: f32,
     pub left: f32,
     pub top: f32,
-    gap: f32,
+    pub(crate) gap: f32,
 }
 impl Layout {
     pub fn new((w, h): (u32, u32), aspect: f32, edges: bool) -> Self {
@@ -47,6 +47,12 @@ mod tests {
     #[test]
     fn save_bars_fit_narrow_views_and_ignore_letterboxes() {
         for (size, aspect) in [
+            ((1920, 1080), 16. / 9.),
+            ((2560, 1440), 16. / 9.),
+            ((3840, 2160), 16. / 9.),
+            ((3600, 2160), 5. / 3.),
+            ((3456, 2160), 16. / 10.),
+            ((5040, 2160), 21. / 9.),
             ((1280, 800), 16. / 10.),
             ((1200, 720), 5. / 3.),
             ((1680, 720), 21. / 9.),

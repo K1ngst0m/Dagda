@@ -1271,6 +1271,22 @@ impl System {
         Some((image, width * scale, height * scale))
     }
 
+    /// Match the native presentation clock. A shared device shows the latest
+    /// transfer (or its interpolated twin). Readback presents one refresh later,
+    /// as in scaled_screen. Advance the latch only if we can supply a picture.
+    pub fn display_top(&mut self, params: &zakuro_gpu::DisplayParams<'_>) -> Result<Option<&[u8]>, String> {
+        let Some(now) = self.screen_ref(zakuro_common::Screen::Top, false) else {
+            return Ok(None);
+        };
+        let direct = self.gpu.shows_directly();
+        let previous = if direct { None } else { self.showing[0] };
+        let picture = self.gpu.display(now, previous, self.pacing.between, params)?;
+        if !direct && picture.is_some() {
+            self.showing[0] = Some(now);
+        }
+        Ok(picture)
+    }
+
     /// the picture the host GPU drew for a screen when it's still what's shown, the top one's right eye when right
     fn screen_ref(&mut self, screen: zakuro_common::Screen, right: bool) -> Option<zakuro_gpu::ScreenRef> {
         let (width, height) = (screen.width(), screen.height());

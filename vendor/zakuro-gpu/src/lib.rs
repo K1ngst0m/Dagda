@@ -153,6 +153,21 @@ pub struct ScreenRef {
     pub(crate) columns: u32,
 }
 
+/// Final display grid and optional premultiplied PC overlay.
+#[cfg(feature = "vulkan")]
+pub struct DisplayParams<'a> {
+    pub size: [u32; 2],
+    pub canvas: [u32; 2],
+    pub pixels: &'a [u8],
+    /// Increment whenever the premultiplied overlay changes.
+    pub revision: u64,
+    pub offset: [f32; 2],
+    pub gap: f32,
+    pub opacity: f32,
+    pub style: u32,
+    pub mask: u32,
+    pub gain: f32,
+}
 pub type ImmediateTransform = fn(f32, &[u32], &shader::ShaderUnit, &mut [[shader::Vec4; 16]]);
 pub struct Gpu {
     /// Optional presentation transform, applied to transient attributes only.
@@ -682,6 +697,35 @@ impl Gpu {
         let name = format!("{} at {scale}x{shaded}{direct}", hardware.name());
         self.resources.hardware = Some(hardware);
         Ok(name)
+    }
+
+    #[cfg(feature = "vulkan")]
+    pub fn display(
+        &mut self,
+        screen: ScreenRef,
+        previous: Option<ScreenRef>,
+        between: bool,
+        params: &DisplayParams<'_>,
+    ) -> Result<Option<&[u8]>, String> {
+        match self.resources.hardware.as_mut() {
+            Some(hardware) => hardware.display(screen, previous, between, params),
+            None => Ok(None),
+        }
+    }
+
+    #[cfg(feature = "vulkan")]
+    pub fn display_layers(&mut self, layers: std::collections::HashMap<u64, u8>) {
+        if let Some(hardware) = self.resources.hardware.as_mut() {
+            hardware.set_layers(!layers.is_empty());
+            self.resources.textures.set_layers(layers);
+        }
+    }
+
+    #[cfg(feature = "vulkan")]
+    pub fn enable_anisotropy(&mut self) {
+        if let Some(hardware) = self.resources.hardware.as_mut() {
+            hardware.enable_anisotropy();
+        }
     }
 
     /// draws the texture pack's pictures in place of the textures they replace, or no pack's
@@ -2387,5 +2431,20 @@ mod tests {
         assert_eq!(pixel(start), [0, 255, 0, 255], "the flipped output begins with the input's last line");
         assert_eq!(pixel(start + 2 * 3), [255, 0, 0, 255]);
         assert_eq!(&memory.0[0x200..start], &[0; 6], "nothing before where it starts");
+    }
+}
+
+#[test]
+fn display_shoulder_is_continuous_monotonic_and_avoids_u8_clipping() {
+    // Reference curve for the FP32 display kernel, after output gamma.
+    for gain in [1.1_f32, 1.2, 1.3] {
+        let mut previous = 0.;
+        for step in 0..=40000 {
+            let p = step as f32 / 10000. * gain;
+            let peak = if p <= 0.70 { p } else { 0.70 + 0.296 * (1. - (-(p - 0.70) / 0.296).exp()) };
+            assert!(peak >= previous && (peak * 255.).round() < 255.);
+            assert!(peak <= p + 1e-6);
+            previous = peak;
+        }
     }
 }

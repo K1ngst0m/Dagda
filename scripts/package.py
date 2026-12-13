@@ -19,6 +19,7 @@ def notices(folder, target):
         "cargo", "metadata", "--locked", "--format-version", "1",
         "--filter-platform", target, "--features", "bundled-sdl"], cwd=ROOT))
     with (folder / "NOTICES.txt").open("w", encoding="utf-8") as out:
+        print((ROOT / "vendor/zakuro-gpu/shaders/NOTICES.txt").read_text(encoding="utf-8"), file=out)
         for pkg in sorted(metadata["packages"], key=lambda p: p["name"]):
             if not pkg["source"]:
                 continue

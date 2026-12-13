@@ -6,6 +6,7 @@ mod data;
 mod database;
 mod desktop;
 mod dialogue;
+mod display;
 mod engine;
 mod film;
 mod fusion;
@@ -409,6 +410,16 @@ fn play(
     } else {
         None
     };
+    let dump_height = dump_height().unwrap_or(ui::H);
+    let dump_size = (
+        (dump_height as f32 * options.aspect).round() as u32,
+        dump_height,
+    );
+    if options.headless {
+        if let Some(ui) = ui.as_mut() {
+            ui.resize(dump_size, options.aspect);
+        }
+    }
     let mut trace = options
         .trace
         .then(|| fs::File::create(options.data.join("state.jsonl")).map(std::io::BufWriter::new))
@@ -421,6 +432,11 @@ fn play(
     let first_tick = scenes.start;
     #[cfg(not(debug_assertions))]
     let first_tick = 0u64;
+    let compare = options.headless
+        && !options.console
+        && !options.dump.is_empty()
+        && env::var_os("DAGDA_COMPARE_FILTERS").is_some();
+    let mut layered = false;
     'play: for frame in first_tick.saturating_add(1)..=frames {
         let mut input = Default::default();
         let mut toggle = false;
@@ -483,12 +499,14 @@ fn play(
                 }
                 look = look::Look::default();
                 let ui = ui.as_mut().unwrap();
+                ui.resize(host.canvas.output_size()?, 16. / 9.);
                 ui.options(&host.menu, &system.memory);
                 host.present(
                     creator.as_ref().unwrap(),
                     &mut texture,
                     &mut overlay,
                     ui,
+                    false,
                     &[],
                     0,
                     0,
@@ -550,6 +568,30 @@ fn play(
         let confirm = input
             .buttons
             .contains(zakuro_core::services::hid::PadState::A);
+        // Sparse headless dumps need coverage only while the visible buffers
+        // and their interpolation twins are being populated.
+        let visible = !options.headless
+            || options
+                .dump
+                .range(frame..=frame.saturating_add(30))
+                .next()
+                .is_some();
+        let needed = !options.console
+            && visible
+            && (compare
+                || desktop
+                    .as_ref()
+                    .map_or(&options.prefs, |h| &h.menu.prefs)
+                    .filtered());
+        if needed != layered {
+            let layers = if needed {
+                display::layers(system.title.as_ref().unwrap())
+            } else {
+                Default::default()
+            };
+            system.gpu.display_layers(layers);
+            layered = needed;
+        }
         system.set_input(input);
         let faults = system.memory.fault_summary().len();
         let outcome = system.run_frame();
@@ -623,25 +665,13 @@ fn play(
         }
         if !options.console && (dump || desktop.as_ref().is_some_and(|d| !d.fast || frame % 4 == 0))
         {
-            let (pixels, w, h) = system
-                .gpu
-                .shows_directly()
-                .then(|| system.upright_screen(Screen::Top, system.shows_between()))
-                .flatten()
-                .or_else(|| system.upright_screen(Screen::Top, false))
-                .unwrap_or_else(|| system.read_screen_scaled(Screen::Top));
-            let (pixels, w, h) =
-                if options.aspect != projection::BASE && film::playing(&system.memory) {
-                    film.fit(&pixels, w, h, options.aspect)
-                } else {
-                    (pixels.as_slice(), w, h)
-                };
             let ui = ui.as_mut().unwrap();
             let pointer = desktop.as_ref().and_then(|d| d.pointer);
             let keyboard = system
                 .keyboard_request()
                 .zip(desktop.as_ref().and_then(|d| d.text.as_deref()));
             if let Some(host) = &desktop {
+                ui.resize(host.canvas.output_size()?, options.aspect);
                 ui.input_source(&host.menu);
             }
             ui.prepare(&observer, system.title.as_ref().unwrap());
@@ -650,26 +680,93 @@ fn play(
                 ui.active = false;
                 ui.invalidate();
             }
-            if let Some(host) = &mut desktop {
-                host.present(
-                    creator.as_ref().unwrap(),
-                    &mut texture,
-                    &mut overlay,
+            let prefs = desktop.as_ref().map_or(&options.prefs, |d| &d.menu.prefs);
+            let size = match &desktop {
+                Some(h) => h.game_size(options.aspect)?,
+                None => dump_size,
+            };
+            if compare && dump {
+                display::compare(
+                    &mut system,
                     ui,
-                    pixels,
-                    w,
-                    h,
+                    &observer,
                     options.aspect,
-                )?
+                    frame,
+                    &capture,
+                    dump_size,
+                )?;
             }
-            if dump {
-                let output = ui.capture(pixels, w, h, options.aspect);
-                save_ppm(
-                    &capture.join(format!("screen-{frame}.ppm")),
-                    output.data(),
-                    output.width(),
-                    output.height(),
+            let filtered = if prefs.filtered() && !film::playing(&system.memory) {
+                display::render(
+                    &mut system,
+                    ui,
+                    size,
+                    options.aspect,
+                    prefs.filter as u32,
+                    prefs.layers(),
+                    prefs.filter_gain,
                 )?
+            } else {
+                None
+            };
+            if let Some(pixels) = filtered {
+                if let Some(host) = &mut desktop {
+                    host.present(
+                        creator.as_ref().unwrap(),
+                        &mut texture,
+                        &mut overlay,
+                        ui,
+                        true,
+                        pixels,
+                        size.0,
+                        size.1,
+                        options.aspect,
+                    )?;
+                }
+                if dump {
+                    save_ppm(
+                        &capture.join(format!("screen-{frame}.ppm")),
+                        pixels,
+                        size.0,
+                        size.1,
+                    )?;
+                }
+            } else {
+                let (pixels, w, h) = system
+                    .gpu
+                    .shows_directly()
+                    .then(|| system.upright_screen(Screen::Top, system.shows_between()))
+                    .flatten()
+                    .or_else(|| system.upright_screen(Screen::Top, false))
+                    .unwrap_or_else(|| system.read_screen_scaled(Screen::Top));
+                let (pixels, w, h) =
+                    if options.aspect != projection::BASE && film::playing(&system.memory) {
+                        film.fit(&pixels, w, h, options.aspect)
+                    } else {
+                        (pixels.as_slice(), w, h)
+                    };
+                if let Some(host) = &mut desktop {
+                    host.present(
+                        creator.as_ref().unwrap(),
+                        &mut texture,
+                        &mut overlay,
+                        ui,
+                        false,
+                        pixels,
+                        w,
+                        h,
+                        options.aspect,
+                    )?
+                }
+                if dump {
+                    let output = ui.capture(pixels, w, h, options.aspect, dump_height);
+                    save_ppm(
+                        &capture.join(format!("screen-{frame}.ppm")),
+                        output.data(),
+                        output.width(),
+                        output.height(),
+                    )?
+                }
             }
         }
         if options.console && dump {
@@ -766,4 +863,12 @@ mod tests {
         fs::write(legacy.join("settings.toml"), "").unwrap();
         assert_eq!(data_under(tmp.path()), legacy);
     }
+}
+
+fn dump_height() -> Option<u32> {
+    env::var("DAGDA_DUMP_HEIGHT")
+        .ok()?
+        .parse()
+        .ok()
+        .filter(|h| (240..=4320).contains(h))
 }

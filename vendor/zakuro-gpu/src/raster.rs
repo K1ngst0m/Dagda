@@ -1339,6 +1339,7 @@ pub(crate) struct DrawnTexture {
 
 /// texture unit 0's configuration and backing data for one draw call
 struct BoundTexture {
+    layer: u8,
     /// the texture decoded, row by row from the top, none when it's drawn unless it reaches past the rows drawn, its smaller sizes follow
     texels: Arc<[[u8; 4]]>,
     drawn: Option<DrawnTexture>,
@@ -1576,6 +1577,7 @@ pub struct TextureCache {
     /// the texture pack whose pictures replace textures, and where a texture is laid out to hash it like Citra did
     pack: Option<Arc<crate::pack::Pack>>,
     rows: Vec<u8>,
+    layers: std::collections::HashMap<u64, u8>,
 }
 
 /// addr, format, width, height and how many sizes
@@ -1585,6 +1587,7 @@ type TextureKey = (u32, TextureFormat, u32, u32, u32);
 type Found = (Arc<[[u8; 4]]>, Option<Arc<crate::pack::Material>>);
 
 struct Decoded {
+    layer: u8,
     /// the hash of the bytes it was decoded from, plus the bytes, so a change only decodes again the tiles it touched
     hash: u64,
     bytes: Vec<u8>,
@@ -1600,6 +1603,13 @@ struct Decoded {
 const CACHED_TEXELS: usize = 64 * 1024 * 1024;
 
 impl TextureCache {
+    #[cfg(feature = "vulkan")]
+    pub(crate) fn set_layers(&mut self, layers: std::collections::HashMap<u64, u8>) {
+        self.entries.clear();
+        self.texels = 0;
+        self.layers = layers;
+    }
+
     /// replaces textures w/ the pack's pictures from now on, or w/ none
     pub fn set_pack(&mut self, pack: Option<Arc<crate::pack::Pack>>) {
         self.pack = pack;
@@ -1661,6 +1671,26 @@ impl TextureCache {
 
     fn decoded(&mut self, key: TextureKey, data: &[u8]) -> Found {
         let (_, format, width, height, levels) = key;
+        let layer = |texels: &[[u8; 4]]| {
+            if self.layers.is_empty() {
+                return 0;
+            }
+            let len = (width * height * format.bits_per_pixel() / 8) as usize;
+            let id = crate::pack::texture_id(&data[..len.min(data.len())]);
+            self.layers
+                .get(&id)
+                .copied()
+                .or_else(|| {
+                    // Some model materials have several packed layouts. Match their
+                    // decoded identity once on a cache miss, never per triangle.
+                    if width >= 128 && width <= 512 && height == 256 {
+                        self.layers.get(&crate::pack::texture_id(texels.as_flattened())).copied()
+                    } else {
+                        None
+                    }
+                })
+                .unwrap_or(0)
+        };
         let hash = fingerprint(data);
         let checked = (self.list, self.writes);
         if let Some(decoded) = self.entries.get_mut(&key) {
@@ -1687,6 +1717,7 @@ impl TextureCache {
                 }
                 decoded.bytes.copy_from_slice(data);
                 decoded.texels = copy;
+                decoded.layer = layer(&decoded.texels);
                 decoded.hash = hash;
                 decoded.replacement = picture_for(self.pack.as_deref(), data, &decoded.texels, key, &mut self.rows);
             }
@@ -1709,7 +1740,15 @@ impl TextureCache {
             self.texels = 0;
         }
         let replacement = picture_for(self.pack.as_deref(), data, &texels, key, &mut self.rows);
-        let decoded = Decoded { hash, bytes: data.to_vec(), texels: texels.clone(), checked, replacement: replacement.clone(), watch: None };
+        let decoded = Decoded {
+            layer: layer(&texels),
+            hash,
+            bytes: data.to_vec(),
+            texels: texels.clone(),
+            checked,
+            replacement: replacement.clone(),
+            watch: None,
+        };
         if let Some(old) = self.entries.insert(key, decoded) {
             self.texels -= old.texels.len();
         }
@@ -1872,6 +1911,7 @@ const TEXTURE_UNIT_BASES: [usize; 3] = [0x081, 0x091, 0x099];
 fn empty_texture() -> BoundTexture {
     static TEXELS: std::sync::OnceLock<Arc<[[u8; 4]]>> = std::sync::OnceLock::new();
     BoundTexture {
+        layer: 0,
         texels: TEXELS.get_or_init(|| Arc::from([[0u8; 4]].as_slice())).clone(),
         drawn: None,
         linear: false,
@@ -1946,6 +1986,7 @@ fn bind_texture<M: GpuMemory>(
     // filter mode in bit 1 (magnification) and 2 (minification), the wrap modes for T and S in bits 8 to 10 and 12 to 14
     let config = registers[base + 2];
     Some(BoundTexture {
+        layer: if !cache.layers.is_empty() && drawn.is_none() { cache.entries.get(&key).map_or(0, |v| v.layer) } else { 0 },
         texels,
         drawn,
         linear: config & 0x2 != 0,
@@ -3720,6 +3761,7 @@ mod tests {
     #[test]
     fn clamp_to_border_reads_the_border_color() {
         let texture = |wrap: Wrap| BoundTexture {
+            layer: 0,
             drawn: None,
             texels: vec![[0xFF; 4]; 8 * 8].into(),
             linear: false,

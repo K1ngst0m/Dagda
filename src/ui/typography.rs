@@ -10,11 +10,22 @@ fn breakable(a: &str, b: &str) -> bool {
 }
 
 impl Ui {
+    pub(super) fn vector_text(&self, s: &str, bold: bool) -> bool {
+        self.canvas.height() > H
+            && s.chars().all(|c| {
+                self.fonts[bold as usize].glyph_id(c).0 != 0
+                    || self
+                        .fallback
+                        .as_ref()
+                        .is_some_and(|font| font.glyph_id(c).0 != 0)
+            })
+    }
     pub(super) fn measure(&self, s: &str, size: f32, bold: bool) -> f32 {
         if let Some(width) = self
             .art
             .font
             .as_ref()
+            .filter(|_| !self.vector_text(s, bold))
             .and_then(|f| f.span(s))
             .filter(|n| *n > 0 && *n <= 4096)
         {

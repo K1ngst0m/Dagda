@@ -29,7 +29,9 @@ use zakuro_fs::Title;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Profile {
+    #[serde(default)]
     packages: Vec<String>,
+    textures: Option<zakuro_gpu::pack::Rules>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -72,6 +74,7 @@ struct Message {
 
 #[derive(Default)]
 pub struct Active {
+    pub textures: Option<zakuro_gpu::pack::Rules>,
     pub codec: charset::Codec,
     pub donor: Option<std::sync::Arc<zakuro_fs::layered::Donor>>,
     temp: Option<TempDir>,
@@ -182,6 +185,10 @@ impl Active {
             fs::read_to_string(path).map_err(|e| format!("Cannot read {} ({e})", path.display()))?
         };
         let mut plan: Profile = toml::from_str(&profile)?;
+        if let Some(rules) = plan.textures.take() {
+            rules.validate()?;
+            result.textures = Some(rules);
+        }
         if !built_in {
             result.selection = Selection::read(&options.data, path, &plan.packages)?;
         }
@@ -458,6 +465,25 @@ impl Active {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn texture_profile_is_independent_of_packages() {
+        let legacy: Profile = toml::from_str("packages = []").unwrap();
+        assert!(legacy.textures.is_none());
+        let profile: Profile = toml::from_str(
+            r#"
+            [textures]
+            exclude = ["Backgrounds", "Font"]
+            prewarm = true
+        "#,
+        )
+        .unwrap();
+        assert!(profile.packages.is_empty());
+        let rules = profile.textures.unwrap();
+        assert_eq!(rules.exclude, ["Backgrounds", "Font"]);
+        assert!(rules.prewarm && rules.validate().is_ok());
+        assert!(toml::from_str::<Profile>("[textures]\nexcludee=[]").is_err());
+    }
+
     #[test]
     fn portable_relative_paths() {
         for path in ["/etc/w", "../etc", "a/../b", "a//b", "C:/x", "a\\b", "b/."] {

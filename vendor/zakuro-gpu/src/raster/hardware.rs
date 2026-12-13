@@ -19,6 +19,7 @@ use std::sync::{mpsc, Arc, Condvar, Mutex, PoisonError};
 use std::thread;
 
 use ash::vk;
+mod display;
 
 use super::{BoundTexture, DepthMap, DrawnTexture, Pass, Screen, Wrap, TEXTURE_UNIT_BASES};
 use crate::blend::LogicOp;
@@ -419,6 +420,8 @@ impl Kind {
 
 /// a color or depth buffer of the guest's, kept on the GPU w/ its rows bottom first, the other way from memory, see draw
 struct Surface {
+    // Display-only coverage, real and interpolated. Never copied into guest memory.
+    layers: [Option<Image>; 2],
     image: Image,
     addr: u32,
     width: u32,
@@ -937,6 +940,7 @@ impl Replaced {
 /// how a sampler filters and wraps, and goes between an image's sizes
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct Filtering {
+    anisotropic: bool,
     /// bilinear instead of point sampling, magnifying and minifying
     magnify: bool,
     minify: bool,
@@ -980,7 +984,7 @@ impl Filtering {
 
     /// what a unit that's off samples w/
     const OFF: Filtering =
-        Filtering { magnify: false, minify: false, between: false, s: Wrap::ClampToEdge, t: Wrap::ClampToEdge, levels: (0, 0), bias: 0 };
+        Filtering { anisotropic: false, magnify: false, minify: false, between: false, s: Wrap::ClampToEdge, t: Wrap::ClampToEdge, levels: (0, 0), bias: 0 };
 }
 
 /// how long a batch spends uploading texture pack pictures and how many bytes of them it uploads past the first
@@ -1003,6 +1007,7 @@ const REPLACING_PAUSE: u64 = 60;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct PipelineKey {
+    layered: bool,
     /// the blend function register, when blending
     blend: Option<u32>,
     /// the logic op, when one other than copy is in use
@@ -1065,7 +1070,7 @@ fn generic_keys(shades: bool) -> Vec<PipelineKey> {
                         fragment[25] = procedural;
                         fragment[26] = lighting;
                         fragment[28] = writes;
-                        keys.push(PipelineKey { blend: None, logic_op: None, mask: 0xF, depth, vertex, fragment });
+                        keys.push(PipelineKey { layered: false, blend: None, logic_op: None, mask: 0xF, depth, vertex, fragment });
                     }
                 }
             }
@@ -1101,7 +1106,8 @@ fn blend_equation(config: u32) -> vk::ColorBlendEquationEXT {
 }
 
 /// the build of raster.frag a pipeline runs, the one leaving depth to the rasterizer or the one working it out
-fn fragment_module([plain, writing]: [vk::ShaderModule; 2], key: &PipelineKey) -> vk::ShaderModule {
+fn fragment_module([plain, writing, masked, masked_depth]: [vk::ShaderModule; 4], key: &PipelineKey) -> vk::ShaderModule {
+    let (plain, writing) = if key.layered { (masked, masked_depth) } else { (plain, writing) };
     if key.fragment[28] & WRITES_DEPTH != 0 {
         writing
     } else {
@@ -1182,7 +1188,7 @@ impl Compiler {
         cache: vk::PipelineCache,
         kept: Option<Arc<std::path::Path>>,
         layout: vk::PipelineLayout,
-        fragments: [vk::ShaderModule; 2],
+        fragments: [vk::ShaderModule; 4],
         dynamic: Dynamic,
         depth_format: vk::Format,
     ) -> Compiler {
@@ -1266,7 +1272,7 @@ fn compile(
     cache: vk::PipelineCache,
     kept: Option<&std::path::Path>,
     layout: vk::PipelineLayout,
-    fragments: [vk::ShaderModule; 2],
+    fragments: [vk::ShaderModule; 4],
     dynamic: Dynamic,
     depth_format: vk::Format,
 ) {
@@ -1313,7 +1319,7 @@ fn work(
     device: &ash::Device,
     cache: vk::PipelineCache,
     layout: vk::PipelineLayout,
-    fragments: [vk::ShaderModule; 2],
+    fragments: [vk::ShaderModule; 4],
     dynamic: Dynamic,
     depth_format: vk::Format,
 ) -> Made {
@@ -1428,8 +1434,9 @@ fn compile_pipeline(
             .src_alpha_blend_factor(equation.src_alpha_blend_factor)
             .dst_alpha_blend_factor(equation.dst_alpha_blend_factor);
     }
-    let attachments = [attachment];
-    let mut blend = vk::PipelineColorBlendStateCreateInfo::default().attachments(&attachments);
+    let count = if key.layered { 2 } else { 1 };
+    let attachments = [attachment; 2];
+    let mut blend = vk::PipelineColorBlendStateCreateInfo::default().attachments(&attachments[..count]);
     if let Some(op) = key.logic_op {
         blend = blend.logic_op_enable(true).logic_op(logic_op(op));
     }
@@ -1459,10 +1466,10 @@ fn compile_pipeline(
         dynamic_states.extend([vk::DynamicState::LOGIC_OP_ENABLE_EXT, vk::DynamicState::LOGIC_OP_EXT]);
     }
     let dynamic = vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dynamic_states);
-    let color_formats = [COLOR_FORMAT];
+    let color_formats = [COLOR_FORMAT; 2];
     let depth_format = if key.depth { depth_format } else { vk::Format::UNDEFINED };
     let mut rendering = vk::PipelineRenderingCreateInfo::default()
-        .color_attachment_formats(&color_formats)
+        .color_attachment_formats(&color_formats[..count])
         .depth_attachment_format(depth_format)
         .stencil_attachment_format(depth_format);
     let info = vk::GraphicsPipelineCreateInfo::default()
@@ -1485,6 +1492,12 @@ fn compile_pipeline(
 }
 
 pub struct Hardware {
+    display: display::Display,
+    layered: bool,
+    af: f32,
+    af_limit: f32,
+    masked: vk::ShaderModule,
+    masked_depth: vk::ShaderModule,
     /// the device (maybe the presenter's too), kept till this lets go
     _shared: Arc<SharedDevice>,
     /// does the presenter share the device and show screens straight from the images the GPU turns them upright into
@@ -1716,6 +1729,8 @@ impl Hardware {
                     .map_err(vk_error("create a shader module"))
             };
             let vertex_shader = module(VERTEX_SPIRV)?;
+            let masked = module(include_bytes!("../../shaders/layers.frag.spv"))?;
+            let masked_depth = module(include_bytes!("../../shaders/layers_depth.frag.spv"))?;
             let fragment_shader = module(FRAGMENT_SPIRV)?;
             let depth_fragment_shader = module(FRAGMENT_DEPTH_SPIRV)?;
             let shade_shader = module(SHADE_SPIRV)?;
@@ -1748,7 +1763,15 @@ impl Hardware {
                 .create_pipeline_cache(&vk::PipelineCacheCreateInfo::default().initial_data(&saved), None)
                 .or_else(|_| device.create_pipeline_cache(&vk::PipelineCacheCreateInfo::default(), None))
                 .map_err(vk_error("create a pipeline cache"))?;
-            let compiler = Compiler::start(device.clone(), pipeline_cache, kept_pipelines.clone(), layout, [fragment_shader, depth_fragment_shader], dynamic, depth_format);
+            let compiler = Compiler::start(
+                device.clone(),
+                pipeline_cache,
+                kept_pipelines.clone(),
+                layout,
+                [fragment_shader, depth_fragment_shader, masked, masked_depth],
+                dynamic,
+                depth_format,
+            );
             let blend_state = dynamic.blend.then(|| ash::ext::extended_dynamic_state3::Device::new(&instance, &device));
             let logic_op_state = dynamic.logic_op.then(|| ash::ext::extended_dynamic_state2::Device::new(&instance, &device));
             let mut hardware = Hardware {
@@ -1807,6 +1830,16 @@ impl Hardware {
                 upright_image: None,
                 samples: None,
                 samplers: QuickMap::default(),
+                display: Default::default(),
+                layered: false,
+                af: 1.0,
+                af_limit: if instance.get_physical_device_features(physical).sampler_anisotropy == vk::TRUE {
+                    properties.limits.max_sampler_anisotropy.min(16.0)
+                } else {
+                    1.0
+                },
+                masked,
+                masked_depth,
                 max_bias: properties.limits.max_sampler_lod_bias,
                 used: 0,
                 heap: unmade(),
@@ -1943,6 +1976,11 @@ impl Hardware {
             let allocated = if readback {
                 self.allocate(requirements, visible | vk::MemoryPropertyFlags::HOST_CACHED)
                     .or_else(|_| self.allocate(requirements, visible | vk::MemoryPropertyFlags::HOST_COHERENT))
+            } else if usage.contains(vk::BufferUsageFlags::STORAGE_BUFFER) {
+                // Repeatedly sampled UI uploads benefit from a host-visible VRAM heap.
+                let flags = visible | vk::MemoryPropertyFlags::HOST_COHERENT;
+                self.allocate(requirements, flags | vk::MemoryPropertyFlags::DEVICE_LOCAL)
+                    .or_else(|_| self.allocate(requirements, flags))
             } else {
                 self.allocate(requirements, visible | vk::MemoryPropertyFlags::HOST_COHERENT)
             };
@@ -2362,6 +2400,13 @@ impl Hardware {
         self.end_rendering();
         self.barrier();
         self.clear_rows_of(index, self.surface_view(index, false), rows, pixel);
+        if self.layered {
+            for i in 0..2 {
+                if let Some(view) = self.surfaces[index].layers[i].as_ref().map(|a| a.view) {
+                    self.clear_rows_of(index, view, rows, &[0; 4]);
+                }
+            }
+        }
         // and in between, where it has a twin
         if self.surfaces[index].twinned {
             self.clear_rows_of(index, self.surface_view(index, true), rows, pixel);
@@ -2480,6 +2525,7 @@ impl Hardware {
                     upright: None,
                     generation: 0,
                     twin: None,
+                    layers: [None, None],
                     twinned: false,
                     twin_generation: 0,
                     twin_upright: None,
@@ -2592,6 +2638,10 @@ impl Hardware {
             let image = self.image(width, height, format, usage, aspect)?;
             self.surfaces[index].twin = Some(image);
         }
+        if self.layered && matches!(kind, Kind::Color(_)) {
+            self.ensure_layer(index, false)?;
+            self.ensure_layer(index, true)?;
+        }
         self.mark(Work::Copy, false);
         self.barrier();
         let s = &self.surfaces[index];
@@ -2610,6 +2660,18 @@ impl Hardware {
         unsafe {
             self.unfenced = true;
             self.device.cmd_copy_image(self.commands, s.image.image, vk::ImageLayout::GENERAL, twin.image, vk::ImageLayout::GENERAL, &region);
+            if self.layered {
+                if let [Some(a), Some(b)] = &s.layers {
+                    self.device.cmd_copy_image(
+                        self.commands,
+                        a.image,
+                        vk::ImageLayout::GENERAL,
+                        b.image,
+                        vk::ImageLayout::GENERAL,
+                        &region,
+                    );
+                }
+            }
         }
         self.uploads = true;
         let s = &mut self.surfaces[index];
@@ -2628,6 +2690,14 @@ impl Hardware {
             let s = &self.surfaces[index];
             (s.width, s.height, s.kind, s.tiled)
         };
+        // A full CPU upload overwrites the old geometry and its semantic tags.
+        if self.layered && matches!(kind, Kind::Color(_)) {
+            for i in 0..2 {
+                if let Some(view) = self.surfaces[index].layers[i].as_ref().map(|layer| layer.view) {
+                    self.clear_rows_of(index, view, (0, height), &[0; 4]);
+                }
+            }
+        }
         let pixels = (width * height) as u64;
         let image = self.surfaces[index].native.as_ref().unwrap_or(&self.surfaces[index].image).image;
         let extent = vk::Extent3D { width, height, depth: 1 };
@@ -2829,7 +2899,7 @@ impl Hardware {
             replaced.used = batch;
             return Some((replaced.image.view, replaced.smallest(size)));
         }
-        if self.crowded() || batch < self.replacing_from {
+        if batch < self.replacing_from || (!material.prewarm() && self.crowded()) {
             return None;
         }
         // read meanwhile, uploaded in a batch w/ room for it
@@ -2846,7 +2916,9 @@ impl Hardware {
             return None;
         }
         let (spent, uploaded) = self.replacing;
-        if spent >= REPLACING_TIME || uploaded >= REPLACING_BYTES || self.replaced_bytes + bytes > self.replaced_budget {
+        if self.replaced_bytes + bytes > self.replaced_budget
+            || (!material.prewarm() && (spent >= REPLACING_TIME || uploaded >= REPLACING_BYTES))
+        {
             return None;
         }
         let start = std::time::Instant::now();
@@ -2947,6 +3019,8 @@ impl Hardware {
         let filter = |linear: bool| if linear { vk::Filter::LINEAR } else { vk::Filter::NEAREST };
         let between = if filtering.between { vk::SamplerMipmapMode::LINEAR } else { vk::SamplerMipmapMode::NEAREST };
         let info = vk::SamplerCreateInfo::default()
+            .anisotropy_enable(filtering.anisotropic)
+            .max_anisotropy(if filtering.anisotropic { self.af } else { 1.0 })
             .mag_filter(filter(filtering.magnify))
             .min_filter(filter(filtering.minify))
             .mipmap_mode(between)
@@ -3113,8 +3187,8 @@ impl Hardware {
     }
 
     /// raster.frag leaving depth to the rasterizer, and working it out
-    fn fragment_modules(&self) -> [vk::ShaderModule; 2] {
-        [self.fragment_shader, self.depth_fragment_shader]
+    fn fragment_modules(&self) -> [vk::ShaderModule; 4] {
+        [self.fragment_shader, self.depth_fragment_shader, self.masked, self.masked_depth]
     }
 
     /// the module a vertex stage runs
@@ -3769,6 +3843,12 @@ impl Hardware {
             }
         };
         let (bottom, top) = (bottom + raise, top + raise);
+        if self.layered {
+            self.ensure_layer(color, false)?;
+            if self.surfaces[color].twinned {
+                self.ensure_layer(color, true)?;
+            }
+        }
 
         // frame interpolation draws it into the twins of its buffers too, the draw in between where it moved,
         // as is where its buffers or what it reads have twins, which hold the in between picture
@@ -3797,6 +3877,11 @@ impl Hardware {
         let real = pass != Pass::Twin;
         let twin = twinned && pass != Pass::Twinned;
 
+        let ortho = match draw.geometry {
+            Geometry::Shaded(g) => g.unit.float_uniforms[1] == [-0.005, 0., 0., 1.],
+            Geometry::Placed { .. } => draw.depth.is_none(),
+        };
+        let layer = if self.layered { draw.textures.iter().flatten().map(|b| b.layer).max().filter(|id| *id != 0).unwrap_or(1) } else { 0 };
         let mut views = [self.blank.view; 3];
         let mut twin_views = [self.blank.view; 3];
         let mut samplers = [vk::Sampler::null(); 3];
@@ -3823,7 +3908,12 @@ impl Hardware {
                             }
                         }
                     };
-                    samplers[unit] = self.sampler(filtering)?;
+                    let anisotropic = self.af > 1.0
+                        && !ortho
+                        && bound.drawn.is_none()
+                        && filtering.minify
+                        && (draw.depth.is_some() || draw.lighting.is_some());
+                    samplers[unit] = self.sampler(Filtering { anisotropic, ..filtering })?;
                     enabled |= 1 << unit;
                 }
                 None => samplers[unit] = self.sampler(Filtering::OFF)?,
@@ -3893,7 +3983,7 @@ impl Hardware {
         ];
         words.extend(procedural.map(|register| r[register]));
         words.extend([0, 0]);
-        words.extend([r[fog::REG_COLOR], 0, 0, 0]);
+        words.extend([r[fog::REG_COLOR], layer as u32, 0, 0]);
         let uniform_offset = self.stage_block(&mut block, UNIFORM_SIZE, self.uniform_alignment);
         self.uniforms = block;
         let uniform_offset = uniform_offset?;
@@ -3938,6 +4028,7 @@ impl Hardware {
         // what's dynamic gets set below instead of held by the pipeline
         let dynamic = self.dynamic;
         let key = PipelineKey {
+            layered: self.layered,
             blend: blend.filter(|_| !dynamic.blend),
             logic_op: logic_op.filter(|_| !dynamic.logic_op),
             mask: if dynamic.blend { 0xF } else { color_mask },
@@ -4172,9 +4263,10 @@ impl Hardware {
             }
             if let Some(state) = &self.blend_state {
                 if last.blend != set.blend {
-                    state.cmd_set_color_blend_enable(commands, 0, &[r.blend.is_some().into()]);
-                    state.cmd_set_color_blend_equation(commands, 0, &[blend_equation(r.blend.unwrap_or(0))]);
-                    state.cmd_set_color_write_mask(commands, 0, &[vk::ColorComponentFlags::from_raw(r.color_mask)]);
+                    let n = if self.layered { 2 } else { 1 };
+                    state.cmd_set_color_blend_enable(commands, 0, &[r.blend.is_some().into(); 2][..n]);
+                    state.cmd_set_color_blend_equation(commands, 0, &[blend_equation(r.blend.unwrap_or(0)); 2][..n]);
+                    state.cmd_set_color_write_mask(commands, 0, &[vk::ColorComponentFlags::from_raw(r.color_mask); 2][..n]);
                 }
                 if let Some(ops) = self.logic_op_state.as_ref().filter(|_| last.logic_op != set.logic_op) {
                     state.cmd_set_logic_op_enable(commands, r.logic_op.is_some());
@@ -4223,9 +4315,16 @@ impl Hardware {
                 .load_op(vk::AttachmentLoadOp::LOAD)
                 .store_op(vk::AttachmentStoreOp::STORE)
         };
-        let colors = [attachment(color_view)];
+        let twin = color_view != surface.image.view;
+        let mut colors = [attachment(color_view); 2];
+        let n = if self.layered {
+            colors[1] = attachment(surface.layers[twin as usize].as_ref().unwrap().view);
+            2
+        } else {
+            1
+        };
         let depth_attachment = depth_view.map(attachment);
-        let mut info = vk::RenderingInfo::default().render_area(area).layer_count(1).color_attachments(&colors);
+        let mut info = vk::RenderingInfo::default().render_area(area).layer_count(1).color_attachments(&colors[..n]);
         if let Some(depth_attachment) = &depth_attachment {
             info = info.depth_attachment(depth_attachment).stencil_attachment(depth_attachment);
         }
@@ -4390,6 +4489,19 @@ impl Hardware {
         if twinned {
             self.dispatch_transfer((self.surface_view(source, true), self.surface_view(target, true)), constants, size)?;
             self.surfaces[target].twin_changed();
+        }
+        if self.layered {
+            let mut tag = constants;
+            tag[7] = 0;
+            tag[8] = 0;
+            for between in 0..=usize::from(twinned) {
+                let src = if self.surfaces[source].twinned { between } else { 0 };
+                self.ensure_layer(source, src != 0)?;
+                self.ensure_layer(target, between != 0)?;
+                let a = self.surfaces[source].layers[src].as_ref().unwrap().view;
+                let b = self.surfaces[target].layers[between].as_ref().unwrap().view;
+                self.dispatch_transfer((a, b), tag, size)?;
+            }
         }
         self.surfaces[target].changed();
         self.surfaces[target].guard_writes(memory);
@@ -5247,7 +5359,7 @@ impl Hardware {
         let size = size.next_power_of_two();
         // safe bc it's plain object creation on our device
         unsafe {
-            let usage = vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST;
+            let usage = vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST | vk::BufferUsageFlags::TRANSFER_SRC;
             let buffer = self
                 .device
                 .create_buffer(&vk::BufferCreateInfo::default().size(size).usage(usage).sharing_mode(vk::SharingMode::EXCLUSIVE), None)
@@ -5707,6 +5819,9 @@ impl Drop for Hardware {
             }
             for surface in &self.surfaces {
                 self.destroy_image(&surface.image);
+                for layer in surface.layers.iter().flatten() {
+                    self.destroy_image(layer);
+                }
                 let uprights = [&surface.upright, &surface.twin_upright].into_iter().flatten().map(|upright| &upright.image);
                 for image in [&surface.native, &surface.twin].into_iter().flatten().chain(uprights) {
                     self.destroy_image(image);
@@ -5720,7 +5835,13 @@ impl Drop for Hardware {
                 self.device.destroy_buffer(buffer.buffer, None);
                 self.device.free_memory(buffer.memory, None);
             }
-            for compute in [&self.transfer, &self.depth, &self.upright, &self.upright_image].into_iter().flatten() {
+            for buffer in [&self.display.ui, &self.display.output].into_iter().flatten() {
+                self.destroy_buffer(buffer);
+            }
+            for compute in [&self.display.grid, &self.display.compose, &self.transfer, &self.depth, &self.upright, &self.upright_image]
+                .into_iter()
+                .flatten()
+            {
                 self.device.destroy_pipeline(compute.pipeline, None);
                 self.device.destroy_pipeline_layout(compute.layout, None);
                 self.device.destroy_descriptor_set_layout(compute.set_layout, None);
@@ -5737,6 +5858,8 @@ impl Drop for Hardware {
                 self.device.destroy_sampler(sampler, None);
             }
             self.device.destroy_shader_module(self.vertex_shader, None);
+            self.device.destroy_shader_module(self.masked, None);
+            self.device.destroy_shader_module(self.masked_depth, None);
             self.device.destroy_shader_module(self.fragment_shader, None);
             self.device.destroy_shader_module(self.depth_fragment_shader, None);
             self.device.destroy_shader_module(self.shade_shader, None);
@@ -5920,6 +6043,7 @@ pub(crate) fn render_device(
     let statistics = std::env::var_os("ZAKURO_GPU_TIMES").is_some() && supported.pipeline_statistics_query == vk::TRUE;
     let features = vk::PhysicalDeviceFeatures::default()
         .depth_clamp(true)
+        .sampler_anisotropy(supported.sampler_anisotropy == vk::TRUE)
         .logic_op(logic_ops)
         .pipeline_statistics_query(statistics);
     // the cache control, to make a pipeline only when the disk cache has it, every Vulkan 1.3 device does
@@ -6103,6 +6227,7 @@ mod tests {
                 upright: None,
                 generation: 0,
                 twin: None,
+                layers: [None, None],
                 twinned: false,
                 twin_generation: 0,
                 twin_upright: None,
@@ -6184,7 +6309,8 @@ mod tests {
             // is the draw lit
             fragment[26] &= 1;
             for vertex in [VertexStage::Placed, VertexStage::Interpreted] {
-                let key = PipelineKey { blend: None, logic_op: None, mask: 0xF, depth: random() & 1 != 0, vertex, fragment };
+                let key =
+                    PipelineKey { layered: false, blend: None, logic_op: None, mask: 0xF, depth: random() & 1 != 0, vertex, fragment };
                 // like pipeline_for asks for it
                 assert!(made.contains(&PipelineKey { fragment: generic(&key.fragment), ..key }));
             }

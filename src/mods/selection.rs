@@ -212,6 +212,7 @@ mod tests {
         assert_eq!(selection.rows()[8], ("15".into(), crate::i18n::OFF.into()));
         let mut plan = Profile {
             packages: selection.packages.clone(),
+            textures: None,
         };
         selection.filter(&mut plan);
         assert_eq!(

@@ -129,6 +129,11 @@ impl Desktop {
         } else {
             720
         };
+        let height = if bounded && std::env::var("SDL_VIDEO_DRIVER").as_deref() == Ok("offscreen") {
+            crate::dump_height().unwrap_or(height)
+        } else {
+            height
+        };
         let width = (height as f32 * ratio).round() as u32;
         let mut window = video
             .window("Dagda — SMT IV: Apocalypse / FINAL", width, height)
@@ -769,12 +774,18 @@ impl Desktop {
         }
         Ok(())
     }
+    pub fn game_size(&self, aspect: f32) -> Result<(u32, u32)> {
+        let (w, h) = self.canvas.output_size()?;
+        let h = h.min((w as f32 / aspect).round() as u32).max(1);
+        Ok(((h as f32 * aspect).round() as u32, h))
+    }
     pub fn present<'a>(
         &mut self,
         creator: &'a TextureCreator<WindowContext>,
         surface: &mut Option<Texture<'a>>,
         overlay: &mut Option<Texture<'a>>,
         ui: &crate::ui::Ui,
+        composited: bool,
         rgba: &[u8],
         w: u32,
         h: u32,
@@ -803,13 +814,14 @@ impl Desktop {
             let main = viewport(out, ((h as f32 * aspect).round() as u32, h));
             self.canvas.copy(t, None, main)?;
         }
-        if ui.active {
-            if overlay.is_none() {
-                let layer = creator.create_texture_streaming(
-                    PixelFormat::RGBA32,
-                    crate::ui::W,
-                    crate::ui::H,
-                )?;
+        if ui.active && !composited {
+            let (cw, ch) = (ui.canvas.width(), ui.canvas.height());
+            if overlay.as_ref().is_none_or(|tex| {
+                let q = tex.query();
+                q.width != cw || q.height != ch
+            }) {
+                self.overlay_revision = ui.generation.wrapping_sub(1);
+                let layer = creator.create_texture_streaming(PixelFormat::RGBA32, cw, ch)?;
                 // tiny-skia stores premultiplied RGBA. SDL's ordinary Blend would darken translucent edges twice.
                 let blended = unsafe {
                     sdl3::sys::render::SDL_SetTextureBlendMode(
@@ -824,7 +836,7 @@ impl Desktop {
             }
             let layer = overlay.as_mut().unwrap();
             if self.overlay_revision != ui.generation {
-                layer.update(None, ui.canvas.data(), crate::ui::W as usize * 4)?;
+                layer.update(None, ui.canvas.data(), cw as usize * 4)?;
                 self.overlay_revision = ui.generation;
             }
             let (alpha, dy) = ui.presentation();
@@ -833,8 +845,18 @@ impl Desktop {
             layer.set_color_mod(a, a, a);
             let k = layout.scale;
             for (start, rows, top) in layout.bands() {
-                let src = FRect::new(0., start as f32, crate::ui::W as f32, rows as f32);
-                let dst = FRect::new(layout.left, top + dy * k, src.w * k, src.h * k);
+                let y0 = start * ch / crate::ui::H;
+                let y1 = (start + rows) * ch / crate::ui::H;
+                if y1 <= y0 {
+                    continue;
+                }
+                let src = FRect::new(0., y0 as f32, cw as f32, (y1 - y0) as f32);
+                let dst = FRect::new(
+                    layout.left,
+                    top + dy * k,
+                    crate::ui::W as f32 * k,
+                    rows as f32 * k,
+                );
                 self.canvas.copy(layer, src, dst)?;
             }
         }
@@ -896,12 +918,37 @@ fn desktop_options_round_trip() -> crate::Result<()> {
     if let Some(out) = crate::developer_env("TEST_CAPTURES") {
         use crate::preferences::{Direction::*, Page};
         let mut m = Menu::new(prefs.clone(), data.path().to_owned());
+        let root = std::path::Path::new(&out);
         m.toggle();
+        m.action(Up);
+        m.action(Up);
+        m.action(Right);
+        assert_eq!(m.prefs.filter, crate::preferences::Filter::Lcd);
+        m.action(Right);
+        assert_eq!(m.prefs.filter, crate::preferences::Filter::Crt);
+        ui.resize((1920, 1080), 16. / 9.);
+        ui.options(&m, &memory);
+        ui.canvas.save_png(root.join("presets.png"))?;
+        m.action(Down);
+        m.action(Accept);
+        assert_eq!(m.page, Page::Custom);
+        for (w, h) in [(1920, 1080), (2560, 1440), (3840, 2160)] {
+            ui.resize((w, h), 16. / 9.);
+            ui.options(&m, &memory);
+            assert_eq!((ui.canvas.width(), ui.canvas.height()), (w, h));
+            let first = ui.canvas.data().to_owned();
+            ui.invalidate();
+            ui.options(&m, &memory);
+            assert!(ui.canvas.data() == first);
+            ui.canvas.save_png(root.join(format!("custom-{h}.png")))?;
+        }
+        ui.resize((1280, 720), 16. / 9.);
+        m.action(Back);
+        m.action(Up);
         m.action(Up);
         m.action(Accept);
         assert_eq!(m.page, Page::Languages);
         ui.options(&m, &memory);
-        let root = std::path::Path::new(&out);
         ui.canvas.save_png(root.join("languages.png"))?;
         m.action(Back);
         if let Some(seed) = crate::developer_env("TEST_G2_USER") {
@@ -976,6 +1023,7 @@ fn desktop_options_round_trip() -> crate::Result<()> {
             &mut surface,
             &mut overlay,
             &ui,
+            false,
             &[],
             0,
             0,
@@ -1290,7 +1338,7 @@ fn language_restart_cycle() -> crate::Result<()> {
             return Ok(());
         }
         let keys: &[Key] = match step {
-            0 => &[Key::F1, Key::Up, Key::Return, Key::Down],
+            0 => &[Key::F1, Key::Up, Key::Up, Key::Up, Key::Return, Key::Down],
             1 => {
                 assert_eq!(host.menu.page, Page::Languages);
                 assert_eq!(host.menu.row, 1);
@@ -1447,7 +1495,9 @@ fn localized_guest_menus() -> crate::Result<()> {
             match stage {
                 0 => {
                     m.toggle();
-                    m.action(Up);
+                    for _ in 0..3 {
+                        m.action(Up);
+                    }
                     m.action(Accept);
                     assert_eq!(m.page, Page::Languages);
                 }

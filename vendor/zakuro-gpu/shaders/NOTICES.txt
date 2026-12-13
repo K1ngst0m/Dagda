@@ -1,0 +1,41 @@
+Dagda Vulkan display filters, derived from the following single-pass GLSL shaders.
+https://github.com/libretro/slang-shaders
+
+Display LCD3x — Gigaherz, Public domain
+https://github.com/libretro/slang-shaders/blob/4227936b46c9f5a843e28031e449689c7a4df585/handheld/shaders/lcd3x.slang
+
+Display CRT-Hyllian — Hyllian, MIT. Classic single pass, no LUT, no glow.
+https://github.com/libretro/slang-shaders/blob/6a31c2dec5b55fb1e390461e0ec29c904a6d8a93/crt/shaders/crt-hyllian.slang
+
+Dagda resolves selected samples on a 400 x 240 grid, evaluates the filters
+at output pixel centers and clamps taps to the grid.
+These notices cover shader code only, not any game images or texture pack.
+
+/*
+    Hyllian's CRT Shader
+
+    Copyright (C) 2011-2016 Hyllian - sergiogdb@gmail.com
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+    THE SOFTWARE.
+*/
+
+Both filters apply the compensation function in display.comp after output gamma.
+Gain 1.0 bypasses compensation. Gains 1.1 (standard), 1.2 and 1.3
+use a maximum-channel shoulder from 0.70 to 0.996 in display RGB.
+Protected layers are composed after the adjustment.

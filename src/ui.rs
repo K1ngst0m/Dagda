@@ -1,7 +1,7 @@
 //! One PC canvas. The only image supplied by the game is the main view.
 //! Labels and hit regions are laid out from typed scene data in logical pixels.
 mod anim;
-mod assets;
+pub(crate) mod assets;
 mod battle;
 mod database;
 mod field;
@@ -158,12 +158,37 @@ impl Ui {
             fonts: [font(data, false)?, font(data, true)?],
         })
     }
+    // All input, animation and layout stay in 1280×720 logical units.
+    // Only rasterization depends on the drawable size (which may differ from SDL points).
+    pub fn resize(&mut self, out: (u32, u32), aspect: f32) {
+        let k = layout::Layout::new(out, aspect, false).scale;
+        let (w, h) = ((W as f32 * k).round() as u32, (H as f32 * k).round() as u32);
+        if (w, h) == (self.canvas.width(), self.canvas.height()) || w == 0 || h == 0 {
+            return;
+        }
+        if let Some(canvas) = Pixmap::new(w, h) {
+            self.canvas = canvas;
+            self.plates = Default::default();
+            self.invalidate();
+            self.generation = self.generation.wrapping_add(1);
+        }
+    }
+    fn density(&self) -> (f32, f32) {
+        (
+            self.canvas.width() as f32 / W as f32,
+            self.canvas.height() as f32 / H as f32,
+        )
+    }
+    fn transform(&self) -> Transform {
+        let (sx, sy) = self.density();
+        Transform::from_scale(sx, sy)
+    }
     fn rect(&mut self, x: i32, y: i32, w: i32, h: i32, col: u32) {
         if let Some(r) = Rect::from_xywh(x as f32, y as f32, w as f32, h as f32) {
             let mut paint = Paint::default();
             paint.set_color(color(col));
-            self.canvas
-                .fill_rect(r, &paint, Transform::identity(), None)
+            let tf = self.transform();
+            self.canvas.fill_rect(r, &paint, tf, None)
         }
     }
     fn label(&mut self, x: i32, baseline: i32, px: f32, col: u32, bold: bool, s: &str, max: i32) {
@@ -174,11 +199,12 @@ impl Ui {
         let translated = self.strings.get(s);
         let short = self.fit(&translated, px, bold, max);
         let s = short.as_deref().unwrap_or(&translated);
-        if self
-            .art
-            .font
-            .as_ref()
-            .is_some_and(|f| f.draw(&mut self.canvas, x, baseline, px, col, bold, s, max))
+        if !self.vector_text(s, bold)
+            && self
+                .art
+                .font
+                .as_ref()
+                .is_some_and(|f| f.draw(&mut self.canvas, x, baseline, px, col, bold, s, max))
         {
             return;
         }
@@ -203,7 +229,13 @@ impl Ui {
             px
         };
 
-        let mut pen = point(x as f32, baseline as f32);
+        let (sx, sy) = self.density();
+        let (width, height) = (self.canvas.width() as i32, self.canvas.height() as i32);
+        let size = ab_glyph::PxScale {
+            x: size * sx,
+            y: size * sy,
+        };
+        let mut pen = point(x as f32 * sx, baseline as f32 * sy);
         let pixels = self.canvas.data_mut();
         for c in s.chars() {
             let font = select(c);
@@ -213,10 +245,10 @@ impl Ui {
                 let b = outline.px_bounds();
                 outline.draw(|i, j, coverage| {
                     let (x, y) = (b.min.x as i32 + i as i32, b.min.y as i32 + j as i32);
-                    if !(0..W as i32).contains(&x) || !(0..H as i32).contains(&y) {
+                    if !(0..width).contains(&x) || !(0..height).contains(&y) {
                         return;
                     }
-                    let at = (y as usize * W as usize + x as usize) * 4;
+                    let at = (y as usize * width as usize + x as usize) * 4;
                     let a = pixels[at + 3] as f32;
                     pixels[at + 3] = (a + (255. - a) * coverage) as u8;
                     for k in 0..3 {
@@ -326,8 +358,7 @@ impl Ui {
         let save = view.page == Page::Save;
         let (x, t, w, h) = list_geometry(view.page);
         let current = view.row as usize;
-        self.shade(0, 0, 1280, 44, 0x000305, 227);
-        self.art("title", [0, 0, 320, 41], [0, 0, 1280, 44], 0x92ddff, 0.42);
+        self.slot_background(t, h);
         self.label(
             31,
             32,
@@ -368,14 +399,6 @@ impl Ui {
         use zakuro_core::services::hid::PadState as Pad;
         self.hint(932, 31, 133, Pad::B, crate::i18n::BACK, true);
         self.hint(1089, 31, 154, Pad::A, crate::i18n::OK, game.can_confirm());
-        self.shade(0, t - 7, 1280, h + 14, 0x01050b, 223);
-        self.art(
-            "title",
-            [0, 0, 320, 58],
-            [0, t - 7, 1280, h + 14],
-            0x82c0e0,
-            0.57,
-        );
         for (i, slot) in game.slots.iter().enumerate() {
             let selected = i == current;
             let l = x + i as i32 * w;
@@ -916,7 +939,9 @@ impl Ui {
         if reveal < 1. {
             // Animate the command rail independently from the party panel.
             let alpha = (255. * reveal) as u16;
-            for byte in &mut self.canvas.data_mut()[W as usize * 4 * 486..W as usize * 4 * 648] {
+            let row = |y: u32| (y * self.canvas.height() / H * self.canvas.width() * 4) as usize;
+            let range = row(486)..row(648);
+            for byte in &mut self.canvas.data_mut()[range] {
                 *byte = (*byte as u16 * alpha / 255) as u8;
             }
         }
@@ -1064,7 +1089,7 @@ impl Ui {
         }
         self.key = Some(key);
         self.generation = self.generation.wrapping_add(1);
-        self.canvas.fill(tiny_skia::Color::TRANSPARENT);
+        self.canvas.data_mut().fill(0);
         self.active = true;
         self.edges = false;
         match game.view.page {
@@ -1143,26 +1168,39 @@ impl Ui {
             self.motion.transform()
         }
     }
-    /// Only offline screenshot capture composites on the CPU. Desktop video and UI use separate textures.
-    pub fn capture(&self, rgba: &[u8], w: u32, h: u32, aspect: f32) -> Pixmap {
+    /// Native offline capture composites on the CPU. Filtered output includes the UI on the GPU.
+    pub fn capture(&self, rgba: &[u8], w: u32, h: u32, aspect: f32, output_h: u32) -> Pixmap {
         let src = PixmapRef::from_bytes(rgba, w, h).unwrap();
-        let output_w = (H as f32 * aspect).round() as u32;
-        let mut out = Pixmap::new(output_w, H).unwrap();
-        let transform = Transform::from_scale(output_w as f32 / w as f32, H as f32 / h as f32);
+        let output_w = (output_h as f32 * aspect).round() as u32;
+        let mut out = Pixmap::new(output_w, output_h).unwrap();
+        let transform =
+            Transform::from_scale(output_w as f32 / w as f32, output_h as f32 / h as f32);
         let paint = PixmapPaint {
             quality: FilterQuality::Bilinear,
             ..Default::default()
         };
         out.draw_pixmap(0, 0, src, &paint, transform, None);
         if self.active {
-            let layout = layout::Layout::new((output_w, H), aspect, self.edges);
+            let layout = layout::Layout::new((output_w, output_h), aspect, self.edges);
             let k = layout.scale;
             let (opacity, dy) = self.presentation();
             for (start, rows, top) in layout.bands() {
-                let from = (start * W * 4) as usize;
-                let slice = &self.canvas.data()[from..from + (rows * W * 4) as usize];
-                let strip = PixmapRef::from_bytes(slice, W, rows).unwrap();
-                let transform = Transform::from_row(k, 0., 0., k, layout.left, top + dy * k);
+                let (cw, ch) = (self.canvas.width(), self.canvas.height());
+                let y0 = start * ch / H;
+                let y1 = (start + rows) * ch / H;
+                if y1 <= y0 {
+                    continue;
+                }
+                let slice = &self.canvas.data()[(y0 * cw * 4) as usize..(y1 * cw * 4) as usize];
+                let strip = PixmapRef::from_bytes(slice, cw, y1 - y0).unwrap();
+                let transform = Transform::from_row(
+                    k * W as f32 / cw as f32,
+                    0.,
+                    0.,
+                    k * rows as f32 / (y1 - y0) as f32,
+                    layout.left,
+                    top + dy * k,
+                );
                 out.draw_pixmap(
                     0,
                     0,

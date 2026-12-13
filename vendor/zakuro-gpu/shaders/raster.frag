@@ -12,6 +12,9 @@ layout(location = 4) in vec4 in_quaternion;
 layout(location = 5) in vec4 in_view;
 
 layout(location = 0) out vec4 out_color;
+#ifdef LAYERS
+layout(location = 1) out vec4 coverage;
+#endif
 
 // what decides the shape of the fragment stages comes in as specialization constants, a pipeline per combination,
 // so the driver compiles away the combiners' switches and the stages a draw doesn't use
@@ -688,6 +691,10 @@ void main() {
     }
     precise vec4 written = color / 255.0;
     out_color = written;
+#ifdef LAYERS
+    // Same scissor, depth, alpha test and blending as the main target.
+    coverage = vec4(float(fog.y == 1u), float(fog.y == 2u), float(fog.y == 4u), written.a);
+#endif
 
 #ifdef WRITES_DEPTH
     gl_FragDepth = fragment_depth();

@@ -149,7 +149,8 @@ impl Ui {
                 h as f32 / piece.height() as f32,
             )
             .post_translate(x as f32, y as f32)
-            .post_rotate_at(a, cx as f32, cy as f32);
+            .post_rotate_at(a, cx as f32, cy as f32)
+            .post_concat(self.transform());
             self.canvas.draw_pixmap(
                 0,
                 0,
@@ -175,6 +176,10 @@ impl Ui {
             h as f32 / img.height() as f32,
             x as f32,
             y as f32,
+        );
+        let tf = tf.post_scale(
+            canvas.width() as f32 / W as f32,
+            canvas.height() as f32 / H as f32,
         );
         canvas.draw_pixmap(
             0,
@@ -248,7 +253,8 @@ impl Ui {
         if let Some(r) = Rect::from_xywh(x as f32, y as f32, w as f32, h as f32) {
             let mut p = Paint::default();
             p.set_color_rgba8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, a);
-            self.canvas.fill_rect(r, &p, Transform::identity(), None);
+            let tf = self.transform();
+            self.canvas.fill_rect(r, &p, tf, None);
         }
     }
     pub(super) fn brush(&mut self, x: i32, y: i32, w: i32, h: i32, col: u32) {

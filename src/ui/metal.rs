@@ -11,20 +11,66 @@ enum Plate {
 pub(super) struct Plates {
     images: std::collections::HashMap<(Plate, [i32; 4]), Pixmap>,
     bytes: usize,
+    slot_bands: Option<(Vec<u8>, Vec<u8>)>,
 }
 impl Ui {
+    // Called on a newly cleared canvas. Only the two fixed, translucent
+    // strips are reusable. Cursor animation, hints and save data stay live.
+    // Resizing the drawable invalidates Plates, including fractional edges.
+    pub(super) fn slot_background(&mut self, t: i32, h: i32) {
+        if let Some((header, footer)) = &self.plates.slot_bands {
+            let dst = self.canvas.data_mut();
+            let start = dst.len() - footer.len();
+            dst[..header.len()].copy_from_slice(header);
+            dst[start..].copy_from_slice(footer);
+            return;
+        }
+        self.shade(0, 0, 1280, 44, 0x000305, 227);
+        self.art("title", [0, 0, 320, 41], [0, 0, 1280, 44], 0x92ddff, 0.42);
+        self.shade(0, t - 7, 1280, h + 14, 0x01050b, 223);
+        self.art(
+            "title",
+            [0, 0, 320, 58],
+            [0, t - 7, 1280, h + 14],
+            0x82c0e0,
+            0.57,
+        );
+        let sy = self.density().1;
+        let stride = self.canvas.width() as usize * 4;
+        let top = (44. * sy).ceil() as usize * stride;
+        let bottom = ((t - 7) as f32 * sy).floor() as usize * stride;
+        let data = self.canvas.data();
+        self.plates.slot_bands = Some((data[..top].to_vec(), data[bottom..].to_vec()));
+    }
+
     // These two backgrounds start with an opaque fill. Cache only their
     // interiors, never the shadow, animation, labels or underlying scene.
     fn plate(&mut self, kind: Plate, x: i32, y: i32, w: i32, h: i32) {
         // Keep the origin in the key. Bilinear sampling rounds differently
         // after translation, and a cold draw must match a warm one.
         let key = (kind, [x, y, w, h]);
-        let visible = x >= 0 && y >= 0 && w > 0 && h > 0 && x + w <= W as i32 && y + h <= H as i32;
+        let (sx, sy) = self.density();
+        let (x0, y0, x1, y1) = (
+            (x as f32 * sx).ceil() as i32,
+            (y as f32 * sy).ceil() as i32,
+            ((x + w) as f32 * sx).floor() as i32,
+            ((y + h) as f32 * sy).floor() as i32,
+        );
+        let stride = self.canvas.width() as usize;
+        // A partially covered edge must blend with the live background every frame.
+        let visible = sx.fract() == 0.
+            && sy.fract() == 0.
+            && x >= 0
+            && y >= 0
+            && w > 0
+            && h > 0
+            && x + w <= W as i32
+            && y + h <= H as i32;
         if visible {
             if let Some(src) = self.plates.images.get(&key) {
-                for (row, pixels) in src.pixels().chunks_exact(w as usize).enumerate() {
-                    let i = (y as usize + row) * W as usize + x as usize;
-                    self.canvas.pixels_mut()[i..i + w as usize].copy_from_slice(pixels);
+                for (row, pixels) in src.pixels().chunks_exact((x1 - x0) as usize).enumerate() {
+                    let i = (y0 as usize + row) * stride + x0 as usize;
+                    self.canvas.pixels_mut()[i..i + (x1 - x0) as usize].copy_from_slice(pixels);
                 }
                 return;
             }
@@ -34,10 +80,11 @@ impl Ui {
             Plate::Row => self.paint_row(x, y, w, h),
         }
         if visible {
-            let rect = tiny_skia::IntRect::from_xywh(x, y, w as u32, h as u32).unwrap();
+            let rect =
+                tiny_skia::IntRect::from_xywh(x0, y0, (x1 - x0) as u32, (y1 - y0) as u32).unwrap();
             if let Some(image) = self.canvas.clone_rect(rect) {
                 let size = image.data().len();
-                if self.plates.bytes + size > 16 * 1024 * 1024 {
+                if self.plates.bytes + size > 64 * 1024 * 1024 {
                     self.plates = Default::default();
                 }
                 self.plates.bytes += size;

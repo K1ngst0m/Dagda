@@ -215,6 +215,12 @@ impl Motion {
         })
     }
     pub fn redraw(&self) -> u64 {
+        // The title strip only animates its brush width and confirmation colour.
+        // Entry and exit transforms are applied by the compositor.
+        if self.last.page == Page::Title && self.last.choice.is_none() {
+            let margin = (6. + 10. * self.lift(self.last.row, true)) as u64;
+            return margin * 2 + u64::from(self.flash() > 0.5);
+        }
         if self.live
             && (self.scan_exit.is_some()
                 || self.trapped
@@ -304,6 +310,26 @@ mod tests {
         assert!((24.0..29.0).contains(&b.at(17, 1)));
         assert_eq!((b.at(24, 0), b.at(24, 1)), (125., 24.));
     }
+    #[test]
+    fn title_cache_tracks_brush_and_flash_independently_of_transform() {
+        let mut a = Motion::default();
+        let mut g = Game::default();
+        g.view.page = Page::Title;
+        a.tick(&g, 10, false);
+        let stable = a.redraw();
+        a.tick(&g, 12, false);
+        assert_eq!(a.redraw(), stable);
+        a.tick(&g, 13, true);
+        assert_ne!(a.redraw(), stable);
+        a.tick(&g, 21, false);
+        assert_eq!(a.redraw(), stable);
+        g.view.row = 1;
+        a.tick(&g, 22, false);
+        assert_ne!(a.redraw(), stable);
+        a.tick(&g, 42, false);
+        assert_eq!(a.redraw(), stable);
+    }
+
     #[test]
     fn static_field_has_no_repaint_clock() {
         let mut a = Motion::default();

@@ -20,6 +20,12 @@ pub struct Preferences {
     pub movie_policy: String,
     pub jp_donor: Option<PathBuf>,
     pub resolution: u32,
+    pub filter: Filter,
+    /// Display RGB gain in tenths (10 through 13).
+    pub filter_gain: u8,
+    pub filter_scene: bool,
+    pub filter_actors: bool,
+    pub filter_ui: bool,
     pub aspect: String,
     pub fullscreen: bool,
     pub interpolation: bool,
@@ -39,6 +45,11 @@ impl Default for Preferences {
             movie_policy: "auto".into(),
             jp_donor: None,
             resolution: 2,
+            filter: Filter::Off,
+            filter_gain: 10,
+            filter_scene: true,
+            filter_actors: true,
+            filter_ui: false,
             aspect: "16:9".into(),
             fullscreen: false,
             interpolation: true,
@@ -47,6 +58,63 @@ impl Default for Preferences {
             keyboard: BTreeMap::new(),
             gamepad: BTreeMap::new(),
             extra: BTreeMap::new(),
+        }
+    }
+}
+#[derive(Debug, Copy, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+#[repr(u32)]
+pub enum Filter {
+    Off = 0,
+    Lcd = 1,
+    Crt = 2,
+}
+impl Filter {
+    const ALL: [Self; 3] = [Self::Off, Self::Lcd, Self::Crt];
+    fn label(self) -> &'static str {
+        use crate::i18n::*;
+        match self {
+            Self::Off => OFF,
+            Self::Lcd => LCD_STYLE,
+            Self::Crt => CRT_STYLE,
+        }
+    }
+    fn preset(self) -> &'static str {
+        use crate::i18n::*;
+        match self {
+            Self::Off => NATIVE_HD,
+            Self::Lcd => HANDHELD_LCD,
+            Self::Crt => RETRO_CRT,
+        }
+    }
+}
+impl Preferences {
+    pub fn layers(&self) -> u32 {
+        self.filter_scene as u32 | (self.filter_actors as u32) << 1 | (self.filter_ui as u32) << 2
+    }
+    pub fn filtered(&self) -> bool {
+        self.filter != Filter::Off && self.layers() != 0
+    }
+    fn select_style(&mut self, style: Filter) {
+        if style == Filter::Off {
+            self.filter_gain = 10
+        } else if self.filter == Filter::Off {
+            self.filter_gain = 11
+        }
+        self.filter = style;
+    }
+    fn preset(&mut self, style: Filter) {
+        self.filter = style;
+        self.filter_gain = if style == Filter::Off { 10 } else { 11 };
+        self.filter_scene = true;
+        self.filter_actors = true;
+        self.filter_ui = false;
+    }
+    fn preset_label(&self) -> &'static str {
+        if self.filter == Filter::Off || (self.filter_gain == 11 && self.layers() == 3) {
+            self.filter.preset()
+        } else {
+            crate::i18n::CUSTOM_FILTER
         }
     }
 }
@@ -68,10 +136,17 @@ impl Preferences {
         if !path.exists() {
             return Ok(Self::default());
         }
-        let mut v: Self = toml::from_str(&fs::read_to_string(&path)?)
-            .map_err(|e| format!("{}: {e}", path.display()))?;
+        let source = fs::read_to_string(&path)?;
+        let mut v: Self =
+            toml::from_str(&source).map_err(|e| format!("{}: {e}", path.display()))?;
         v.ratio()?;
         v.resolution = v.resolution.clamp(1, 4);
+        if v.filter != Filter::Off
+            && !toml::from_str::<toml::Table>(&source)?.contains_key("filter_gain")
+        {
+            v.filter_gain = 11;
+        }
+        v.filter_gain = v.filter_gain.clamp(10, 13);
         v.volume = v.volume.min(100);
         Ok(v)
     }
@@ -145,7 +220,13 @@ impl Rows {
         let columns = if page == Page::Keys { 2 } else { 1 };
         let per_column = count.div_ceil(columns);
         let w = if columns == 2 { 505 } else { 668 };
-        let h = if per_column > 10 { 38 } else { 49 };
+        let h = if per_column > 13 {
+            34
+        } else if per_column > 10 {
+            38
+        } else {
+            49
+        };
         Self {
             x: 639 - w * columns as i32 / 2,
             y: 377 - per_column as i32 * h / 2 + if page == Page::Restore { 138 } else { 0 },
@@ -176,6 +257,9 @@ impl Rows {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Page {
     Main,
+    Custom,
+    Style,
+    Gain,
     Languages,
     Keys,
     Buttons,
@@ -387,7 +471,29 @@ impl Menu {
                     crate::i18n::LANGUAGES.into(),
                     crate::i18n::language(&p.ui_locale),
                 ),
+                (crate::i18n::DISPLAY_PRESET.into(), p.preset_label().into()),
+                (crate::i18n::CUSTOM_FILTER.into(), ">".into()),
             ],
+            Page::Custom => vec![
+                (crate::i18n::FILTER_STYLE.into(), p.filter.label().into()),
+                (
+                    crate::i18n::FILTER_GAIN.into(),
+                    if p.filter == Filter::Off {
+                        "—".into()
+                    } else {
+                        format!("{:.1}×", p.filter_gain as f32 / 10.)
+                    },
+                ),
+                (crate::i18n::SCENE_LAYER.into(), on(p.filter_scene)),
+                (crate::i18n::ACTOR_LAYER.into(), on(p.filter_actors)),
+                (crate::i18n::UI_LAYER.into(), on(p.filter_ui)),
+            ],
+            Page::Style => Filter::ALL
+                .map(|f| (f.label().into(), String::new()))
+                .into(),
+            Page::Gain => (10..=13)
+                .map(|g| (format!("{:.1}×", g as f32 / 10.), String::new()))
+                .collect(),
             Page::Languages => vec![
                 (
                     crate::i18n::JAPANESE_DONOR.into(),
@@ -563,6 +669,9 @@ impl Menu {
             Back => {
                 if self.page == Page::Main || (self.recovering && self.page != Page::ApplyMods) {
                     self.toggle()
+                } else if matches!(self.page, Page::Style | Page::Gain) {
+                    self.row = usize::from(self.page == Page::Gain);
+                    self.page = Page::Custom;
                 } else if self.page == Page::ApplyMods {
                     self.page = Page::Mods;
                     self.row = 0;
@@ -571,6 +680,7 @@ impl Menu {
                     self.row = self.selected - self.offset + 1;
                 } else {
                     self.row = match self.page {
+                        Page::Custom => 14,
                         Page::Languages => 12,
                         Page::Keys => 6,
                         Page::Buttons => 7,
@@ -608,6 +718,14 @@ impl Menu {
                                 .into();
                         }
                         5 => p.interpolation = !p.interpolation,
+                        13 => {
+                            p.preset(Filter::ALL[(p.filter as i32 + delta).rem_euclid(3) as usize]);
+                            self.dirty = true;
+                        }
+                        14 if d == Accept => {
+                            self.page = Page::Custom;
+                            self.row = 0;
+                        }
                         6..=12 if d == Accept => {
                             if self.isolated && matches!(self.row, 8 | 12) {
                                 self.notice = crate::i18n::SAFE_MODE.into();
@@ -647,6 +765,48 @@ impl Menu {
                         self.dirty = true;
                     }
                 }
+                Page::Custom => {
+                    let p = &mut self.prefs;
+                    match self.row {
+                        0 if d == Accept => {
+                            self.page = Page::Style;
+                            self.row = p.filter as usize;
+                            return false;
+                        }
+                        1 if p.filter == Filter::Off => return false,
+                        1 if d == Accept => {
+                            self.page = Page::Gain;
+                            self.row = (p.filter_gain - 10) as usize;
+                            return false;
+                        }
+                        0 => {
+                            let next =
+                                Filter::ALL[(p.filter as i32 + delta).rem_euclid(3) as usize];
+                            p.select_style(next);
+                        }
+                        1 => {
+                            p.filter_gain =
+                                10 + (p.filter_gain as i32 - 10 + delta).rem_euclid(4) as u8
+                        }
+                        2 => p.filter_scene = !p.filter_scene,
+                        3 => p.filter_actors = !p.filter_actors,
+                        4 => p.filter_ui = !p.filter_ui,
+                        _ => return false,
+                    }
+                    self.dirty = true;
+                }
+                Page::Style | Page::Gain if d == Accept => {
+                    if self.page == Page::Style {
+                        self.prefs.select_style(Filter::ALL[self.row]);
+                        self.row = 0;
+                    } else {
+                        self.prefs.filter_gain = 10 + self.row as u8;
+                        self.row = 1;
+                    }
+                    self.page = Page::Custom;
+                    self.dirty = true;
+                }
+                Page::Style | Page::Gain => {}
                 Page::Languages => {
                     if self.replaying || self.busy {
                         self.notice = crate::i18n::UNAVAILABLE_DURING_FILE_ACCESS_OR.into();
@@ -1060,4 +1220,99 @@ fn languages_are_staged_and_require_idle_restart() {
     assert!(menu.action(Accept));
     assert_eq!(menu.restart, Some(Restart::Game));
     assert_eq!(Preferences::load(dir.path()).unwrap().voice_locale, "ja");
+}
+
+#[test]
+fn independent_display_layers_and_legacy_settings() -> Result<()> {
+    let old: Preferences = toml::from_str("volume=85")?;
+    assert_eq!(old.filter, Filter::Off);
+    let dir = tempfile::tempdir()?;
+    fs::write(dir.path().join("settings.toml"), "filter='crt'")?;
+    assert_eq!(Preferences::load(dir.path())?.filter_gain, 11);
+    let mut m = Menu::new(old, dir.path().to_owned());
+    assert_eq!(m.rows().len(), 15);
+    for style in Filter::ALL {
+        m.prefs.preset(style);
+        assert_eq!(m.prefs.layers(), 3);
+        assert_eq!(
+            m.prefs.filter_gain,
+            if style == Filter::Off { 10 } else { 11 }
+        );
+        m.page = Page::Custom;
+        for mask in 0..8 {
+            m.prefs.filter_scene = mask & 1 != 0;
+            m.prefs.filter_actors = mask & 2 != 0;
+            m.prefs.filter_ui = mask & 4 != 0;
+            for i in 0..3 {
+                m.row = 2 + i;
+                m.action(Direction::Accept);
+                assert_eq!(m.prefs.layers(), mask ^ (1 << i));
+                m.action(Direction::Accept);
+                assert_eq!(m.prefs.layers(), mask);
+            }
+            m.prefs.write(dir.path())?;
+            assert_eq!(Preferences::load(dir.path())?, m.prefs);
+        }
+    }
+    for (locale, label) in [
+        ("en", "UI and text"),
+        ("ja", "UI と文字"),
+        ("zh-Hans", "UI 与文字"),
+    ] {
+        let cat = crate::i18n::Catalog::new(locale, Default::default());
+        assert_eq!(m.rows().len(), 5);
+        assert_eq!(cat.get(crate::i18n::UI_LAYER), label);
+        for (k, v) in m.rows() {
+            for s in [k, v] {
+                let t = cat.get(&s);
+                assert!(!t.is_empty() && !t.contains('\x1f'));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn custom_dropdowns_preserve_layers_and_allow_empty_selection() -> Result<()> {
+    use Direction::*;
+    let dir = tempfile::tempdir()?;
+    let mut m = Menu::new(Preferences::default(), dir.path().to_owned());
+    m.toggle();
+    m.action(Up);
+    m.action(Accept);
+    assert_eq!(m.page, Page::Custom);
+    for row in [2, 3] {
+        m.row = row;
+        m.action(Accept);
+    }
+    m.row = 0;
+    m.action(Accept);
+    assert_eq!(m.page, Page::Style);
+    assert_eq!(m.rows().len(), 3);
+    m.action(Down);
+    m.action(Accept);
+    assert_eq!(m.prefs.filter, Filter::Lcd);
+    assert_eq!(m.prefs.filter_gain, 11);
+    assert_eq!(m.prefs.layers(), 0);
+    assert!(!m.prefs.filtered());
+    m.action(Down);
+    m.action(Accept);
+    assert_eq!(m.page, Page::Gain);
+    assert_eq!(m.rows().len(), 4);
+    m.action(Down);
+    m.action(Down);
+    m.action(Accept);
+    assert_eq!(m.prefs.filter_gain, 13);
+    m.action(Up);
+    m.action(Right);
+    assert_eq!(m.prefs.filter, Filter::Crt);
+    assert_eq!(m.prefs.filter_gain, 13);
+    m.row = 4;
+    m.action(Accept);
+    assert_eq!(m.prefs.layers(), 4);
+    assert!(m.prefs.filtered());
+    m.action(Back);
+    m.toggle();
+    assert_eq!(Preferences::load(dir.path())?, m.prefs);
+    Ok(())
 }

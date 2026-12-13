@@ -6,7 +6,7 @@ use tiny_skia::{Pixmap, PremultipliedColorU8};
 use zakuro_fs::Title;
 use zakuro_gpu::texture::{sample_texel, TextureFormat};
 
-fn read(title: &Title, path: &str) -> Option<Vec<u8>> {
+pub(crate) fn read(title: &Title, path: &str) -> Option<Vec<u8>> {
     if let Some((_, replacement)) = title
         .layered
         .as_ref()
@@ -369,6 +369,10 @@ impl BitmapFont {
             scale,
             x as f32 - 2. * sx,
             y as f32 - (self.baseline + 1) as f32 * scale,
+        );
+        let tf = tf.post_scale(
+            canvas.width() as f32 / super::W as f32,
+            canvas.height() as f32 / super::H as f32,
         );
         // A4 coverage is very light after filtering. Reinforce the right
         // edge of each stroke in source space, then outline the silhouette

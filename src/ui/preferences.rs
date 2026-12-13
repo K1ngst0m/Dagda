@@ -17,6 +17,9 @@ impl Ui {
         let height = layout.per_column as i32 * h;
         let split = layout.columns == 2;
         let title = match m.page {
+            Tab::Custom => crate::i18n::CUSTOM_FILTER,
+            Tab::Style => crate::i18n::FILTER_STYLE,
+            Tab::Gain => crate::i18n::FILTER_GAIN,
             Tab::Languages => crate::i18n::LANGUAGES,
             Tab::Main => crate::i18n::PC_SETTINGS,
             Tab::Keys => crate::i18n::KEYBOARD,
@@ -167,7 +170,31 @@ impl Ui {
             } else {
                 self.metal_row(left, top, w - 2, h - 2);
             }
-            let key = if split { 290 } else { 423 };
+            if m.page == Tab::Custom {
+                if i >= 2 {
+                    self.outline(left + 410, top + h / 2 - 10, 20, 20, 2, AQUA);
+                    if m.prefs.layers() & (1 << (i - 2)) != 0 {
+                        self.rect(left + 414, top + h / 2 - 6, 12, 12, AQUA);
+                    }
+                } else if i == 0 || m.prefs.filter != crate::preferences::Filter::Off {
+                    for dy in 0..6 {
+                        self.rect(
+                            left + w - 36 + dy,
+                            top + h / 2 - 3 + dy,
+                            13 - 2 * dy,
+                            1,
+                            AQUA,
+                        );
+                    }
+                }
+            }
+            let key = if m.page == Tab::Custom {
+                445
+            } else if split {
+                290
+            } else {
+                423
+            };
             self.label(left + 47, top + h / 2 + 9, 26., LIGHT, true, name, key - 56);
             self.label(
                 left + key,
