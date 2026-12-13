@@ -3,6 +3,9 @@ use crate::battle::Unit;
 const CYAN: u32 = 0x41ddff;
 impl Ui {
     pub(super) fn condition(&mut self, unit: &Unit, x: i32, y: i32) {
+        self.condition_tile(unit, x, y, 24);
+    }
+    fn condition_tile(&mut self, unit: &Unit, x: i32, y: i32, size: i32) {
         // Bit positions follow the status selector. Bit 2 is never
         // presented by the party strip. All tiles are in st_icon.
         const ICONS: [(u16, i32, i32); 12] = [
@@ -47,7 +50,12 @@ impl Ui {
             self.art(
                 "status",
                 [l + skip, t, width, 12],
-                [x + 2 * offset, y, width * 2, 24],
+                [
+                    x + (size * offset + 6) / 12,
+                    y,
+                    (size * width + 6) / 12,
+                    size,
+                ],
                 0xffffff,
                 1.,
             );
@@ -102,9 +110,26 @@ impl Ui {
             self.outline(x, y, w, h, 2, 0x9ef4ff);
         }
     }
+    fn battle_portrait(&mut self, unit: &Unit, x: i32, y: i32, size: i32) {
+        self.bust(unit.portrait, unit.ailments, x, y, size);
+        if unit.ailments & 0x10 == 0 {
+            return;
+        }
+        // The guest adds warm light to the whole portrait tile, including
+        // the plate behind the artwork. Badges are drawn afterwards.
+        let mut light = Paint {
+            blend_mode: tiny_skia::BlendMode::Plus,
+            ..Default::default()
+        };
+        light.set_color_rgba8(255, 178, 20, self.motion.smirk(unit.id));
+        if let Some(tile) = Rect::from_xywh(x as f32, y as f32, size as f32, size as f32) {
+            let tf = self.transform();
+            self.canvas.fill_rect(tile, &light, tf, None);
+        }
+    }
     fn vitals(&mut self, x: i32, y: i32, unit: &Unit, active: bool) {
         self.party_frame(x, y, 286, 94, active);
-        self.bust(unit.portrait, unit.ailments, x + 2, y + 2, 90);
+        self.battle_portrait(unit, x + 2, y + 2, 90);
         self.label(x + 100, y + 23, 23., LIGHT, true, &unit.name, 118);
         self.center(
             x + 220,
@@ -222,7 +247,10 @@ impl Ui {
                     );
                 }
             } else {
-                self.face(u.portrait, x + 1, top + 1, 50);
+                self.battle_portrait(u, x + 1, top + 1, 50);
+                if u.hp != 0 {
+                    self.condition_tile(u, x + 33, top + 33, 18);
+                }
             }
             for (line, value, color) in [
                 (0, u.hp, if u.hp == 0 { 0xff564f } else { 0xfbbe62 }),
@@ -439,7 +467,7 @@ impl Ui {
             if partner {
                 self.partner_face(u.id, x + 3, y + 1, 37);
             } else {
-                self.bust(u.portrait, u.ailments, x + 3, y + 1, 37);
+                self.battle_portrait(u, x + 3, y + 1, 37);
                 if let Some(rank) = b.order[i] {
                     self.turn_badge(x + 2, y - 14, rank);
                 }

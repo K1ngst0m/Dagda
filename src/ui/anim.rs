@@ -26,6 +26,7 @@ pub struct Motion {
 struct Bar {
     start: u64,
     recovered: Option<u64>,
+    smirking: Option<u64>,
     source: [f32; 2],
     target: [f32; 2],
 }
@@ -50,12 +51,19 @@ impl Motion {
         let b = self.bars.entry(u.id).or_insert(Bar {
             start: now,
             recovered: None,
+            smirking: None,
             source: target,
             target,
         });
+        if u.ailments & 0x10 != 0 {
+            b.smirking.get_or_insert(now);
+        } else {
+            b.smirking = None;
+        }
         if target != b.target {
             *b = Bar {
                 start: now,
+                smirking: b.smirking,
                 recovered: if target[0] > b.target[0] {
                     Some(now)
                 } else {
@@ -164,6 +172,15 @@ impl Motion {
         };
         let age = self.now.saturating_sub(start);
         (146. * eased(age.saturating_sub(4), 4) * (1. - eased(age.saturating_sub(26), 12))) as u8
+    }
+    // The gold light on a Smirking ally cycles every 60 vblanks.
+    // Damage, command changes and boss questions do not restart it.
+    pub fn smirk(&self, id: u16) -> u8 {
+        let Some(start) = self.bars.get(&id).and_then(|b| b.smirking) else {
+            return 0;
+        };
+        let age = self.now.saturating_sub(start).saturating_sub(4) % 60;
+        99 - (age.abs_diff(30) * 58 / 30) as u8
     }
     pub fn hit_progress(&self, id: u16) -> f32 {
         self.bars
@@ -299,12 +316,39 @@ mod tests {
         assert!(m.recovery(0) > 0);
     }
     #[test]
+    fn smirk_pulse_follows_the_member_until_the_status_clears() {
+        let mut m = Motion::default();
+        let mut u = Unit {
+            id: 2,
+            hp: 255,
+            ailments: 0x10,
+            ..Unit::default()
+        };
+        m.now = 52472;
+        m.update_unit(&u);
+        m.now = 55356;
+        assert_eq!(m.smirk(2), 41);
+        m.now += 15;
+        u.hp -= 30;
+        m.update_unit(&u);
+        assert_eq!(m.smirk(2), 70);
+        m.now += 15;
+        assert_eq!(m.smirk(2), 99);
+        assert_eq!(m.smirk(1), 0);
+        m.now += 60;
+        assert_eq!(m.smirk(2), 99);
+        u.ailments = 0x20;
+        m.update_unit(&u);
+        assert_eq!(m.smirk(2), 0);
+    }
+    #[test]
     fn damage_is_smooth_and_converges() {
         let b = Bar {
             source: [121., 29.],
             target: [125., 24.],
             start: 9,
             recovered: None,
+            smirking: None,
         };
         assert_eq!(b.at(9, 0), 121.);
         assert!((24.0..29.0).contains(&b.at(17, 1)));
