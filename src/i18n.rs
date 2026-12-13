@@ -328,6 +328,7 @@ catalog! {
     READING => "Reading…", "読み込み中…", "读取中…";
     RECEIVED_CARDS => "Received cards", "受信カード", "收到的卡片";
     RECOMMENDED => "Recommended", "おすすめ", "推荐";
+    RECOMMENDATIONS => "Recs.", "おすすめ", "推荐";
     RECORDS => "Records", "記録", "记录";
     REGISTER => "Register", "登録", "登记";
     RELICS => "Relics", "遺物", "遗物";
