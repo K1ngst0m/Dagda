@@ -273,13 +273,17 @@ impl Ui {
             return;
         }
         if list.mode == crate::results::REPLACE {
+            let (x, y, w, h) = crate::controls::geometry(crate::game::View {
+                choice: None,
+                ..game.view
+            });
             let bottom = y + h * list.entries.len() as i32;
             self.panel(x - 12, y - 56, w + 24, bottom - y + 66);
             self.label(x + 9, y - 20, 27., AQUA, true, &list.heading, w - 16);
             for (i, e) in list.entries.iter().enumerate() {
                 let top = y + i as i32 * h;
                 let new = i + 1 == list.entries.len() && !list.secondary.is_empty();
-                let active = game.view.ready && list.row as usize == i;
+                let active = (list.ready || game.choices.is_some()) && list.row as usize == i;
                 if active {
                     self.cursor(x, top, w, h - 1)
                 } else {
@@ -306,8 +310,16 @@ impl Ui {
                 }
                 self.label(x + w - 86, top + 24, 21., PALE, true, &e.detail, 80);
             }
-            self.floating_help(x - 12, bottom + 12, w + 24, &list.help);
-            self.footer(false, list.ready);
+            let mut top = bottom + 12;
+            if !list.learnable.is_empty() {
+                self.panel(x - 12, top, w + 24, 48);
+                self.learnable(x, top, w, &list.learnable);
+                top += 50;
+            }
+            self.floating_help(x - 12, top, w + 24, &list.help);
+            for (left, top, key, label) in crate::controls::replacement_keys(game.view) {
+                self.hint(left, top + 30, 164, key, label, game.view.ready);
+            }
             return;
         }
         if list.mode == 110 {

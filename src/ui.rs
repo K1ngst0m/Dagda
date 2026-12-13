@@ -1010,6 +1010,7 @@ impl Ui {
                 }
             }
             Page::List if game.choices.is_none() => self.inventory(game, hover),
+            Page::List if game.view.mode == crate::results::REPLACE => self.inventory(game, None),
             Page::Units
                 if matches!(
                     game.view.mode,

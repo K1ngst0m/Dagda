@@ -279,6 +279,27 @@ impl Allocation {
 }
 
 pub const REPLACE: u8 = 140;
+// On evolution (previous result state 13) discarded skills are offered
+// again in sequence. The first one occupies the head of the future-skill
+// queue. Ordinary level-ups also stage a separate skill at +0x5cc.
+fn offered(s: &[u8; 0x78], evolution: bool) -> Option<u16> {
+    let offset = if evolution { 0x20 } else { 0x30 };
+    let id = crate::data::half(s, offset);
+    (!matches!(id, 0 | 0xffff)).then_some(id)
+}
+
+#[test]
+fn evolution_and_level_up_have_distinct_pending_skills() {
+    let mut s = [0; 0x78];
+    s[0x20] = 157;
+    s[0x22] = 19;
+    assert_eq!(offered(&s, true), Some(157));
+    assert_eq!(offered(&s, false), None);
+    s[0x20] = 19;
+    s[0x30] = 101;
+    assert_eq!(offered(&s, true), Some(19));
+    assert_eq!(offered(&s, false), Some(101));
+}
 
 /// While an inherited skill is being replaced the status widget holds a
 /// staged copy. The persistent demon still has the previous skills.
@@ -290,6 +311,7 @@ pub fn replacement(m: &Memory) -> Option<crate::inventory::List> {
     if m.plain_read32(p + 0x4364)? != 15 {
         return None;
     }
+    let evolution = m.plain_read32(p + 0x4368)? == 13;
     let phase = m.plain_read32(p + 0x436c)?;
     if !matches!(phase, 3 | 6..=8) {
         return None;
@@ -317,11 +339,7 @@ pub fn replacement(m: &Memory) -> Option<crate::inventory::List> {
             crate::data::half(&s, i * 2)
         };
         let new = skill == 0;
-        let skill = if new {
-            crate::data::half(&s, 0x30)
-        } else {
-            skill
-        };
+        let skill = if new { offered(&s, evolution)? } else { skill };
         if skill == 0 || skill == 0xffff || (new && i + 1 != count as usize) {
             return None;
         }
@@ -349,6 +367,15 @@ pub fn replacement(m: &Memory) -> Option<crate::inventory::List> {
         row: row as u8,
         total: count as u16,
         ready: phase == 6,
+        learnable: if pending {
+            (1..8)
+                .map(|i| crate::data::half(&s, 0x20 + 2 * i))
+                .filter(|id| !matches!(id, 0 | 0xffff))
+                .map(|id| skill_icon(m, id))
+                .collect()
+        } else {
+            vec![]
+        },
         help: crate::menu::help(m),
         secondary: if pending {
             vec!["New skill".into()]

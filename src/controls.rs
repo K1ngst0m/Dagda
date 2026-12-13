@@ -46,7 +46,9 @@ fn story_reply(view: View) -> bool {
 
 pub const GEAR_SLOTS: (i32, i32, i32, i32) = (565, 113, 622, 48);
 pub fn geometry(view: View) -> (i32, i32, i32, i32) {
-    if view.skill_change && view.choice.is_some() {
+    if view.page == Page::List && view.mode == crate::results::REPLACE && view.choice.is_some() {
+        (467, 354, 297, 58)
+    } else if view.skill_change && view.choice.is_some() {
         (57, 312, 424, 58)
     } else if partner_prompt(view) {
         (352, 650, 288, 53)
@@ -79,7 +81,7 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
         let top = (518 - i32::from(view.count) * 42).min(161);
         (883, top, 350, 42)
     } else if view.page == Page::List && view.mode == crate::results::REPLACE {
-        (817, 134, 420, 33)
+        (815, 99, 424, 32)
     } else if view.page == Page::List && crate::database::is_page(view.mode) {
         match view.mode {
             crate::database::PARTNER_SKILLS => {
@@ -186,11 +188,29 @@ pub fn prompt_keys(view: View) -> impl Iterator<Item = (i32, i32, Pad, &'static 
     keys.enumerate()
         .map(move |(i, (key, label))| (start + i as i32 * 130, y, key, label))
 }
+pub fn replacement_keys(view: View) -> impl Iterator<Item = (i32, i32, Pad, &'static str)> {
+    let keys = crate::actions::choice_buttons(view);
+    let left = 1254 - 167 * keys.clone().count() as i32;
+    keys.enumerate()
+        .map(move |(i, (k, label))| (left + 167 * i as i32, 656, k, label))
+}
 pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
     if !view.ready {
         return None;
     }
     let (x, y) = point;
+    if view.page == Page::List && view.mode == crate::results::REPLACE && y >= 620. {
+        return replacement_keys(view)
+            .find(|(l, t, _, _)| {
+                (*l as f32..(*l + 167) as f32).contains(&x)
+                    && (*t as f32..(*t + 44) as f32).contains(&y)
+            })
+            .map(|(_, _, k, _)| match k {
+                Pad::A => Intent::Confirm,
+                Pad::B => Intent::Back,
+                _ => Intent::Shortcut(k),
+            });
+    }
     if view.page == Page::Camp && view.choice.is_none() && crate::inventory::gear_page(view.mode) {
         let (l, t, w, h) = GEAR_SLOTS;
         if (l as f32..(l + w) as f32).contains(&x)
@@ -1591,6 +1611,28 @@ mod tests {
         view.choice = Some(0);
         view.count = 2;
         assert!(hit_test(view, (710., 683.)).is_none());
+    }
+    #[test]
+    fn evolution_confirmations_keep_the_skills_visible_but_block_their_clicks() {
+        let mut v = View {
+            page: Page::List,
+            mode: crate::results::REPLACE,
+            ready: true,
+            count: 5,
+            shortcuts: 18944,
+            ..Default::default()
+        };
+        assert!(matches!(hit_test(v, (997., 179.)), Some(Intent::Row(2))));
+        v.choice = Some(0);
+        v.count = 2;
+        assert!(hit_test(v, (997., 179.)).is_none());
+        assert!(matches!(hit_test(v, (568., 431.)), Some(Intent::Row(1))));
+        assert!(matches!(
+            hit_test(v, (812., 676.)),
+            Some(Intent::Shortcut(Pad::R))
+        ));
+        assert!(matches!(hit_test(v, (991., 676.)), Some(Intent::Back)));
+        assert!(matches!(hit_test(v, (1198., 676.)), Some(Intent::Confirm)));
     }
     #[test]
     fn fusion_slots_and_parents_only_take_clicks_when_focused() {
