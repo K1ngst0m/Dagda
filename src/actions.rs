@@ -342,6 +342,9 @@ pub fn actions(v: View) -> impl Iterator<Item = (i32, i32, Pad, &'static str)> {
         369
     } else if v.mode == 6 {
         660
+    } else if v.mode == 29 && v.count == 0 {
+        // Spells and items put their name across the lower centre of the scene.
+        653
     } else if v.count == 0 {
         // The partner occupies the fifth slot through y=512 even before
         // the first command. Keep the lower strip clear for battle text.
@@ -425,6 +428,32 @@ mod tests {
         v.shortcuts = 1;
         v.full_assist = false;
         assert!(!super::assist_strip(v));
+    }
+
+    #[test]
+    fn casting_moves_the_action_strip_and_its_clicks_below_the_skill_name() {
+        use crate::controls::{hit_test, Intent};
+        use crate::game::{Page, View};
+        let v = View {
+            page: Page::Battle,
+            mode: 29,
+            shortcuts: 0x227,
+            ready: true,
+            ..Default::default()
+        };
+        let buttons: Vec<_> = super::actions(v).collect();
+        assert_eq!(buttons.len(), 5);
+        for (x, y, key, _) in buttons {
+            assert!(y > 635 && y + 47 <= 720);
+            let px = (x + 20) as f32;
+            assert!(hit_test(v, (px, 545.)).is_none());
+            let intent = hit_test(v, (px, (y + 18) as f32));
+            if key == zakuro_core::services::hid::PadState::A {
+                assert!(matches!(intent, Some(Intent::Confirm)));
+            } else {
+                assert!(matches!(intent, Some(Intent::Shortcut(k)) if k == key));
+            }
+        }
     }
 
     #[test]
