@@ -112,6 +112,7 @@ pub struct Desktop {
     overlay_revision: u64,
     overlay_aspect: f32,
     overlay_edges: bool,
+    pub field_keys: crate::map::FieldKeys,
     _sdl: sdl3::Sdl,
 }
 impl Desktop {
@@ -190,6 +191,7 @@ impl Desktop {
             overlay_revision: 0,
             overlay_aspect: 16. / 9.,
             overlay_edges: false,
+            field_keys: crate::map::FieldKeys::Walking,
             _sdl: sdl,
         };
         desktop.reconnect();
@@ -691,9 +693,9 @@ impl Desktop {
                         .point(x, y);
                         if matches!(event, Event::MouseButtonDown { .. }) {
                             self.clicked = true;
-                            self.turning = self.pointer.is_some_and(|(x, y)| {
-                                crate::map::FieldKeys::Walking.hit(x, y).is_none()
-                            });
+                            self.turning = self
+                                .pointer
+                                .is_some_and(|(x, y)| self.field_keys.hit(x, y).is_none());
                             self.dragging = self.pointer.is_some_and(|(x, y)| {
                                 (192.0..1088.0).contains(&x) && (110.0..588.0).contains(&y)
                             });

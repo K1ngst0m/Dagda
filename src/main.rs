@@ -452,6 +452,10 @@ fn play(
                 host.menu.replaying = replay.is_some();
                 host.menu.busy = observer.file_busy;
                 before_poll(frame, host, options, ui.as_ref().unwrap())?;
+                host.field_keys = observer
+                    .map
+                    .as_ref()
+                    .map_or(map::FieldKeys::Off, |m| m.keys);
                 if !host.poll(system.keyboard_request())? {
                     if let Some(restart) = host.menu.restart.take() {
                         if replay.is_none() {

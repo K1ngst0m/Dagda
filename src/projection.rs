@@ -62,6 +62,62 @@ mod tests {
     }
 }
 
+// Field action signs are perspective billboards, not part of the 2D map.
+// Immediate draws run on the emulation thread. Pass only the overlap to
+// the host; the renderer still receives the original four vertices.
+std::thread_local! {
+    static SIGN_OVER_MAP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+pub fn take_field_sign() -> bool {
+    SIGN_OVER_MAP.replace(false)
+}
+
+fn covers_map(
+    inverse: f32,
+    dimensions: u32,
+    vs: &zakuro_gpu::shader::ShaderUnit,
+    vertices: &[[zakuro_gpu::shader::Vec4; 16]],
+) -> bool {
+    // Check strip, its icon, and the wider Enter/Up arrow. The texture
+    // address changes when loading a new area. Exclude particle sprites.
+    let height = match dimensions {
+        0x0100_0040 | 0x0040_0040 => 48.,
+        0x0100_0080 => 120.,
+        _ => return false,
+    };
+    let a = vertices[0][0];
+    let b = vertices[1][0];
+    if (a[1] - b[1] - height).abs() > 0.1 || a[0] != b[0] || a[2] != b[2] {
+        return false;
+    }
+    // The top camera is rotated. Its second row runs right to left.
+    let m = &vs.float_uniforms;
+    let aspect = BASE / inverse;
+    let sy = 360_f32.max(640. / aspect);
+    let sx = sy * aspect;
+    let (mut l, mut t, mut r, mut bottom) = (
+        f32::INFINITY,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::NEG_INFINITY,
+    );
+    for vertex in vertices {
+        let [x, y, z, _] = vertex[0];
+        let dot = |[a, b, c, d]: [f32; 4]| a * x + b * y + c * z + d;
+        let w = dot(m[3]);
+        if w <= 0. {
+            return false;
+        }
+        let x = 640. - sx * dot(m[1]) / w;
+        let y = 360. - sy * dot(m[0]) / w;
+        l = l.min(x);
+        r = r.max(x);
+        t = t.min(y);
+        bottom = bottom.max(y);
+    }
+    crate::map::FieldKeys::Walking.overlaps(l, t, r, bottom)
+}
+
 /// The game's orthographic top matrix is pivoted. Its second row maps
 /// horizontal pixel positions to 1 - x/200. Screen captures, scene resolves
 /// and fades need the whole viewport. Text and sprites use a centred plane.
@@ -72,7 +128,23 @@ pub fn overlay(
     vertices: &mut [[zakuro_gpu::shader::Vec4; 16]],
 ) {
     use zakuro_gpu::registers::REG_TEXTURE_CONFIG;
-    if vertices.len() != 4 || vs.float_uniforms[1] != [-0.005, 0., 0., 1.] {
+    if vertices.len() != 4 {
+        return;
+    }
+    if vs.float_uniforms[1] != [-0.005, 0., 0., 1.] {
+        if regs[REG_TEXTURE_CONFIG] & 1 != 0
+            && covers_map(
+                inverse,
+                regs[zakuro_gpu::registers::REG_TEXTURE0_DIMENSIONS],
+                vs,
+                vertices,
+            )
+        {
+            SIGN_OVER_MAP.set(true);
+        }
+        return;
+    }
+    if inverse == 1. {
         return;
     }
     let (mut min_x, mut max_x, mut min_y, mut max_y) = (
@@ -133,6 +205,37 @@ pub fn overlay(
 mod planes {
     use super::*;
     use zakuro_gpu::{registers::REG_TEXTURE_CONFIG, shader::ShaderUnit};
+    #[test]
+    fn field_signs_use_projected_bounds_without_changing_the_draw() {
+        let mut vs = ShaderUnit::default();
+        let mut regs = [0; 1024];
+        regs[REG_TEXTURE_CONFIG] = 1;
+        regs[zakuro_gpu::registers::REG_TEXTURE0_DIMENSIONS] = 0x0100_0040;
+        vs.float_uniforms[0] = [0., 1., 0., 0.];
+        vs.float_uniforms[1] = [1., 0., 0., 0.];
+        vs.float_uniforms[3] = [0., 0., 1., 0.];
+        let sign = |x: f32, z: f32| {
+            [(x, 56.), (x, 8.), (x - 160., 56.), (x - 160., 8.)].map(|(x, y)| {
+                let mut v = [[0.; 4]; 16];
+                v[0] = [x, y, z, 1.];
+                v
+            })
+        };
+        for aspect in [BASE, TALL, WIDE, ULTRA] {
+            let inv = BASE / aspect;
+            for (x, z, expected) in [(40., 200., true), (175., 200., false), (40., -200., false)] {
+                let mut quad = sign(x, z);
+                overlay(inv, &regs, &vs, &mut quad);
+                assert_eq!(quad, sign(x, z));
+                assert_eq!(take_field_sign(), expected);
+                assert!(!take_field_sign());
+            }
+        }
+        regs[zakuro_gpu::registers::REG_TEXTURE0_DIMENSIONS] = 0x0020_0020;
+        overlay(1., &regs, &vs, &mut sign(40., 200.));
+        assert!(!take_field_sign());
+    }
+
     #[test]
     fn compensate_glyphs_but_keep_scene_and_other_projections() {
         let mut vs = ShaderUnit::default();

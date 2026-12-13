@@ -146,6 +146,8 @@ pub struct MapFeature {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum FieldKeys {
     Walking,
+    // Same input strip, mirrored layout when a sign occupies the right.
+    WalkingLeft,
     // Scripted crossings allow Mapper and camera control but lock Camp
     // and field attacks until the event starts.
     Story,
@@ -208,19 +210,23 @@ impl FieldKeys {
         }
     }
     pub fn exploration(self) -> bool {
-        matches!(self, Self::Walking | Self::Story | Self::World)
+        matches!(
+            self,
+            Self::Walking | Self::WalkingLeft | Self::Story | Self::World
+        )
     }
     pub fn corner(self) -> (i32, i32) {
         // Relic totals occupy the right side until the player dismisses them.
         match self {
             Self::Confirm => (34, 62),
+            Self::WalkingLeft => (34, 123),
             Self::Crawl => (994, 465),
             _ => (994, 123),
         }
     }
     pub fn slots(self) -> impl Iterator<Item = (i32, i32, Pad, &'static str)> {
         let keys: &[(Pad, &str)] = match self {
-            Self::Walking => &[
+            Self::Walking | Self::WalkingLeft => &[
                 (Pad::ZL, crate::i18n::MAP),
                 (Pad::Y, crate::i18n::CAMP),
                 (Pad::X, crate::i18n::ATTACK),
@@ -250,6 +256,8 @@ impl FieldKeys {
                 (l + 63, t + 192)
             } else if i < 2 && self != Self::Story {
                 (l + i as i32 * 126, t + 192)
+            } else if self == Self::WalkingLeft {
+                (l + (i as i32 - 2) * 126, t + 229)
             } else {
                 (l + 252 - 126 * (keys.len() - i) as i32, t + 229)
             };
@@ -263,8 +271,26 @@ impl FieldKeys {
             126
         }
     }
+    pub fn overlaps(self, l: f32, t: f32, r: f32, b: f32) -> bool {
+        let (x, y) = self.corner();
+        let (x, y) = (x as f32, y as f32);
+        let inside = |left, top, right, bottom| l < right && r >= left && t < bottom && b >= top;
+        inside(x - 6., y - 45., x + 258., y + 192.)
+            || self.slots().any(|(x, y, _, _)| {
+                inside(
+                    x as f32,
+                    y as f32,
+                    (x + self.slot_width()) as f32,
+                    (y + 37) as f32,
+                )
+            })
+    }
     pub fn hit(self, x: f32, y: f32) -> Option<Pad> {
-        if self.exploration() && (988.0..1252.0).contains(&x) && (78.0..315.0).contains(&y) {
+        let (l, t) = self.corner();
+        if self.exploration()
+            && ((l - 6) as f32..(l + 258) as f32).contains(&x)
+            && ((t - 45) as f32..(t + 192) as f32).contains(&y)
+        {
             return Some(Pad::ZL);
         }
         self.slots()
@@ -410,8 +436,10 @@ mod actor_tests {
 }
 impl Map {
     pub fn free_look(&self) -> bool {
-        matches!(self.keys, FieldKeys::Walking | FieldKeys::Story)
-            && !self.open
+        matches!(
+            self.keys,
+            FieldKeys::Walking | FieldKeys::WalkingLeft | FieldKeys::Story
+        ) && !self.open
             && self.scanning.is_none()
     }
     pub fn read(m: &Memory, base: u32) -> Option<Self> {
@@ -744,6 +772,30 @@ mod tests {
         assert_eq!(keys.hit(1170., 674.), Some(Pad::A));
         assert_eq!(keys.hit(1170., 600.), None);
     }
+    #[test]
+    fn moving_the_map_moves_the_chart_and_all_five_actions() {
+        let right = FieldKeys::Walking;
+        let left = FieldKeys::WalkingLeft;
+        assert!(left.exploration());
+        for (side, other, x) in [(left, right, 100.), (right, left, 1100.)] {
+            assert_eq!(side.hit(x, 204.), Some(Pad::ZL));
+            assert_eq!(other.hit(x, 204.), None);
+            let slots: Vec<_> = side.slots().collect();
+            assert_eq!(slots.len(), 5);
+            for (l, t, key, _) in slots {
+                for x in [l, l + 125] {
+                    assert!(x >= 0 && x < 1280);
+                    assert_eq!(side.hit(x as f32, t as f32 + 10.), Some(key));
+                    assert_eq!(other.hit(x as f32, t as f32 + 10.), None);
+                }
+            }
+        }
+        assert!(right.overlaps(879., 360., 931., 392.));
+        assert!(!right.overlaps(879., 222., 931., 333.));
+        assert!(left.overlaps(335., 360., 365., 395.));
+        assert!(!left.overlaps(335., 220., 365., 330.));
+    }
+
     #[test]
     fn crossing_allows_camera_and_map_without_camp_or_attack() {
         let keys = FieldKeys::decode(0x510012, 0x510012, 0x510002, 0x10001);

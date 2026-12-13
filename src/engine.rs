@@ -95,7 +95,7 @@ pub fn boot(
         }
     }
     system.memory.text_codec = active.codec.encoding();
-    if !options.console && options.aspect != crate::projection::BASE {
+    if !options.console {
         system.gpu.immediate_transform = Some((
             crate::projection::BASE / options.aspect,
             crate::projection::overlay,

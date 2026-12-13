@@ -135,6 +135,7 @@ pub struct Game {
     pub slots: [Option<crate::data::Slot>; 5],
     pub(crate) source: [Option<[u8; 128]>; 5],
     pub map_ptr: u32,
+    sign_until: u64,
     pub command_ptr: u32,
     pub results_ptr: u32,
     seen_teach: u64,
@@ -347,8 +348,22 @@ impl Game {
             changed |= self.player != player;
             self.player = player;
         }
+        // The sign can still be on screen for several vblanks after its
+        // last draw. Hold through scanout and brief camera movement.
+        if crate::projection::take_field_sign() && next.page == Page::Field {
+            self.sign_until = frame + 24;
+        }
         if next.page == Page::Field && saw(5) {
-            let map = crate::map::Map::read(mem, self.map_ptr);
+            let mut map = crate::map::Map::read(mem, self.map_ptr);
+            if let Some(info) = map.as_mut() {
+                if frame < self.sign_until
+                    && info.keys == crate::map::FieldKeys::Walking
+                    && !info.open
+                    && info.scanning.is_none()
+                {
+                    info.keys = crate::map::FieldKeys::WalkingLeft;
+                }
+            }
             if let Some(info) = &map {
                 if self.map.as_ref().is_none_or(|last| {
                     last.id != info.id
