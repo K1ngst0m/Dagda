@@ -73,7 +73,22 @@ fn aligned(usa: &[u8], jp: &[u8]) -> Option<Vec<u8>> {
         Some((text, commands))
     }
     let (_, old) = slots(usa)?;
-    let (words, new) = slots(jp)?;
+    let (mut words, mut new) = slots(jp)?;
+    // BattleUI uses count before element in the US. Rephrase the two
+    // fragments to keep both US parameter indices in their original slots.
+    if old.starts_with(&[
+        &[0xf8, 0x7d, 3, 0][..],
+        &[0xf8, 0x7d, 4, 0][..],
+        &[0xf8, 1][..],
+    ]) && new.starts_with(&[
+        &[0xf8, 0x7d, 4, 0][..],
+        &[0xf8, 0x7d, 3, 0][..],
+        &[0xf8, 1][..],
+    ]) {
+        new.swap(0, 1);
+        words[1] = encoding_rs::SHIFT_JIS.encode("回の").0.into_owned();
+        words[2] = encoding_rs::SHIFT_JIS.encode("属性攻撃").0.into_owned();
+    }
     if old.len() != new.len()
         || old
             .iter()
@@ -110,6 +125,23 @@ fn substitution_can_move_to_initial_position() {
 }
 
 fn merge_body(usa: &[u8], jp: &[u8]) -> Vec<u8> {
+    // Keep speaker names separate from dialogue, including when JP and
+    // US line breaks differ. A zero word terminates the name.
+    let split = |d: &[u8]| {
+        d.starts_with(&[0xf8, 0x12])
+            .then(|| {
+                d.chunks_exact(2)
+                    .position(|pair| pair == [0, 0])
+                    .map(|i| 2 * i + 2)
+            })
+            .flatten()
+    };
+    if let (Some(a), Some(b)) = (split(usa), split(jp)) {
+        if let Some(mut name) = aligned(&usa[..a], &jp[..b]) {
+            name.extend(merge_body(&usa[a..], &jp[b..]));
+            return name;
+        }
+    }
     let old = runs(usa);
     let new = runs(jp);
     if old.is_empty() || new.is_empty() {

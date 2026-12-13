@@ -113,6 +113,31 @@ pub(super) fn patch(usa: &[u8], jp: &[u8]) -> Result<Vec<u8>> {
         }
         record(dst, replacement);
     }
+    // Three independent copies are used by the different help panels.
+    for (a, b) in [
+        (0x22d2fc, 0x22b104),
+        (0x29a040, 0x297578),
+        (0x2aed3c, 0x2ac100),
+    ] {
+        for (dst, src) in [
+            (0, 0),
+            (12, 8),
+            (40, 16),
+            (56, 20),
+            (68, 28),
+            (80, 36),
+            (92, 44),
+            (104, 52),
+            (116, 60),
+            (128, 68),
+        ] {
+            let name = label(jp, b + src)?;
+            if name.len() > label(usa, a + dst)?.len() {
+                return Err("Ailment name too long".into());
+            }
+            record(a + dst, name);
+        }
+    }
     // Some skill names use suffix sharing. Only reuse an entire string if
     // no other aligned pointer references it or any interior position.
     let mut refs = vec![0u8; 0x468000 - 0x450000];
