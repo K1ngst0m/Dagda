@@ -751,6 +751,38 @@ mod tests {
         assert_eq!(input.buttons, Pad::A);
     }
     #[test]
+    fn terminal_clicks_follow_visible_rows_and_require_a_second_click_to_travel() {
+        let mut game = Game::default();
+        game.view = View {
+            page: Page::List,
+            mode: crate::inventory::TERMINAL,
+            ready: true,
+            count: 3,
+            row: 0,
+            ..View::default()
+        };
+        let mut nav = Navigation::default();
+        let row = hit_test(game.view, (986., 266.)).unwrap();
+        assert!(matches!(row, Intent::Row(2)));
+        assert!(nav.command(&game, game.view, row, 1));
+        for (tick, index, key) in [(1, 0, Pad::DOWN), (15, 1, Pad::DOWN), (29, 2, Pad::empty())] {
+            game.view.row = index;
+            let mut input = InputState::default();
+            nav.apply(&game, &mut input, tick);
+            assert_eq!(input.buttons, key);
+        }
+        assert!(hit_test(game.view, (986., 308.)).is_none());
+        let row = hit_test(game.view, (986., 266.)).unwrap();
+        assert!(nav.command(&game, game.view, row, 30));
+        let mut input = InputState::default();
+        nav.apply(&game, &mut input, 30);
+        assert_eq!(input.buttons, Pad::A);
+        assert!(matches!(
+            hit_test(game.view, (970., 678.)),
+            Some(Intent::Back)
+        ));
+    }
+    #[test]
     fn quest_and_story_actions_follow_their_visible_bounds() {
         let mut v = View {
             page: Page::Dialogue,
