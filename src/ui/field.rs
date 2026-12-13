@@ -273,6 +273,11 @@ impl Ui {
         }
     }
     pub(super) fn field(&mut self, game: &Game) {
+        // The scan report occupies the right side of the scene. Keep the
+        // chart above the hunter's head until the map is interactive again.
+        const SCAN_LEFT: i32 = 34;
+        const SCAN_TOP: i32 = 62;
+        const SCAN_HEIGHT: i32 = 104;
         let Some(map) = game.map.as_ref() else {
             self.active = false;
             return;
@@ -286,7 +291,9 @@ impl Ui {
                 ..expanded(map)
             }
         } else {
-            let (l, t) = if game.view.field_prompt {
+            let (l, t) = if map.scanning.is_some() {
+                (SCAN_LEFT, SCAN_TOP)
+            } else if game.view.field_prompt {
                 (34, 62)
             } else {
                 map.keys.corner()
@@ -295,7 +302,11 @@ impl Ui {
                 l,
                 t,
                 w: 252,
-                h: 192,
+                h: if map.scanning.is_some() {
+                    SCAN_HEIGHT
+                } else {
+                    192
+                },
                 cx: map.x,
                 cy: map.y,
                 zoom: if map.world.is_some() { 1. } else { 0.84 },
@@ -625,9 +636,13 @@ impl Ui {
                 self.hint(l + w - 353, t - 16, 154, Pad::R, crate::i18n::NAMES, true);
             }
             self.mapper_bar(map, view);
-        } else if let Some((phase, _)) = map.scanning {
-            let top = t + h;
-            let shift = self.motion.scan_shift(w);
+            return;
+        }
+        if map.scanning.is_none() && !game.view.field_prompt {
+            self.field_keys(map.keys, t + h);
+        }
+        if let Some((phase, shift)) = self.motion.scan_band(map.scanning, w) {
+            let (l, top) = (SCAN_LEFT, SCAN_TOP + SCAN_HEIGHT);
             self.rect(l, top, w, 36, 0x03080a);
             self.rect(l, top, w, 2, AQUA);
             self.rect(l, top + 34, w, 2, AQUA);
@@ -648,14 +663,12 @@ impl Ui {
                 for y in ys(top)..ys(top + 36) {
                     let a = (y * self.canvas.width() as usize + xs(l)) * 4;
                     let b = a + (xs(l + w) - xs(l)) * 4;
-                    let n = xs(shift) * 4;
+                    let n = (xs(l + shift) - xs(l)) * 4;
                     let row = self.canvas.data_mut();
                     row.copy_within(a + n..b, a);
                     row[b - n..b].fill(0);
                 }
             }
-        } else if !game.view.field_prompt {
-            self.field_keys(map.keys, t + h);
         }
     }
 

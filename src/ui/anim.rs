@@ -18,7 +18,7 @@ pub struct Motion {
     switching: bool,
     leaving: Option<u64>,
     defeated: Option<u64>,
-    scan_exit: Option<u64>,
+    scan_exit: Option<(u64, u8)>,
     trapped: bool,
     dots: [[u8; 3]; 4],
     hits: [crate::battle::Callouts; 4],
@@ -103,14 +103,14 @@ impl Motion {
                 self.dots[3] = s.dots;
             }
         }
-        if v.page == Page::Field
-            && game
-                .map
-                .as_ref()
-                .and_then(|m| m.scanning)
-                .is_some_and(|(_, exit)| exit)
+        // The input lock clears before the last part of the scan strip leaves.
+        // Keep just that strip alive. The walking controls are live again.
+        if let Some(m) = game
+            .map
+            .as_ref()
+            .filter(|m| v.page == Page::Field && !m.open && !v.field_prompt)
         {
-            self.scan_exit.get_or_insert(now);
+            self.track_scan(m.scanning);
         } else {
             self.scan_exit = None;
         }
@@ -250,12 +250,24 @@ impl Motion {
     pub fn flash(&self) -> f32 {
         self.pressed.map_or(0., |t| 1. - eased(self.now - t, 7))
     }
-    pub fn scan_shift(&self, w: i32) -> i32 {
-        // Activation starts dimming first. The band then travels a screen
-        // width over eight display ticks after a short hold.
-        self.scan_exit.map_or(0, |start| {
-            w * (self.now - start).saturating_sub(12).min(8) as i32 / 8
-        })
+    fn track_scan(&mut self, scan: Option<(u8, bool)>) {
+        self.scan_exit = match scan {
+            Some((_, false)) => None,
+            Some((phase, true)) => Some((self.scan_exit.map_or(self.now, |(t, _)| t), phase)),
+            None => self
+                .scan_exit
+                .filter(|&(t, _)| self.now.saturating_sub(t) < 20),
+        };
+    }
+    pub fn scan_band(&self, scan: Option<(u8, bool)>, width: i32) -> Option<(u8, i32)> {
+        // The final guest band holds for four vblanks, then moves 20 of
+        // the lower display's 320 pixels left per vblank.
+        if let Some((start, phase)) = self.scan_exit {
+            let elapsed = self.now.saturating_sub(start).saturating_sub(4).min(16);
+            Some((phase, width * elapsed as i32 / 16))
+        } else {
+            scan.map(|(phase, _)| (phase, 0))
+        }
     }
     pub fn redraw(&self) -> u64 {
         // The title strip only animates its brush width and confirmation colour.
@@ -307,6 +319,23 @@ impl Motion {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn scan_strip_finishes_after_the_controller_unlocks() {
+        let mut m = Motion::default();
+        for (age, offset) in [(0, 0), (4, 0), (6, 40), (10, 120), (16, 240), (18, 280)] {
+            m.now = 100 + age;
+            let state = (age < 16).then_some((3, true));
+            m.track_scan(state);
+            assert_eq!(m.scan_band(state, 320), Some((3, offset)));
+        }
+        m.now = 120;
+        m.track_scan(None);
+        assert_eq!(m.scan_band(None, 320), None);
+        m.track_scan(Some((1, true)));
+        m.track_scan(Some((2, false)));
+        assert_eq!(m.scan_band(Some((2, false)), 320), Some((2, 0)));
+    }
+
     #[test]
     fn second_heal_flashes_only_the_injured_member() {
         let mut m = Motion::default();
