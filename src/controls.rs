@@ -766,6 +766,25 @@ mod tests {
         assert!(hit_test(v, (815., 190.)).is_none());
     }
     #[test]
+    fn effects_shortcuts_leave_the_party_rows_clear() {
+        let view = View {
+            page: Page::Battle,
+            mode: 2,
+            ready: true,
+            shortcuts: 1 | (1 << 5),
+            ..View::default()
+        };
+        assert!(matches!(
+            hit_test(view, (550., 390.)),
+            Some(Intent::Shortcut(Pad::R))
+        ));
+        assert!(matches!(
+            hit_test(view, (700., 390.)),
+            Some(Intent::Shortcut(Pad::B))
+        ));
+        assert!(hit_test(view, (700., 690.)).is_none());
+    }
+    #[test]
     fn priced_dialogue_keeps_clicks_clear_of_the_total() {
         let view = View {
             page: Page::Dialogue,

@@ -98,7 +98,11 @@ pub fn actions(v: View) -> impl Iterator<Item = (i32, i32, Pad, &'static str)> {
         7
     } else if units {
         568
-    } else if matches!(v.mode, 2 | 6) {
+    } else if v.mode == 2 {
+        // Effects leaves a gap between the enemy and party tables.
+        // The last row of the party table extends to the bottom edge.
+        369
+    } else if v.mode == 6 {
         660
     } else if v.count == 0 {
         463
