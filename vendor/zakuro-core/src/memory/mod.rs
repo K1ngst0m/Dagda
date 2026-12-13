@@ -65,16 +65,19 @@ pub struct MemoryInfo {
 
 /// Per-session decoding context for host views of guest strings. No pointers
 /// into the emulated address space, and never serialized into guest saves.
-#[derive(Clone,Default)]
+#[derive(Clone, Default)]
 pub enum TextCodec {
     #[default]
     ShiftJis,
-    Aliases(std::sync::Arc<BTreeMap<char,char>>),
+    Aliases(std::sync::Arc<BTreeMap<char, char>>),
     Utf8,
 }
 impl TextCodec {
-    pub fn character(&self,ch:char)->char{
-        match self {Self::Aliases(map)=>map.get(&ch).copied().unwrap_or(ch),_=>ch}
+    pub fn character(&self, ch: char) -> char {
+        match self {
+            Self::Aliases(map) => map.get(&ch).copied().unwrap_or(ch),
+            _ => ch,
+        }
     }
 }
 

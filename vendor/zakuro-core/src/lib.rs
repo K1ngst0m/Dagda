@@ -50,8 +50,9 @@ pub struct Config {
     pub find_recompiled: bool,
     /// where saves and dumped system files live, the cwd when none
     pub data_dir: Option<std::path::PathBuf>,
-    /// A resolved mod profile can live separately from the persistent save directory.
+    /// Optional verified RomFS files from an immutable secondary cartridge.
     pub donor: Option<std::sync::Arc<zakuro_fs::layered::Donor>>,
+    /// A resolved mod profile can live separately from the persistent save directory.
     pub mod_data_dir: Option<std::path::PathBuf>,
     /// draw on the host GPU thru Vulkan when there's one that can
     pub hardware_renderer: bool,
