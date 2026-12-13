@@ -127,13 +127,7 @@ fn name(m: &Memory, t: &Table, id: u32) -> Option<String> {
     ))
 }
 
-fn option(
-    m: &Memory,
-    ptr: u32,
-    condition: u32,
-    i: u32,
-    stock: &[Option<crate::battle::Unit>],
-) -> Option<Entry> {
+fn option(m: &Memory, ptr: u32, condition: u32, i: u32, root: u32, stock: &[i16]) -> Option<Entry> {
     if i == 0 {
         return Some(Entry {
             name: ANY.into(),
@@ -149,13 +143,7 @@ fn option(
     };
     let mut e = Entry::default();
     e.name = match condition {
-        0 | 1 => stock
-            .iter()
-            .skip(4)
-            .flatten()
-            .nth((i - 1) as usize)?
-            .name
-            .clone(),
+        0 | 1 => crate::battle::unit(m, root, *stock.get((i - 1) as usize)?)?.name,
         6 => level(i as usize)?,
         7 => race(m, get(0xf36, 65)?)?,
         8 => demon_name(m, get(0x5d4, 1200)?)?,
@@ -183,7 +171,8 @@ pub(super) fn read(m: &Memory, ptr: u32, state: u32) -> Option<List> {
     if labels.stride != 148 {
         return None;
     }
-    let f = words::<36>(m, m.plain_read32(0x57f69c)?.checked_add(0x21570)?)?;
+    let root = m.plain_read32(0x57f69c)?;
+    let f = words::<36>(m, root.checked_add(0x21570)?)?;
     let ids = words::<64>(m, ptr + 0x927c)?;
     let (mut total, mut start, mut row, range) = grid(&words::<12>(m, ptr + 0x518)?, 16)?;
     let condition = |i: u32| word(&ids, 4 * i as usize);
@@ -194,12 +183,13 @@ pub(super) fn read(m: &Memory, ptr: u32, state: u32) -> Option<List> {
         let (n, s, r, indices) = grid(&words::<12>(m, ptr + 0x57c)?, 1201)?;
         (total, start, row) = (n, s, r);
         let stock = if id <= 1 {
-            crate::menu::roster(m)
+            let slots = words::<28>(m, root.checked_add(0x1d14)?)?;
+            crate::menu::stock_indices(&slots).collect::<Vec<_>>()
         } else {
             vec![]
         };
         for i in indices {
-            entries.push(option(m, ptr, id, i, &stock)?);
+            entries.push(option(m, ptr, id, i, root, &stock)?);
         }
         name(m, &labels, id)?
     } else {

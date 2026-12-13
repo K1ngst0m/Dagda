@@ -352,10 +352,31 @@ pub fn stock(m: &Memory) -> Option<(u8, u8)> {
     stock_usage(&words::<28>(m, root.checked_add(0x1d14)?)?)
 }
 
+// Fusion uses saved stock order even while the sorted Camp panel is still live.
+// The next three bytes are deployed duplicates, followed by capacity.
+pub(crate) fn stock_indices(slots: &[u8; 28]) -> impl Iterator<Item = i16> + '_ {
+    slots[..24]
+        .iter()
+        .copied()
+        .filter(|&v| v < 24)
+        .map(i16::from)
+}
+
 fn stock_usage(slots: &[u8; 28]) -> Option<(u8, u8)> {
-    let used = slots[..24].iter().filter(|&&id| id < 24).count() as u8;
+    let used = stock_indices(slots).count() as u8;
     let limit = slots[27];
     ((1..=24).contains(&limit) && used <= limit).then_some((used, limit))
+}
+
+#[test]
+fn fusion_stock_keeps_saved_order_across_gaps_and_excludes_party_copies() {
+    let mut slots = [0xff; 28];
+    slots[..9].copy_from_slice(&[2, 6, 0xff, 7, 0, 3, 4, 24, 1]);
+    slots[24..].copy_from_slice(&[1, 3, 4, 8]);
+    assert_eq!(
+        stock_indices(&slots).collect::<Vec<_>>(),
+        [2, 6, 7, 0, 3, 4, 1]
+    );
 }
 
 #[test]
@@ -380,12 +401,7 @@ pub fn roster(m: &Memory) -> Vec<Option<crate::battle::Unit>> {
     let Some(slots) = words::<28>(m, root + 0x1d14) else {
         return vec![];
     };
-    let stock = slots[..24]
-        .iter()
-        .copied()
-        .filter(|&v| v < 24)
-        .map(i16::from)
-        .collect::<Vec<_>>();
+    let stock = stock_indices(&slots).collect::<Vec<_>>();
     let panel = m
         .plain_read32(0x57f268)
         .and_then(|p| p.checked_add(0xa80))
