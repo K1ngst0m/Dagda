@@ -17,6 +17,8 @@ pub const TUTORIAL: u8 = 0x80;
 pub const BATTLE_TUTORIAL: u8 = 0x81;
 const NOTICE: u8 = 0x82;
 const REQUEST: u8 = 0x83;
+const SERVICE_EXIT: u8 = 0x84;
+const SERVICE_CANCEL: u8 = 0x85;
 const SKIP: u8 = 1 << 6;
 pub fn width(mask: u8) -> i32 {
     // Quest and battle results leave a narrow gap between title and Macca.
@@ -49,7 +51,7 @@ pub fn price_visible(m: &Memory) -> bool {
 }
 
 pub fn origin(view: View) -> (i32, i32) {
-    if view.price_visible {
+    if view.price_visible || matches!(view.mode, SERVICE_EXIT | SERVICE_CANCEL) {
         // Below the association name and to the left of the two totals.
         (
             788 - width(view.mode) * actions(view.mode).count() as i32,
@@ -75,7 +77,21 @@ pub fn actions(mask: u8) -> impl Iterator<Item = (Pad, &'static str)> {
     let tutorial = matches!(mask, TUTORIAL | BATTLE_TUTORIAL);
     const SCROLL: [(Pad, &str); 3] = [(Pad::Y, "Down"), (Pad::X, "Up"), (Pad::A, "Next")];
     [0, 1, 2, 4, 5, 6, 3].into_iter().filter_map(move |i| {
-        if mask == NOTICE {
+        if matches!(mask, SERVICE_EXIT | SERVICE_CANCEL) {
+            match i {
+                0 => Some((Pad::R, "Hide text")),
+                1 => Some((
+                    Pad::B,
+                    if mask == SERVICE_EXIT {
+                        "Exit"
+                    } else {
+                        "Cancel"
+                    },
+                )),
+                2 => Some((Pad::A, "OK")),
+                _ => None,
+            }
+        } else if mask == NOTICE {
             (i == 0).then_some((Pad::A, "OK"))
         } else if mask == REQUEST {
             (i == 0).then_some((Pad::A, "Next"))
@@ -109,6 +125,20 @@ fn decode(b: &[u8; 60]) -> Option<u8> {
     // still alive. Its only command is OK, in the last slot.
     if b[..20].chunks_exact(4).all(|s| s == blank) && b[20..24] == [1, 0, 1, 0] {
         return Some(NOTICE);
+    }
+    // The spring keeps its R/B/A strip while composing the price or
+    // reporting the outcome. The reply cursor may already be allocated.
+    if b[..4] == blank
+        && b[4..8] == [6, 0, 0x3b, 0]
+        && b[8..12] == blank
+        && b[12..16] == blank
+        && b[20..24] == [1, 0, 1, 0]
+    {
+        return match b[16..20] {
+            [2, 0, 0x46, 0] => Some(SERVICE_EXIT),
+            [2, 0, 0x2c, 0] => Some(SERVICE_CANCEL),
+            _ => None,
+        };
     }
     // Unlike a two-button request sheet, the quest stamp can only
     // advance with A. Terminal announcements also permit R to hide
@@ -157,6 +187,44 @@ fn decode(b: &[u8; 60]) -> Option<u8> {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn healing_messages_preserve_the_guest_back_action_and_hit_regions() {
+        let mut b = [0; 60];
+        b[52] = 1;
+        for (i, c) in [0x510012u32, 0x3b0006, 0x510012, 0x510012, 0x460002, 0x10001]
+            .iter()
+            .enumerate()
+        {
+            b[i * 4..i * 4 + 4].copy_from_slice(&c.to_le_bytes());
+        }
+        for (code, name) in [(0x46, "Exit"), (0x2c, "Cancel")] {
+            b[18] = code;
+            let mask = decode(&b).unwrap();
+            assert_eq!(
+                actions(mask).collect::<Vec<_>>(),
+                [(Pad::R, "Hide text"), (Pad::B, name), (Pad::A, "OK")]
+            );
+            let v = View {
+                page: crate::game::Page::Dialogue,
+                mode: mask,
+                count: 3,
+                ready: true,
+                ..Default::default()
+            };
+            let (x, y) = origin(v);
+            assert!(x + width(mask) * 3 < 800 && y >= 60);
+            for i in 0..3 {
+                let hit = crate::controls::hit_test(
+                    v,
+                    ((x + i * width(mask) + 20) as f32, (y + 24) as f32),
+                );
+                assert!(matches!(hit,Some(crate::controls::Intent::Row(n)) if n==i as u8));
+            }
+        }
+        b[18] = 0;
+        assert_eq!(decode(&b), None);
+    }
+
     use super::*;
     #[test]
     fn field_notices_exclude_walk_and_door_prompts() {

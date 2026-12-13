@@ -20,7 +20,7 @@ fn decode(slots: &[u8; 60]) -> u16 {
     }
     mask
 }
-const COMMANDS: [(usize, u32, Pad, &str); 15] = [
+const COMMANDS: [(usize, u32, Pad, &str); 16] = [
     (1, 0x50006, Pad::R, "Auto"),
     (2, 0x40004, Pad::Y, "Analyze"),
     (3, 0x30003, Pad::X, "Effects"),
@@ -36,6 +36,7 @@ const COMMANDS: [(usize, u32, Pad, &str); 15] = [
     (3, 0x420003, Pad::X, "FFWD"),
     (5, 0x250001, Pad::A, "Next"),
     (4, 0x2c0002, Pad::B, "Cancel"),
+    (4, 0x460002, Pad::B, "Exit"),
 ];
 pub const CONFIRM: u16 = 1 << 9;
 pub fn camp_keys(v: View) -> impl Iterator<Item = (i32, i32, i32, Pad, &'static str)> {
@@ -62,7 +63,7 @@ pub fn enabled(v: View, key: Pad) -> bool {
 }
 pub fn choice_buttons(v: View) -> impl Iterator<Item = (Pad, &'static str)> + Clone {
     // Hide text, Back or Cancel, and OK are independently enabled.
-    [11, 5, 14, 9].into_iter().filter_map(move |i| {
+    [11, 5, 14, 15, 9].into_iter().filter_map(move |i| {
         let (_, _, k, label) = COMMANDS[i];
         (v.shortcuts & (1 << i) != 0).then_some((k, label))
     })
