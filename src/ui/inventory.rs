@@ -365,7 +365,7 @@ impl Ui {
                 }
                 self.label(
                     if selected { x - 6 } else { x + 12 },
-                    t + 29,
+                    t + h / 2 + 8,
                     if selected { 29. } else { 25. },
                     if selected { AQUA } else { LIGHT },
                     true,

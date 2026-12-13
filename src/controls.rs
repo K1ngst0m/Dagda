@@ -98,10 +98,11 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
     } else if view.page == Page::List && crate::fusion::search_page(view.mode) {
         (39, 106, 433, 39)
     } else if view.page == Page::List && view.mode == crate::inventory::TERMINAL {
-        // Leave two lines of help above the command strip even when
-        // the destination window reaches ten rows.
-        let top = (518 - i32::from(view.count) * 42).min(161);
-        (883, top, 350, 42)
+        // The system voice subtitle stays on screen while picking a destination.
+        // Reserve room for the heading and two help lines above that subtitle.
+        let rows = i32::from(view.count.max(1));
+        let step = (336 / rows).min(42);
+        (883, (408 - rows * step).min(161), 350, step)
     } else if view.page == Page::List && view.mode == crate::results::REPLACE {
         (815, 99, 424, 40)
     } else if view.page == Page::List && crate::database::is_page(view.mode) {
@@ -1341,7 +1342,7 @@ mod tests {
         assert_eq!(input.buttons, Pad::A);
     }
     #[test]
-    fn long_terminal_lists_keep_help_clear_of_the_command_strip() {
+    fn terminal_lists_keep_help_above_the_system_voice_subtitle() {
         for count in 1..=10 {
             let v = View {
                 page: Page::List,
@@ -1352,7 +1353,13 @@ mod tests {
             };
             let (_, y, _, h) = geometry(v);
             let end = y + i32::from(count) * h;
-            assert!(y - 61 >= 0 && end + 22 + 79 < 627);
+            assert!(y - 61 >= 10 && end + 22 + 79 < 510);
+            for row in 0..count {
+                let mid = y + i32::from(row) * h + h / 2;
+                assert!(matches!(
+                    hit_test(v, (968., mid as f32)), Some(Intent::Row(i)) if i == row
+                ));
+            }
             assert!(
                 matches!(hit_test(v, (968., (end - 10) as f32)),Some(Intent::Row(row)) if row+1 == count)
             );
