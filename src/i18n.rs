@@ -20,6 +20,7 @@ macro_rules! catalog {
 }
 
 pub struct Catalog {
+    english_art: bool,
     values: HashMap<&'static str, String>,
     legacy: HashMap<String, String>,
 }
@@ -43,7 +44,14 @@ impl Catalog {
                 (m.id, value.to_owned())
             })
             .collect();
-        Self { values, legacy }
+        Self {
+            values,
+            legacy,
+            english_art: !matches!(language, "ja" | "zh"),
+        }
+    }
+    pub fn use_english_art(&self, key: &str) -> bool {
+        self.english_art && !self.custom(key)
     }
     pub fn custom(&self, key: &str) -> bool {
         self.legacy.contains_key(key)
@@ -459,6 +467,10 @@ mod tests {
             HashMap::from([("Load Game".into(), "Continue".into())]),
         );
         assert_eq!(old.get(LOAD_GAME), "Continue");
+        assert!(!old.use_english_art(PARTNER));
+        let en = Catalog::new("en-US", HashMap::from([("Partner".into(), "Ally".into())]));
+        assert!(!en.use_english_art(PARTNER));
+        assert!(en.use_english_art(EMPTY));
     }
 }
 

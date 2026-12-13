@@ -130,13 +130,17 @@ impl Ui {
         let x = 23;
         self.party_frame(x, y, 286, 94, false);
         self.partner_face(u.id, x + 2, y + 2, 90);
-        self.art(
-            "selection",
-            [451, 48, 41, 11],
-            [x + 99, y + 6, 79, 21],
-            0xd9f6ff,
-            1.,
-        );
+        if self.strings.use_english_art(crate::i18n::PARTNER) {
+            self.art(
+                "selection",
+                [451, 48, 41, 11],
+                [x + 99, y + 6, 79, 21],
+                0xd9f6ff,
+                1.,
+            );
+        } else {
+            self.center(x + 99, y + 23, 79, 21., 0xd9f6ff, crate::i18n::PARTNER);
+        }
         self.center(x + 179, y + 23, 103, 22., LIGHT, &u.name);
         self.gauge(x + 99, y + 33, 180, u, 0, 28);
         self.label(x + 99, y + 84, 18., LIGHT, true, crate::i18n::ASSIST, 53);
