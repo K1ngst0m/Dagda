@@ -556,8 +556,18 @@ impl Ui {
                         330,
                     );
                 }
+                let source = game.unit_source == Some(index);
+                let current = game.view.row as usize == index;
                 self.metal_row(left, top, 159, 80);
-                if game.view.row as usize == index {
+                if source || current {
+                    self.shade(
+                        left + 2,
+                        top + 2,
+                        155,
+                        76,
+                        0x02cfee,
+                        if current { 128 } else { 92 },
+                    );
                     self.art(
                         "party",
                         [161, 30, 87, 49],
@@ -586,31 +596,36 @@ impl Ui {
                         &u.name,
                         112 - status_width,
                     );
-                    if game.unit_source == Some(index) && game.view.row as usize != index {
-                        for y in [top, top + 78] {
-                            self.rect(left, y, 159, 2, AQUA);
-                        }
-                        for x in [left, left + 157] {
-                            self.rect(x, top, 2, 80, AQUA);
-                        }
-                    }
                     self.gauges(left + 10, top + 34, 143, u);
                     if i >= 4 && game.roster.iter().take(4).flatten().any(|a| a.id == u.id) {
-                        self.art(
-                            "party",
-                            [4, 42, 36, 16],
-                            [left + 1, top + 12, 42, 19],
-                            0xffffff,
-                            1.,
-                        );
+                        self.shade(left + 2, top + 2, 155, 76, 0x07111a, 181);
+                        self.center(left + 4, top + 50, 151, 29., LIGHT, "Party");
                     }
                 } else {
-                    self.center(left, top + 46, 159, 20., MUTED, "Empty");
+                    self.center(
+                        left,
+                        top + 50,
+                        159,
+                        26.,
+                        if current { LIGHT } else { MUTED },
+                        "Empty",
+                    );
+                }
+                if source || current {
+                    self.outline(
+                        left,
+                        top,
+                        159,
+                        80,
+                        3,
+                        if current { LIGHT } else { 0x49e5ff },
+                    );
+                    self.outline(left + 3, top + 3, 153, 74, 1, 0x0bdcff);
                 }
                 continue;
             }
             let left = 60 + 292 * col;
-            let top = if row == 0 { 144 } else { 202 + row * 95 };
+            let top = if row == 0 { 154 } else { 202 + row * 95 };
             if i == 0 || i == 4 {
                 self.metal_row(55, top - 39, 1170, 35);
                 self.art(
@@ -630,8 +645,12 @@ impl Ui {
                 );
                 if i == 4 {
                     let count = game.roster.iter().skip(4).flatten().count();
-                    self.rect(711, top - 36, 66, 28, 0x111820);
-                    self.center(711, top - 14, 66, 22., AQUA, &count.to_string());
+                    let total = c
+                        .capacity
+                        .filter(|&n| usize::from(n) >= count)
+                        .map_or_else(|| count.to_string(), |n| format!("{count}/{n}"));
+                    self.rect(711, top - 36, 91, 28, 0x111820);
+                    self.center(711, top - 14, 91, 23., AQUA, &total);
                 }
             }
             if let Some(u) = slot {
@@ -650,13 +669,8 @@ impl Ui {
                 );
                 self.gauges(left + 98, top + 33, 181, u);
                 if i >= 4 && game.roster.iter().take(4).flatten().any(|a| a.id == u.id) {
-                    self.art(
-                        "party",
-                        [4, 42, 36, 16],
-                        [left + 13, top + 58, 68, 30],
-                        0xffffff,
-                        1.,
-                    );
+                    self.shade(left + 2, top + 2, 282, 88, 0x06101c, 169);
+                    self.center(left + 5, top + 58, 276, 33., LIGHT, "Party");
                 }
             } else {
                 self.rect(left, top, 286, 92, 0x15171e);
@@ -699,16 +713,25 @@ impl Ui {
             if hover == Some(i as u8) {
                 self.rect(left + 10, t + h - 5, w - 20, 2, LIGHT);
             }
+            // USA v2 0x32ef5c indexes commandmenu.ttd. Coordinates
+            // below are 24-pixel cells of its menu_icon001 texture.
             let (a, b) = match cmd.id {
                 1 | 9 => (0, 0),
-                2 | 11 => (0, 2),
-                3 => (0, 1),
-                4 => (1, 7),
-                6 | 29 | 30 => (2, 2),
-                67 => (3, 1),
-                7 | 49 => (2, 8),
+                2 => (0, 2),
+                3 => (1, 7),
+                4 => (4, 8),
+                6 => (5, 5),
+                7 => (2, 8),
                 8 => (3, 7),
-                12 => (1, 4),
+                10 | 48 => (0, 1),
+                11 => (0, 3),
+                12 | 61 => (0, 9),
+                13 => (0, 4),
+                14 => (0, 5),
+                15 => (0, 6),
+                16 => (0, 7),
+                17 => (4, 9),
+                18 => (0, 8),
                 19 | 72 => (1, 0),
                 20 | 73 => (1, 1),
                 21 | 74 => (1, 2),
@@ -716,24 +739,41 @@ impl Ui {
                 23 | 76 => (1, 4),
                 24 | 77 => (1, 5),
                 25 | 78 => (1, 6),
-                35 => (2, 1),
+                26 | 50 => (1, 8),
+                27 => (1, 9),
+                28 => (2, 0),
+                29 => (2, 2),
+                30 | 32 => (2, 3),
+                33 | 34 | 37 | 57 => (3, 2),
+                35 | 65 => (2, 9),
                 36 | 46 => (3, 1),
-                47 => (4, 1),
-                50 | 26 => (1, 7),
-                44 => (3, 0),
-                65 => (2, 0),
-                45 => (3, 0),
-                13 => (2, 3),
-                14 => (0, 5),
-                15 => (0, 6),
-                17 => (4, 2),
-                18 => (4, 6),
+                38 => (3, 3),
                 39 => (3, 5),
                 40 => (3, 6),
-                71 => (6, 0),
-                28 => (2, 0),
                 41 => (2, 4),
-                51 => (2, 6),
+                42 => (3, 8),
+                43 => (3, 9),
+                44 => (4, 3),
+                45 => (3, 0),
+                47 => (4, 1),
+                49 => (4, 2),
+                51 | 52 => (2, 7),
+                53 => (2, 6),
+                54 => (5, 4),
+                55 => (6, 3),
+                56 => (6, 4),
+                58 => (6, 2),
+                59 => (6, 6),
+                60 => (6, 8),
+                62 => (6, 7),
+                63 => (4, 4),
+                64 => (6, 5),
+                66 => (5, 7),
+                67 => (5, 6),
+                68 => (5, 8),
+                69 => (5, 9),
+                70 => (6, 1),
+                71 => (6, 0),
                 _ => (6, 2),
             };
             let side = if selected { 80 } else { 75 };
@@ -745,12 +785,39 @@ impl Ui {
                 if selected { 0xffffff } else { 0x1b160e },
                 1.,
             );
+            if cmd.dim && !selected {
+                self.shade(
+                    left + (w - side) / 2,
+                    t + 70 - side,
+                    side,
+                    side,
+                    0x080909,
+                    104,
+                );
+            }
+            if cmd.notice {
+                let dest = [left + (w + side) / 2 - 18, t + 58 - side, 40, 40];
+                self.art("list", [128, 33, 22, 22], dest, 0xffffff, 1.);
+                self.art(
+                    "list",
+                    [128, 55, 22, 22],
+                    dest,
+                    0xffffff,
+                    0.08 + 0.36 * self.motion.pulse(),
+                );
+            }
             self.center(
                 left + 8,
                 t + 91,
                 w - 16,
                 26.,
-                if selected { AQUA } else { LIGHT },
+                if selected {
+                    AQUA
+                } else if cmd.dim {
+                    MUTED
+                } else {
+                    LIGHT
+                },
                 if cmd.id == 7 && !self.strings.contains_key(cmd.label()) {
                     "Mido"
                 } else {
@@ -769,7 +836,13 @@ impl Ui {
             self.panel(30, 648, 778, 49);
             self.label(52, 681, 23., LIGHT, false, &cmd.help, 738);
         }
+        self.camp_keys(game.view);
         self.footer(true, game.can_confirm());
+    }
+    fn camp_keys(&mut self, view: crate::game::View) {
+        for (x, y, w, key, label) in crate::actions::camp_keys(view) {
+            self.hint(x, y + 30, w, key, label, true);
+        }
     }
     fn gauges(&mut self, x: i32, y: i32, w: i32, u: &crate::battle::Unit) {
         let step = if w < 160 { 22 } else { 28 };

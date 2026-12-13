@@ -37,6 +37,22 @@ const COMMANDS: [(usize, u32, Pad, &str); 15] = [
     (5, 0x250001, Pad::A, "Next"),
     (4, 0x2c0002, Pad::B, "Cancel"),
 ];
+pub const CONFIRM: u16 = 1 << 9;
+pub fn camp_keys(v: View) -> impl Iterator<Item = (i32, i32, i32, Pad, &'static str)> {
+    let camp = v.page == Page::Camp && !matches!(v.mode, 8 | 10 | 11);
+    let cast = v.page == Page::List && v.mode == 2;
+    [
+        (camp && enabled(v, Pad::Y), 860, 602, 183, Pad::Y, "Zoom"),
+        (camp && enabled(v, Pad::X), 1047, 602, 187, Pad::X, "Sort"),
+        (cast, 675, 595, 128, Pad::L, "User"),
+        (cast, 805, 595, 128, Pad::R, "User"),
+        (cast && enabled(v, Pad::X), 935, 595, 128, Pad::X, "Sort"),
+    ]
+    .into_iter()
+    .filter_map(move |(ok, x, y, w, k, name)| {
+        (ok && v.choice.is_none()).then_some((x, y, w, k, name))
+    })
+}
 pub const KEY_WIDTH: i32 = 150;
 pub fn enabled(v: View, key: Pad) -> bool {
     COMMANDS

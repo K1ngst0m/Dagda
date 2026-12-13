@@ -32,6 +32,8 @@ pub fn player(m: &Memory) -> Option<Player> {
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
 pub struct Command {
+    pub notice: bool,
+    pub dim: bool,
     pub id: u8,
     pub help: String,
 }
@@ -103,6 +105,7 @@ impl Command {
 }
 #[derive(Debug, Serialize, PartialEq, Eq, Default)]
 pub struct Camp {
+    pub capacity: Option<u8>,
     pub state: u32,
     pub group: u8,
     pub row: u8,
@@ -122,8 +125,44 @@ pub(crate) fn bit(m: &Memory, base: u32, index: u16) -> bool {
             .and_then(|p| m.plain_read32(p))
             .is_some_and(|v| v & (1 << (index % 32)) != 0)
 }
+// The command controller owns the notice flags, including those which
+// apply to a child command and its parent. USA v2, 0x26e8b8.
+fn notice(id: u8, flags: &[u8; 8], story: impl Fn(u16) -> bool) -> bool {
+    match id {
+        3 | 17 => flags[4] != 0,
+        6 => flags[0] != 0 || flags[1] != 0,
+        67 => flags[2] != 0 || flags[3] != 0,
+        28 => flags[5] != 0,
+        29 => flags[0] != 0,
+        30 => flags[1] != 0,
+        66 => flags[2] != 0,
+        69 => flags[3] != 0,
+        59 => flags[6] != 0,
+        8 if flags[5] != 0 => true,
+        8 | 51 => story(0x464) && story(0x4ca),
+        56 => story(0x45b) && story(0x4c7),
+        _ => false,
+    }
+}
+#[test]
+fn camp_notices_propagate_to_parents_and_follow_story_flags() {
+    let commands = [1, 2, 3, 4, 6, 67, 7, 8];
+    let shown = |flags| {
+        commands
+            .into_iter()
+            .filter(|&id| notice(id, &flags, |_| false))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(shown([1, 0, 0, 0, 0, 1, 0, 0]), [6, 8]);
+    assert_eq!(shown([1, 1, 1, 1, 1, 1, 0, 0]), [3, 6, 67, 8]);
+    assert!(!notice(51, &[0; 8], |n| n == 0x464));
+    assert!(notice(51, &[0; 8], |n| matches!(n, 0x464 | 0x4ca)));
+    assert!(!notice(56, &[0; 8], |n| matches!(n, 0x464 | 0x4ca)));
+}
 pub fn camp(m: &Memory) -> Option<Camp> {
-    let root = words::<0xc0>(m, m.plain_read32(0x57f108)?)?;
+    let ptr = m.plain_read32(0x57f108)?;
+    let root = words::<0xc0>(m, ptr)?;
+    let flags = words::<8>(m, ptr.checked_add(0x32b0)?)?;
     let group = root[0xa4];
     let state = word(&root, 0x1c);
     let row = word(&root, 0x88);
@@ -147,6 +186,12 @@ pub fn camp(m: &Memory) -> Option<Camp> {
                 return None;
             }
             Some(Command {
+                // Disabled commands keep their position (0x217f14).
+                dim: (0..5).any(|n| {
+                    let flag = half(&data, 0x5a + 2 * n);
+                    flag != 0 && bit(m, save + 0x5558, flag)
+                }),
+                notice: notice(data[0], &flags, |n| bit(m, save + 0x5558, n)),
                 id: data[0],
                 help: text(&data[4..86]),
             })
@@ -158,6 +203,11 @@ pub fn camp(m: &Memory) -> Option<Camp> {
         && row < count
         && count as usize == entries.len();
     Some(Camp {
+        // Stock grids use player data + 0x1ca3 at 0x26fa90.
+        capacity: m
+            .plain_read32(save + 0x1d2c)
+            .map(|v| (v >> 24) as u8)
+            .filter(|n| (1..=24).contains(n)),
         equipment: if matches!(group, 5 | 14) {
             crate::inventory::equipment(m).unwrap_or_default()
         } else {

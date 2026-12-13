@@ -52,7 +52,7 @@ impl Ui {
                     help_x,
                     base - 4 + 26 * i as i32,
                     21.,
-                    if i == 0 { LIGHT } else { AQUA },
+                    LIGHT,
                     false,
                     line,
                     1237 - help_x,

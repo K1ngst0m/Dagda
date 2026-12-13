@@ -127,9 +127,9 @@ pub fn read(m: &Memory) -> Option<List> {
         label.to_string()
     };
     let ready = if quantity {
-        // Only substate 2 owns the stepper. A transaction script (including
-        // its separate Yes/No selector) takes over in later substates.
-        word(&header, 8) == 2
+        // The quantity widget owns 2. Its confirmation script (6) can
+        // still take A/B, but must not receive another quantity change.
+        matches!(word(&header, 8), 2 | 6)
     } else if appraise {
         state == 4 || state == 3 && word(&header, 8) == 4
     } else {
@@ -144,6 +144,7 @@ pub fn read(m: &Memory) -> Option<List> {
             BUY + slot as u8
         },
         heading,
+        confirming: quantity && word(&header, 8) == 6,
         quantity: quantity.then(|| (word(&panel, 8), word(&panel, 12))),
         entries,
         ready: ready && total > 0,

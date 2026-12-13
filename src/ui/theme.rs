@@ -14,8 +14,8 @@ impl Ui {
         }
         if let Some(list) = &game.list {
             for skill in &list.skills {
-                if let Some((id, _, _)) = &skill.caster {
-                    self.art.portrait(title, *id);
+                if let Some(caster) = &skill.caster {
+                    self.art.portrait(title, caster.portrait);
                 }
             }
         }

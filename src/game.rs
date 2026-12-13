@@ -69,6 +69,7 @@ pub struct View {
     pub row: u8,
     pub count: u8,
     pub skill_start: u8,
+    pub confirming: bool,
     pub choice: Option<u8>,
     pub partner_level: bool,
     pub ready: bool,
@@ -409,6 +410,9 @@ impl Game {
         };
         changed |= self.unit_source != source;
         self.unit_source = source;
+        if next.page == Page::Camp || (next.page == Page::List && next.mode == 2) {
+            next.shortcuts = crate::actions::read(mem).unwrap_or_default();
+        }
         if matches!(next.page, Page::Units | Page::Battle) {
             if next.mode < crate::fusion::FIRST {
                 next.shortcuts = crate::actions::read(mem).unwrap_or_default();
@@ -422,6 +426,15 @@ impl Game {
             let help = crate::menu::help(mem);
             changed |= self.help != help;
             self.help = help;
+        }
+        if next.page == Page::Units
+            && matches!(next.mode, 4 | 26)
+            && source.is_some_and(|slot| slot >= 4)
+            && (1..4).contains(&next.row)
+        {
+            // The help strip suppresses A for an empty party slot even
+            // though the summon destination controller accepts it.
+            next.shortcuts |= crate::actions::CONFIRM;
         }
         let whisper = if recent(self.seen_teach) {
             crate::whisper::Whisper::read(mem, self.results_ptr)
@@ -627,6 +640,10 @@ impl Game {
             next.mode = l.mode;
             next.count = l.entries.len() as u8;
             next.ready = l.ready;
+            next.confirming = l.confirming;
+            if next.confirming != self.view.confirming {
+                next.epoch += 1;
+            }
             next.row = l.row;
             if self.list.as_ref().map(|v| (v.start, &v.heading)) != Some((l.start, &l.heading)) {
                 next.epoch += 1;

@@ -41,7 +41,7 @@ use zakuro_core::{replay::Replay, FrameOutcome};
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const HELP: &str = "smt4a --game <USA v2 .3ds or .cci> [--data <directory>] [--resolution 1..4]
-    [--aspect 5:3|16:9|21:9|16:10] [--no-interpolation] [--fullscreen] [--headless --frames N] [--console] [--trace] [--replay inputs.txt] [--dump 100,200] [--clock milliseconds]
+    [--aspect 5:3|16:9|21:9|16:10] [--no-interpolation] [--fullscreen] [--headless --frames N] [--console] [--trace] [--replay inputs.txt | --raw-replay inputs.txt] [--dump 100,200] [--clock milliseconds]
     [--profile profile.toml | --safe-mode]
     --backup | --list-backups | --restore <id>    Manage saves under --data
     --verify   Check title and code revision without opening saves";
@@ -56,6 +56,7 @@ struct Options {
 
     headless: bool,
     replay: Option<PathBuf>,
+    raw_replay: bool,
     clock: Option<u64>,
     frames: Option<u64>,
     dump: BTreeSet<u64>,
@@ -98,6 +99,7 @@ impl Options {
         let mut clock = None;
         let mut frames = None;
         let mut replay = None;
+        let mut raw_replay = false;
         let mut dump = BTreeSet::new();
         let mut args = env::args_os().skip(1);
         while let Some(arg) = args.next() {
@@ -131,7 +133,13 @@ impl Options {
                 "--verify" => verify = true,
                 "--frames" => frames = Some(value()?.to_string_lossy().parse()?),
                 "--resolution" => resolution = Some(value()?.to_string_lossy().parse()?),
-                "--replay" => replay = Some(PathBuf::from(value()?)),
+                "--replay" | "--raw-replay" => {
+                    if replay.is_some() {
+                        return Err("Specify one input recording".into());
+                    }
+                    raw_replay = arg == "--raw-replay";
+                    replay = Some(PathBuf::from(value()?));
+                }
                 "--clock" => clock = Some(value()?.to_string_lossy().parse()?),
                 "--dump" => {
                     for token in value()?.to_string_lossy().split(',') {
@@ -220,6 +228,7 @@ impl Options {
 
             headless,
             replay,
+            raw_replay,
             clock,
             frames,
             dump,
@@ -419,7 +428,9 @@ fn play(options: &mut Options) -> Result<Option<(preferences::Restart, preferenc
         if let Some(recording) = &mut replay {
             input = recording.input(frame - 1)
         }
-        if !options.console {
+        // Captures from hardware already contain HID samples. Applying PC
+        // shortcuts again would turn the recorded C stick into L/R presses.
+        if !options.console && !options.raw_replay {
             if let Some(host) = desktop
                 .as_ref()
                 .filter(|h| h.clicked && h.text.is_none() && replay.is_none())

@@ -104,8 +104,10 @@ impl Ui {
         self.shade(x, y, w, h, 0xcafaff, (self.motion.flash() * 175.) as u8);
         self.outline(x, y, w, h, line, if raised { 0xf3ffff } else { 0x7ee8ff });
         self.outline(x + line, y + line, w - 2 * line, h - 2 * line, 1, 0x0a96d1);
-        let gleam = (w / 4).min(88);
-        self.rect(x + shift, y, gleam, line, 0xffffff);
+        if raised {
+            let gleam = (w / 4).min(88);
+            self.rect(x + shift, y, gleam, line, 0xffffff);
+        }
     }
     pub(super) fn scroll_rail(
         &mut self,
@@ -225,10 +227,20 @@ impl Ui {
         let mut right = x + w - 7;
         let size = if on { h - 7 } else { h - 10 };
         let mut blocked = false;
-        if let Some((id, _, unavailable)) = &info.caster {
-            blocked = *unavailable;
+        if let Some(caster) = &info.caster {
+            blocked = caster.blocked || caster.short_mp;
             self.rect(left - 1, mid - size / 2 - 1, size + 2, size + 2, 0x595561);
-            self.bust(*id, left, mid - size / 2, size);
+            self.bust(caster.portrait, left, mid - size / 2, size);
+            if caster.ailments & 0x20 != 0 {
+                self.shade(left, mid - size / 2, size, size, 0x8401a2, 139);
+                self.art(
+                    "status",
+                    [24, 0, 12, 12],
+                    [left - 3, mid + size / 2 - 12, 14, 14],
+                    0xffffff,
+                    1.,
+                );
+            }
             self.outline(
                 left - 1,
                 mid - size / 2 - 1,
@@ -249,9 +261,15 @@ impl Ui {
         } else if let Some(cost) = info.cost {
             let big = on && tall;
             right -= if big { 96 } else { 84 };
-            self.price_mp(right, mid, cost, blocked, big);
+            self.price_mp(
+                right,
+                mid,
+                cost,
+                info.caster.as_ref().is_some_and(|c| c.short_mp),
+                big,
+            );
         }
-        if let Some((_, name, _)) = &info.caster {
+        if let Some(caster) = &info.caster {
             right -= 131;
             self.center(
                 right + 1,
@@ -259,7 +277,7 @@ impl Ui {
                 128,
                 23.,
                 if blocked { MUTED } else { LIGHT },
-                name,
+                &caster.name,
             );
         }
         self.label(
@@ -267,7 +285,7 @@ impl Ui {
             mid + if on { 10 } else { 8 },
             if on { 30. } else { 25. },
             if blocked {
-                MUTED
+                0x939393
             } else if on {
                 AQUA
             } else {

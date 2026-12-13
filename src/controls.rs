@@ -145,6 +145,11 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
         return None;
     }
     let (x, y) = point;
+    for (l, t, w, key, _) in crate::actions::camp_keys(view) {
+        if (l as f32..(l + w) as f32).contains(&x) && (t as f32..(t + 42) as f32).contains(&y) {
+            return Some(Intent::Shortcut(key));
+        }
+    }
     if view.page == Page::Hidden && view.choice.is_some() {
         for (l, t, key, _) in prompt_keys(view) {
             if (l as f32..(l + 130) as f32).contains(&x) && (t as f32..(t + 46) as f32).contains(&y)
@@ -294,8 +299,8 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
         };
         if crate::shop::choosing(view.mode) {
             return match (x, y) {
-                (465.0..540.0, 27.0..92.0) => Some(Intent::Shortcut(Pad::DOWN)),
-                (774.0..846.0, 27.0..92.0) => Some(Intent::Shortcut(Pad::UP)),
+                (465.0..540.0, 27.0..92.0) if !view.confirming => Some(Intent::Shortcut(Pad::DOWN)),
+                (774.0..846.0, 27.0..92.0) if !view.confirming => Some(Intent::Shortcut(Pad::UP)),
                 (860.0..1050.0, 635.0..707.0) => Some(Intent::Back),
                 (1050.0..1250.0, 635.0..707.0) => Some(Intent::Confirm),
                 _ => None,
@@ -1125,6 +1130,43 @@ mod tests {
         assert!(matches!(
             hit_test(view, (1178., 600.)),
             Some(Intent::Shortcut(Pad::X))
+        ));
+    }
+    #[test]
+    fn shop_script_can_advance_but_cannot_change_count() {
+        let v = View {
+            page: Page::List,
+            mode: crate::shop::NUMBER + 8,
+            ready: true,
+            confirming: true,
+            count: 10,
+            row: 8,
+            ..Default::default()
+        };
+        assert!(matches!(hit_test(v, (1170., 677.)), Some(Intent::Confirm)));
+        for key in [480., 797.] {
+            assert!(hit_test(v, (key + crate::shop::shift(v.mode) as f32, 50.)).is_none());
+        }
+    }
+    #[test]
+    fn camp_shortcuts_require_matching_button_help() {
+        let mut v = View {
+            page: Page::Camp,
+            mode: 1,
+            ready: true,
+            shortcuts: 0x3a0,
+            count: 8,
+            ..Default::default()
+        };
+        assert!(matches!(
+            hit_test(v, (1110., 622.)),
+            Some(Intent::Shortcut(Pad::X))
+        ));
+        v.shortcuts = 0xa0;
+        assert!(hit_test(v, (1110., 622.)).is_none());
+        assert!(matches!(
+            hit_test(v, (897., 622.)),
+            Some(Intent::Shortcut(Pad::Y))
         ));
     }
     #[test]

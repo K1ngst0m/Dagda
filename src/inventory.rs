@@ -18,7 +18,15 @@ pub struct Entry {
 pub struct SkillInfo {
     pub rank: i8,
     pub cost: Option<u32>,
-    pub caster: Option<(u16, String, bool)>,
+    pub caster: Option<Caster>,
+}
+#[derive(Debug, Serialize, PartialEq, Eq)]
+pub struct Caster {
+    pub portrait: u16,
+    pub name: String,
+    pub ailments: u16,
+    pub blocked: bool,
+    pub short_mp: bool,
 }
 #[derive(Debug, Default, Serialize, PartialEq, Eq)]
 pub struct List {
@@ -28,6 +36,7 @@ pub struct List {
     pub learnable: Vec<Option<u8>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quantity: Option<(u32, u32)>,
+    pub confirming: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub main_partner: Option<u8>,
     pub heading: String,
@@ -183,6 +192,61 @@ pub fn learnable(m: &Memory, status: u32) -> Option<Vec<Option<u8>>> {
             .collect(),
     )
 }
+// Read the same field eligibility as the camp preview (0x2684d0).
+// Never invoke the game's restoration or charging code from presentation.
+fn field_effect(id: u16, r: &[u8; 0x88], targets: &[Option<crate::battle::Unit>]) -> bool {
+    if matches!(id, 140 | 147) {
+        return true;
+    }
+    if r[0x23] != 3 || word(r, 0x28) & 0x200 == 0 {
+        return false;
+    }
+    let effect = r[0x3c] & 0x7f;
+    let restore = half(r, 0x3a) & 0xfff != 0 || r[0x4b] != 0;
+    let cure = match effect {
+        _ if half(r, 0x86) == 6 => 0,
+        22 => 0x3be0,
+        23 => 0x80,
+        28 => 0x39c0,
+        31 => 0x220,
+        1..=15 => 1 << effect,
+        _ => 0,
+    };
+    targets.iter().flatten().any(|target| {
+        let flags = target.ailments;
+        if target.id != 0 && flags & 0x400 != 0 {
+            return false;
+        }
+        if matches!(effect, 1 | 24) {
+            return flags & 2 != 0;
+        }
+        flags & 2 == 0 && (flags & cure != 0 || restore && target.hp < target.max_hp)
+    })
+}
+#[test]
+fn field_effect_needs_a_valid_recipient() {
+    let mut r = [0; 0x88];
+    let mut u = crate::battle::Unit::default();
+    u.ailments = 0x20;
+    u.hp = 1;
+    u.max_hp = 163;
+    let mut roster = [Some(u)];
+    r[0x3a] = 10;
+    assert!(!field_effect(1, &r, &roster));
+    r[0x23] = 3;
+    r[0x29] = 2;
+    assert!(field_effect(81, &r, &roster));
+    roster[0].as_mut().unwrap().hp = 163;
+    assert!(!field_effect(81, &r, &roster));
+    r[0x3a] = 0;
+    r[0x3c] = 31;
+    assert!(field_effect(0, &r, &roster));
+    r[0x3c] = 1;
+    assert!(!field_effect(0, &r, &roster));
+    roster[0].as_mut().unwrap().ailments = 2;
+    assert!(field_effect(0, &r, &roster));
+    assert!(field_effect(140, &r, &[]));
+}
 pub fn list(m: &Memory, camp: &crate::menu::Camp) -> Option<List> {
     // In the field skill list L/R jumps straight to one user's skills.
     // The same status controller also owns its nested order editor.
@@ -244,6 +308,9 @@ pub fn list(m: &Memory, camp: &crate::menu::Camp) -> Option<List> {
         return None;
     }
     let len = (total - start).min(11);
+    let targets = (grid == 3)
+        .then(|| crate::menu::roster(m))
+        .unwrap_or_default();
     let mut skills = Vec::new();
     let mut entries = Vec::new();
     for i in start..start + len {
@@ -251,16 +318,24 @@ pub fn list(m: &Memory, camp: &crate::menu::Camp) -> Option<List> {
             let pair = words::<8>(m, p.checked_add(ids + 8 * i)?)?;
             let id = half(&pair, 0);
             let user = half(&pair, 4) as i16;
-            let from = unit(m, m.plain_read32(0x57f69c)?, user)?;
+            let save = m.plain_read32(0x57f69c)?;
+            let from = unit(m, save, user)?;
+            let record = words::<0x88>(m, keyed(m, 4, id)?)?;
+            let blocked = from.ailments & 2 != 0
+                || (user >= 0
+                    && (from.ailments & 0x400 != 0 || !crate::menu::bit(m, save + 0x5558, 0x401)))
+                || !field_effect(id, &record, &targets);
             let cost = skill_cost(m, user, id).map(|n| n as u32);
             skills.push(SkillInfo {
                 rank: skill_rank(m, user, id).unwrap_or_default(),
                 cost,
-                caster: Some((
-                    from.portrait,
-                    from.name,
-                    cost.is_some_and(|n| n > from.mp.into()) || from.hp == 0,
-                )),
+                caster: Some(Caster {
+                    portrait: from.portrait,
+                    name: from.name,
+                    ailments: from.ailments,
+                    blocked,
+                    short_mp: cost.is_some_and(|n| n > from.mp.into()),
+                }),
             });
             Entry {
                 id,
@@ -297,6 +372,7 @@ pub fn list(m: &Memory, camp: &crate::menu::Camp) -> Option<List> {
         learnable: Vec::new(),
         main_partner: None,
         quantity: None,
+        confirming: false,
         mode: camp.group,
         secondary: vec![],
         heading,

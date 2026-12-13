@@ -12,9 +12,10 @@ impl Ui {
         let dx = shop::shift(list.mode);
         if let Some((n, max)) = list.quantity {
             self.panel(462 + dx, 24, 389, 70);
-            self.keycap(477 + dx, 40, 51, 38, "−", LIGHT);
+            let key = if list.confirming { MUTED } else { LIGHT };
+            self.keycap(477 + dx, 40, 51, 38, "−", key);
             self.center(540 + dx, 68, 234, 29., LIGHT, &format!("×{n}  /  {max}"));
-            self.keycap(785 + dx, 40, 51, 38, "+", LIGHT);
+            self.keycap(785 + dx, 40, 51, 38, "+", key);
         } else if list.mode != shop::APPRAISE {
             self.panel(462 + dx, 24, 389, 70);
             self.hint(465 + dx, 67, 115, Pad::L, "Prev", true);
@@ -153,9 +154,10 @@ impl Ui {
             for (i, pair) in c.pairs.iter().enumerate() {
                 let y = 160 + 94 * i as i32;
                 if !c.open && i as u8 == c.row {
-                    self.cursor(42, y, w - 16, 86);
+                    self.focus_bar(42, y, w - 16, 86, true);
+                } else {
+                    self.metal_row(43, y, w - 18, 86);
                 }
-                self.metal_row(43, y, w - 18, 86);
                 for (j, id) in pair.portraits.iter().enumerate() {
                     self.face(*id, 56 + j as i32 * 71, y + 13, 56);
                 }
@@ -523,6 +525,7 @@ impl Ui {
         }
         if !search {
             self.help(&list.help);
+            self.camp_keys(game.view);
             self.footer(true, game.view.ready)
         }
     }
@@ -534,7 +537,7 @@ impl Ui {
                     x + 18,
                     y + 31 + i as i32 * 29,
                     23.,
-                    if i == 0 { LIGHT } else { AQUA },
+                    LIGHT,
                     false,
                     line,
                     w - 36,
@@ -546,15 +549,7 @@ impl Ui {
         if !lines.is_empty() {
             self.panel(27, 619, 782, 81);
             for (i, line) in lines.iter().take(2).enumerate() {
-                self.label(
-                    49,
-                    650 + 31 * i as i32,
-                    24.,
-                    if i == 0 { LIGHT } else { AQUA },
-                    false,
-                    line,
-                    736,
-                );
+                self.label(49, 650 + 31 * i as i32, 24., LIGHT, false, line, 736);
             }
         }
     }
