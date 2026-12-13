@@ -303,13 +303,19 @@ pub fn speech_y(v: View) -> i32 {
         7
     }
 }
+// With the Assist gauge full, all partners take the stage. The normal
+// command strip can linger briefly before Auto is the only live button.
+pub fn assist_strip(v: View) -> bool {
+    v.page == Page::Battle && v.full_assist && v.choice.is_none() && v.shortcuts <= 1
+}
 pub fn actions(v: View) -> impl Iterator<Item = (i32, i32, Pad, &'static str)> {
     let units = v.page == Page::Units;
     let talking = speaking(v);
     const TALK: &[usize] = &[10, 11, 12, 13, 14, 9];
     const NORMAL: &[usize] = &[0, 1, 2, 3, 6, 4, 7, 8, 5, 9];
     let indices = if talking { TALK } else { NORMAL };
-    let base = if talking {
+    let upper = talking || assist_strip(v);
+    let base = if upper {
         1258 - KEY_WIDTH
             * indices
                 .iter()
@@ -324,7 +330,7 @@ pub fn actions(v: View) -> impl Iterator<Item = (i32, i32, Pad, &'static str)> {
             _ => 25,
         }
     };
-    let y = if talking {
+    let y = if upper {
         speech_y(v)
     } else if units {
         568
@@ -389,6 +395,33 @@ mod tests {
         v.shortcuts = 0x1a00;
         v.choice = Some(0);
         assert_eq!(super::speech_y(v), 7);
+    }
+
+    #[test]
+    fn partner_assist_moves_auto_and_its_hitbox_clear_of_the_cast() {
+        use crate::controls::{hit_test, Intent};
+        use crate::game::{Page, View};
+        use zakuro_core::services::hid::PadState as Pad;
+        let mut v = View {
+            page: Page::Battle,
+            mode: 32,
+            full_assist: true,
+            ready: true,
+            shortcuts: 1,
+            ..Default::default()
+        };
+        let (x, y, key, _) = super::actions(v).next().unwrap();
+        assert!(x > 22 + 5 * 125 && y == 7 && key == Pad::R);
+        assert!(matches!(
+            hit_test(v, ((x + 75) as f32, 30.)),
+            Some(Intent::Shortcut(Pad::R))
+        ));
+        assert!(hit_test(v, (100., 546.)).is_none());
+        v.shortcuts = 551;
+        assert!(!super::assist_strip(v));
+        v.shortcuts = 1;
+        v.full_assist = false;
+        assert!(!super::assist_strip(v));
     }
 
     #[test]

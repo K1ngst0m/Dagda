@@ -632,7 +632,7 @@ impl Ui {
         if b.mode == 2 {
             return;
         }
-        if speaking {
+        if speaking || crate::actions::assist_strip(game.view) {
             // Keep portraits and controls on the same side of the dialogue.
             self.compact_party(b, 22, crate::actions::speech_y(game.view));
             if let Some(item) = b.holding.as_ref().filter(|_| game.view.choice.is_some()) {
