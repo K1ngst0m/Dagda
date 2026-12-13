@@ -14,6 +14,11 @@ use zakuro_core::services::hid::PadState as Pad;
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 #[serde(default)]
 pub struct Preferences {
+    pub voice_locale: String,
+    pub text_locale: String,
+    pub ui_locale: String,
+    pub movie_policy: String,
+    pub jp_donor: Option<PathBuf>,
     pub resolution: u32,
     pub aspect: String,
     pub fullscreen: bool,
@@ -28,6 +33,11 @@ pub struct Preferences {
 impl Default for Preferences {
     fn default() -> Self {
         Self {
+            voice_locale: "en".into(),
+            text_locale: "en".into(),
+            ui_locale: "en".into(),
+            movie_policy: "auto".into(),
+            jp_donor: None,
             resolution: 2,
             aspect: "16:9".into(),
             fullscreen: false,
@@ -166,6 +176,7 @@ impl Rows {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Page {
     Main,
+    Languages,
     Keys,
     Buttons,
     Mods,
@@ -207,6 +218,8 @@ fn timestamp(id: &str) -> String {
 }
 pub struct Menu {
     pub prefs: Preferences,
+    pub staged: Preferences,
+    pub pick_donor: bool,
     pub data: PathBuf,
     pub open: bool,
     pub row: usize,
@@ -258,6 +271,8 @@ impl Menu {
                 .unwrap_or(b)
         });
         Self {
+            staged: prefs.clone(),
+            pick_donor: false,
             prefs,
             data,
             open: false,
@@ -360,6 +375,23 @@ impl Menu {
                 ("Restart game".into(), String::new()),
                 ("Save backups".into(), String::new()),
                 ("Quit game".into(), String::new()),
+                ("Languages".into(), p.ui_locale.clone()),
+            ],
+            Page::Languages => vec![
+                (
+                    "Japanese donor".into(),
+                    self.staged
+                        .jp_donor
+                        .as_ref()
+                        .and_then(|p| p.file_name())
+                        .map(|s| s.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| "Choose file".into()),
+                ),
+                ("Voice".into(), self.staged.voice_locale.clone()),
+                ("Movies".into(), self.staged.movie_policy.clone()),
+                ("Game text".into(), self.staged.text_locale.clone()),
+                ("PC interface".into(), self.staged.ui_locale.clone()),
+                ("Apply and restart".into(), String::new()),
             ],
             Page::Keys | Page::Buttons => (0..self.binding_count())
                 .map(|i| {
@@ -512,6 +544,7 @@ impl Menu {
                     self.row = self.selected - self.offset + 1;
                 } else {
                     self.row = match self.page {
+                        Page::Languages => 12,
                         Page::Keys => 6,
                         Page::Buttons => 7,
                         Page::Mods => 8,
@@ -548,8 +581,8 @@ impl Menu {
                                 .into();
                         }
                         5 => p.interpolation = !p.interpolation,
-                        6..=11 if d == Accept => {
-                            if matches!(self.row, 8..=10) && self.replaying {
+                        6..=12 if d == Accept => {
+                            if matches!(self.row, 8..=10 | 12) && self.replaying {
                                 self.notice = "Unavailable during replay".into();
                                 return false;
                             }
@@ -564,7 +597,11 @@ impl Menu {
                                 Page::Restart,
                                 Page::Backups,
                                 Page::Quit,
+                                Page::Languages,
                             ][self.row - 6];
+                            if self.page == Page::Languages {
+                                self.staged = self.prefs.clone();
+                            }
                             self.row = 0;
                             if self.page == Page::Mods {
                                 self.mods.reset();
@@ -578,6 +615,39 @@ impl Menu {
                     if (1..=5).contains(&self.row) {
                         self.dirty = true;
                     }
+                }
+                Page::Languages => {
+                    if self.replaying || self.busy {
+                        self.notice = "Unavailable during file access or replay".into();
+                        return false;
+                    }
+                    let (field, choices): (&mut String, &[&str]) = match self.row {
+                        0 => {
+                            self.pick_donor = d == Accept;
+                            return false;
+                        }
+                        1 => (&mut self.staged.voice_locale, &["en", "ja"]),
+                        2 => (&mut self.staged.movie_policy, &["auto", "en", "ja"]),
+                        3 => (
+                            &mut self.staged.text_locale,
+                            &["en", "ja", "zh-Hans", "ko", "fr", "de", "es", "it"],
+                        ),
+                        4 => (&mut self.staged.ui_locale, &["en", "ja", "zh-Hans"]),
+                        5 if d == Accept => {
+                            if let Err(e) = self.staged.write(&self.data) {
+                                self.notice = e.to_string();
+                                return false;
+                            }
+                            self.prefs = self.staged.clone();
+                            self.dirty = false;
+                            self.restart = Some(Restart::Game);
+                            return true;
+                        }
+                        _ => return false,
+                    };
+                    let i = choices.iter().position(|v| v == field).unwrap_or(0);
+                    *field = choices[(i as i32 + delta).rem_euclid(choices.len() as i32) as usize]
+                        .into();
                 }
                 Page::ModFailure if d == Accept => match self.row {
                     0 if self.mods.editable() => {
@@ -880,19 +950,24 @@ pub fn select_game() -> Result<Option<PathBuf>> {
     let sdl = sdl3::init()?;
     let _video = sdl.video()?;
     let mut events = sdl.event_pump()?;
-    picker(&mut events, None)
+    picker(&mut events, None, false)
 }
 pub fn picker(
     events: &mut sdl3::EventPump,
     window: Option<&sdl3::video::Window>,
+    donor: bool,
 ) -> Result<Option<PathBuf>> {
     use sdl3::dialog::{show_open_file_dialog, DialogError, DialogFileFilter};
     let (tx, rx) = std::sync::mpsc::channel();
     show_open_file_dialog(
         &[
             DialogFileFilter {
-                name: "SMT IV Apocalypse (USA v2)",
-                pattern: "3ds;cci",
+                name: if donor {
+                    "Japanese donor"
+                } else {
+                    "SMT IV Apocalypse (USA v2)"
+                },
+                pattern: if donor { "cia;3ds;cci" } else { "3ds;cci" },
             },
             DialogFileFilter {
                 name: "All files",
@@ -921,4 +996,28 @@ pub fn picker(
             Err(_) => {}
         }
     }
+}
+
+#[test]
+fn languages_are_staged_and_require_idle_restart() {
+    use Direction::*;
+    let dir = tempfile::tempdir().unwrap();
+    let mut menu = Menu::new(Preferences::default(), dir.path().into());
+    menu.toggle();
+    menu.row = 12;
+    menu.replaying = true;
+    assert!(!menu.action(Accept));
+    assert_eq!(menu.page, Page::Main);
+    menu.replaying = false;
+    menu.action(Accept);
+    menu.row = 1;
+    menu.action(Right);
+    assert_eq!(menu.prefs.voice_locale, "en");
+    menu.row = 5;
+    menu.busy = true;
+    assert!(!menu.action(Accept));
+    menu.busy = false;
+    assert!(menu.action(Accept));
+    assert_eq!(menu.restart, Some(Restart::Game));
+    assert_eq!(Preferences::load(dir.path()).unwrap().voice_locale, "ja");
 }

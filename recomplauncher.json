@@ -10,9 +10,11 @@
       "help": "The game checks its code revision before opening save data.",
       "formats": [{"type":"file","extensions":["3ds","cci"]}],
       "check": {"ids":["000400000019A200"]}
-    }
+    },
+    {"id":"jp-donor","optional":true,"label":"Japanese base game for voices or text (optional)",
+     "formats":[{"type":"file","extensions":["cia","3ds","cci"]}],"check":{"ids":["0004000000166B00"]}}
   ],
-  "start": {"program":["smt4a.exe","smt4a","SMT4A-x86_64.AppImage","SMT4A.app"],"args":["--game","{input:game}"]},
+  "start": {"program":["smt4a.exe","smt4a","SMT4A-x86_64.AppImage","SMT4A.app"],"args":["--game","{input:game}","--jp-donor={input:jp-donor}"]},
   "saves": ["{data}/user"],
   "folders": {
     "saves": [{"path":"{data}/user"}],

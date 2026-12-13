@@ -22,18 +22,44 @@ fn encode(s: &str) -> Result<Vec<u8>> {
     Ok(bytes.into_owned())
 }
 
+// The count excludes vacant IDs. Scanning count consecutive slots leaves
+// stale offsets after the first hole (e.g. map/m037 has 33 live IDs in 65 slots).
+pub(super) fn directory(src: &[u8]) -> Result<(usize, usize)> {
+    if src.len() < 32 || &src[4..8] != b"MSG2" {
+        return Err("Missing MSG2 header".into());
+    }
+    let head = word(src, 20) as usize;
+    let mut remaining = word(src, 16);
+    let mut p = head;
+    let mut first = src.len();
+    let mut cursor = 0;
+    if head < 32 || head > first {
+        return Err("Invalid MSG2 directory".into());
+    }
+    while remaining > 0 {
+        if p + 16 > first {
+            return Err("Missing MSG2 entries".into());
+        }
+        let size = word(src, p + 4) as usize;
+        if size != 0 {
+            let pos = word(src, p + 8) as usize;
+            if pos < p + 16 || pos < cursor || pos + size > src.len() || size % 2 != 0 {
+                return Err("Invalid MSG2 span".into());
+            }
+            first = first.min(pos);
+            cursor = pos + size;
+            remaining -= 1;
+        }
+        p += 16;
+    }
+    Ok((head, p))
+}
+
 pub fn patch(src: &[u8], id: u32, from: &str, to: &str) -> Result<Vec<u8>> {
     let needle = encode(from)?;
     let replacement = encode(to)?;
-    if src.len() < 32 || src.get(4..8) != Some(b"MSG2") {
-        return Err("Missing MSG2 header".into());
-    }
-    let n = word(src, 16) as usize;
-    let head = word(src, 20) as usize;
-    let end = head + n * 16;
-    if head < 32 || end > src.len() {
-        return Err("Invalid message directory".into());
-    }
+    let (head, end) = directory(src)?;
+    let n = (end - head) / 16;
     let mut out = src[..end].to_vec();
     let mut cursor = end;
     let mut done = false;
@@ -80,7 +106,11 @@ pub fn patch(src: &[u8], id: u32, from: &str, to: &str) -> Result<Vec<u8>> {
         return Err(format!("Missing message id {id}").into());
     }
     out.extend_from_slice(&src[cursor..]);
-    let size = u32::try_from(out.len())?;
+    let size = u32::try_from(
+        (out.len() + word(src, 12) as usize)
+            .checked_sub(src.len())
+            .ok_or("Invalid MSG2 size")?,
+    )?;
     out[12..16].copy_from_slice(&size.to_le_bytes());
     Ok(out)
 }

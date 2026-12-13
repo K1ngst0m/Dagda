@@ -3,8 +3,23 @@ use sha2::{Digest, Sha256};
 use std::{path::Path, time::Instant};
 use zakuro_core::{loader, mods, recompiled::Library, Config, System};
 
-pub const TITLE: u64 = 0x0004_0000_0019_A200;
-pub const CODE_SHA: &str = "0b5338c4eace771ae809a06977a785ea4e00fd41c63e58d3f05fa6a255561bbe";
+pub struct Revision {
+    pub id: u64,
+    pub code: &'static str,
+    pub product: &'static str,
+}
+pub const JP: Revision = Revision {
+    id: 0x0004_0000_0016_6B00,
+    product: "CTR-P-BG4J",
+    code: "e2368c13f2a5da5a7223d264f5f586d2e9ab922e4b4ff97a3e9723e1acf3c5d0",
+};
+pub const BASE: Revision = Revision {
+    id: 0x0004_0000_0019_A200,
+    product: "CTR-P-BG4E",
+    code: "0b5338c4eace771ae809a06977a785ea4e00fd41c63e58d3f05fa6a255561bbe",
+};
+pub const TITLE: u64 = BASE.id;
+pub const CODE_SHA: &str = BASE.code;
 const _: () = assert!(recomp_abi::ABI == 8);
 const ENTRIES: &str = include_str!("../profiles/usa-v2.entries");
 
@@ -19,6 +34,9 @@ fn entries() -> Vec<u32> {
 /// the executable contains is a list of additional function start addresses.
 pub fn verify(path: &Path) -> Result<()> {
     let title = zakuro_fs::Title::load(path)?;
+    if title.program_id() == JP.id {
+        return Err("Use the Japanese game with --jp-donor and the USA v2 game with --game".into());
+    }
     if title.program_id() != TITLE {
         return Err(format!(
             "Expected SMT IV Apocalypse USA ({TITLE:016X}), got {:016X}",
@@ -56,6 +74,7 @@ pub fn boot(
         path,
         Config {
             data_dir: Some(data.to_owned()),
+            donor: active.donor.clone(),
             mod_data_dir: mod_root.clone(),
             clock,
             resolution: options.resolution,

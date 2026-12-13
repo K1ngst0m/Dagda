@@ -3,6 +3,8 @@
 mod archive;
 pub(crate) mod charset;
 mod code;
+mod donor;
+mod japanese;
 pub mod logic;
 mod message;
 mod model;
@@ -67,6 +69,7 @@ struct Message {
 
 #[derive(Default)]
 pub struct Active {
+    pub donor: Option<std::sync::Arc<zakuro_fs::layered::Donor>>,
     temp: Option<TempDir>,
     pub ui: BTreeMap<String, String>,
     pub logic: logic::Rules,
@@ -99,7 +102,8 @@ fn local(root: &Path, path: &str) -> Result<Vec<u8>> {
 }
 fn claim(owners: &mut BTreeMap<String, String>, key: String, m: &Manifest) -> Result<()> {
     if let Some(prev) = owners.insert(key.clone(), m.id.clone()) {
-        if !m.overrides.contains(&prev)
+        if prev.starts_with('@')
+            || !m.overrides.contains(&prev)
             || matches!(
                 key.as_str(),
                 "battle_reward" | "battle_experience" | "skill_cost"
@@ -148,7 +152,13 @@ impl Active {
         let mut result = Self::default();
         let default = options.data.join("profile.toml");
         let path = options.profile.as_ref().unwrap_or(&default);
-        if !options.safe_mode && trial.is_none() && options.profile.is_none() && !path.exists() {
+        let localized = donor::enabled(&options.prefs);
+        if !localized
+            && !options.safe_mode
+            && trial.is_none()
+            && options.profile.is_none()
+            && !path.exists()
+        {
             return Ok(result);
         }
         let temp = tempfile::Builder::new().prefix("smt4a-").tempdir()?;
@@ -158,19 +168,28 @@ impl Active {
             println!("Ignoring all content overrides");
             return Ok(result);
         }
-        let profile = fs::read_to_string(path)
-            .map_err(|e| format!("Cannot read {} ({e})", path.display()))?;
+        let built_in = localized && options.profile.is_none() && !path.exists();
+        let profile = if built_in {
+            "packages = []".to_owned()
+        } else {
+            fs::read_to_string(path).map_err(|e| format!("Cannot read {} ({e})", path.display()))?
+        };
         let mut plan: Profile = toml::from_str(&profile)?;
-        result.selection = Selection::read(&options.data, path, &plan.packages)?;
+        if !built_in {
+            result.selection = Selection::read(&options.data, path, &plan.packages)?;
+        }
         if let Some(proposed) = trial {
             proposed.check(&result.selection)?;
         }
         trial.unwrap_or(&result.selection).filter(&mut plan);
-        let root = path
-            .canonicalize()?
-            .parent()
-            .ok_or("Invalid profile path")?
-            .to_owned();
+        let root = if built_in {
+            options.data.clone()
+        } else {
+            path.canonicalize()?
+                .parent()
+                .ok_or("Invalid profile path")?
+                .to_owned()
+        };
         let title = Title::load(&options.game)?;
         let mut digest = Sha256::new();
         let mut active = BTreeSet::new();
@@ -183,6 +202,15 @@ impl Active {
         digest.update(CODE_SHA);
         digest.update(recomp_abi::ABI.to_le_bytes());
         digest.update(profile.as_bytes());
+        if localized {
+            result.donor = Some(std::sync::Arc::new(donor::mount(
+                &options.prefs,
+                &title,
+                &mut owners,
+                &mut digest,
+                &mut content,
+            )?));
+        }
         for id in &plan.packages {
             if id.is_empty()
                 || !id

@@ -42,6 +42,8 @@ use zakuro_core::{replay::Replay, FrameOutcome};
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const HELP: &str = "smt4a --game <USA v2 .3ds or .cci> [--data <directory>] [--resolution 1..4]
     [--aspect 5:3|16:9|21:9|16:10] [--no-interpolation] [--fullscreen] [--headless --frames N] [--console] [--trace] [--replay inputs.txt | --raw-replay inputs.txt] [--dump 100,200] [--clock milliseconds]
+    [--jp-donor FILE] [--voice-locale en|ja] [--movie-policy auto|en|ja]
+    [--text-locale LOCALE] [--ui-locale en|ja|zh-Hans]
     [--profile profile.toml | --safe-mode]
     --backup | --list-backups | --restore <id>    Manage saves under --data
     --verify   Check title and code revision without opening saves";
@@ -83,6 +85,8 @@ fn default_data() -> PathBuf {
 }
 impl Options {
     fn parse() -> Result<Self> {
+        let mut donor = None;
+        let mut languages = std::collections::BTreeMap::new();
         let mut manage = None;
         let mut game = None;
         let mut data = None;
@@ -115,6 +119,14 @@ impl Options {
                 }
                 "--backup" | "--list-backups" => manage = Some(name.into_owned()),
                 "--restore" => manage = Some(value()?.to_string_lossy().to_string()),
+                "--jp-donor" => donor = Some(PathBuf::from(value()?)),
+                s if s.starts_with("--jp-donor=") => donor = Some(PathBuf::from(&s[11..])),
+                "--voice-locale" | "--movie-policy" | "--text-locale" | "--ui-locale" => {
+                    languages.insert(
+                        name.to_string(),
+                        value()?.into_string().map_err(|_| "Invalid locale")?,
+                    );
+                }
                 "--game" => game = Some(PathBuf::from(value()?)),
                 "--data" => data = Some(PathBuf::from(value()?)),
                 "--fullscreen" => fullscreen = true,
@@ -175,6 +187,26 @@ impl Options {
         } else {
             preferences::Preferences::load(&data)?
         };
+        if !safe_mode {
+            if let Some(p) = donor.filter(|p| !p.as_os_str().is_empty()) {
+                prefs.jp_donor = Some(std::path::absolute(p)?);
+            }
+            for (key, dest) in [
+                ("--voice-locale", &mut prefs.voice_locale),
+                ("--movie-policy", &mut prefs.movie_policy),
+                ("--text-locale", &mut prefs.text_locale),
+                ("--ui-locale", &mut prefs.ui_locale),
+            ] {
+                if let Some(v) = languages.remove(key) {
+                    *dest = v;
+                }
+            }
+            if !matches!(prefs.voice_locale.as_str(), "en" | "ja")
+                || !matches!(prefs.movie_policy.as_str(), "ja" | "en" | "auto")
+            {
+                return Err("Invalid voice or movie language".into());
+            }
+        }
         let mut remember_game = false;
         let game = if let Some(path) = game {
             engine::verify(&path)?;
@@ -312,6 +344,13 @@ fn play(options: &mut Options) -> Result<Option<(preferences::Restart, preferenc
     if !options.dump.is_empty() {
         fs::create_dir_all(&capture)?
     }
+    let mut audio_trace = if options.trace {
+        Some(std::io::BufWriter::new(fs::File::create(
+            options.data.join("audio.tsv"),
+        )?))
+    } else {
+        None
+    };
     let mut observer = game::Game::default();
     let mut film = film::Film::default();
     let mut nav = controls::Navigation::default();
@@ -502,6 +541,23 @@ fn play(options: &mut Options) -> Result<Option<(preferences::Restart, preferenc
             }
         }
         let samples = system.take_audio();
+        if let Some(out) = audio_trace.as_mut() {
+            use sha2::{Digest, Sha256};
+            use std::io::Write;
+            let mut sum = 0u64;
+            let mut hash = Sha256::new();
+            for s in samples.iter().flatten() {
+                hash.update(s.to_le_bytes());
+                sum += i64::from(*s).pow(2) as u64;
+            }
+            writeln!(
+                out,
+                "{frame}\t{}\t{}\t{sum}\t{:x}",
+                film::playing(&system.memory) as u8,
+                samples.len(),
+                hash.finalize()
+            )?;
+        }
         let dump = options.dump.contains(&frame);
         #[cfg(debug_assertions)]
         if dump && options.trace {

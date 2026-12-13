@@ -415,6 +415,15 @@ impl Desktop {
             if self.menu.action(d) {
                 return Ok(true);
             }
+            if std::mem::take(&mut self.menu.pick_donor) {
+                match crate::preferences::picker(&mut self.events, Some(self.canvas.window()), true)
+                {
+                    Ok(Some(path)) => self.menu.staged.jp_donor = Some(path),
+                    Ok(None) => {}
+                    Err(e) => self.menu.notice = e.to_string(),
+                }
+                self.menu.touch();
+            }
             if old != self.menu.prefs.fullscreen {
                 self.canvas.window_mut().set_fullscreen(!old)?;
             }
@@ -438,7 +447,7 @@ impl Desktop {
         self.typed.clear();
     }
     pub fn choose_game(&mut self) -> Result<Option<std::path::PathBuf>> {
-        let path = crate::preferences::picker(&mut self.events, Some(self.canvas.window()))?;
+        let path = crate::preferences::picker(&mut self.events, Some(self.canvas.window()), false)?;
         if let Some(game) = path.as_ref() {
             crate::engine::verify(game)?;
         }

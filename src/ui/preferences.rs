@@ -17,6 +17,7 @@ impl Ui {
         let height = layout.per_column as i32 * h;
         let split = layout.columns == 2;
         let title = match m.page {
+            Tab::Languages => "Languages",
             Tab::Main => "PC settings",
             Tab::Keys => "Keyboard",
             Tab::Buttons => "Controller",
@@ -257,7 +258,7 @@ impl Ui {
             "Select a date to restore all saved slots and extra data."
         } else if m.page == Tab::Restore {
             "Unsaved progress will be lost. Current files will be backed up."
-        } else if matches!(m.page, Tab::Quit | Tab::Restart) {
+        } else if matches!(m.page, Tab::Quit | Tab::Restart | Tab::Languages) {
             "Unsaved progress will be lost."
         } else {
             "Enter   Select        Esc   Back        F1   Resume"
