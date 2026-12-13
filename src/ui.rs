@@ -212,6 +212,9 @@ impl Ui {
         }
     }
     fn footer(&mut self, back: bool, can: bool) {
+        self.command_strip(back.then_some("Back"), can);
+    }
+    fn command_strip(&mut self, back: Option<&str>, can: bool) {
         self.art(
             "panel",
             [0, 10, 410, 108],
@@ -220,8 +223,8 @@ impl Ui {
             0.95,
         );
         use zakuro_core::services::hid::PadState as Pad;
-        if back {
-            self.hint(877, 682, 155, Pad::B, "Back", true);
+        if let Some(label) = back {
+            self.hint(877, 682, 155, Pad::B, label, true);
         }
         self.hint(1050, 682, 180, Pad::A, "OK", can);
     }

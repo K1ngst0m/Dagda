@@ -51,7 +51,10 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
     } else if view.page == Page::List && crate::fusion::search_page(view.mode) {
         (39, 106, 433, 39)
     } else if view.page == Page::List && view.mode == crate::inventory::TERMINAL {
-        (883, 161, 350, 42)
+        // Leave two lines of help above the command strip even when
+        // the destination window reaches ten rows.
+        let top = (518 - i32::from(view.count) * 42).min(161);
+        (883, top, 350, 42)
     } else if view.page == Page::List && view.mode == crate::results::REPLACE {
         (817, 134, 420, 33)
     } else if view.page == Page::List && crate::database::is_page(view.mode) {
@@ -749,6 +752,25 @@ mod tests {
         let mut input = InputState::default();
         nav.apply(&game, &mut input, 1);
         assert_eq!(input.buttons, Pad::A);
+    }
+    #[test]
+    fn long_terminal_lists_keep_help_clear_of_the_command_strip() {
+        for count in 1..=10 {
+            let v = View {
+                page: Page::List,
+                mode: crate::inventory::TERMINAL,
+                count,
+                ready: true,
+                ..View::default()
+            };
+            let (_, y, _, h) = geometry(v);
+            let end = y + i32::from(count) * h;
+            assert!(y - 61 >= 0 && end + 22 + 79 < 627);
+            assert!(
+                matches!(hit_test(v, (968., (end - 10) as f32)),Some(Intent::Row(row)) if row+1 == count)
+            );
+            assert!(hit_test(v, (968., (end + 31) as f32)).is_none());
+        }
     }
     #[test]
     fn terminal_clicks_follow_visible_rows_and_require_a_second_click_to_travel() {

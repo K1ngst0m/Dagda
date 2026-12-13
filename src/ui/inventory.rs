@@ -244,7 +244,7 @@ impl Ui {
                 );
             }
             self.floating_help(x - 10, y + height + 22, w + 20, &list.help);
-            self.footer(true, list.ready);
+            self.command_strip(Some("Exit"), list.ready);
             return;
         }
         if (crate::shop::APPRAISE..=139).contains(&list.mode) {
