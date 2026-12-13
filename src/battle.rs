@@ -167,6 +167,24 @@ pub fn unit(m: &Memory, root: u32, index: i16) -> Option<Unit> {
     })
 }
 
+// A horde is a single enemy. Its battle controller supplies five face atlas
+// indices in display order, including repeats, independently of the field model.
+fn horde_icons(record: &[u8; 20]) -> Option<[u16; 5]> {
+    if word(record, 0) == 0 {
+        return None;
+    }
+    let icons = std::array::from_fn(|i| half(record, 8 + 2 * i));
+    icons.iter().all(|&id| id < 640).then_some(icons)
+}
+
+fn horde(m: &Memory, id: u16) -> Option<[u16; 5]> {
+    if m.plain_read32(demon_record(m, id)?)? >> 16 != 0x37 {
+        return None;
+    }
+    let battle = m.plain_read32(0x573920)?;
+    horde_icons(&words(m, battle.checked_add(0x1ec0)?)?)
+}
+
 #[derive(Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Battle {
     pub mode: u8,
@@ -190,6 +208,8 @@ pub struct Battle {
     pub skill_icon: Option<u8>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub targets: Vec<Option<u16>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub horde: Option<[u16; 5]>,
     pub offset: u16,
     pub total: u16,
 }
@@ -483,6 +503,9 @@ impl Battle {
                         }
                         let id = half(&e, 0);
                         if mode == 19 {
+                            if count == 1 {
+                                b.horde = horde(m, id);
+                            }
                             b.targets.push(portrait_key(m, id));
                         }
                         b.rows
@@ -519,6 +542,20 @@ impl Battle {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn horde_faces_keep_the_battle_order_and_repeated_members() {
+        let mut record = [0u8; 20];
+        assert!(super::horde_icons(&record).is_none());
+        record[0] = 15;
+        let faces = [234u16, 391, 223, 234, 391];
+        for (i, face) in faces.iter().enumerate() {
+            record[8 + 2 * i..10 + 2 * i].copy_from_slice(&face.to_le_bytes());
+        }
+        assert_eq!(super::horde_icons(&record), Some(faces));
+        record[16..18].copy_from_slice(&640u16.to_le_bytes());
+        assert!(super::horde_icons(&record).is_none());
+    }
+
     #[test]
     fn healing_tracks_the_target_slot_and_leaves_the_turn_order_alone() {
         let mut b = super::Battle {

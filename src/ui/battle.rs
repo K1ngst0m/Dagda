@@ -389,6 +389,30 @@ impl Ui {
             self.price_mp(right, center, cost, blocked, on);
         }
     }
+    fn horde_target(&mut self, faces: [u16; 5], x: i32, y: i32) {
+        let glow = (84. * self.motion.pulse()) as u8;
+        for (i, face) in faces.into_iter().enumerate() {
+            let id = i32::from(face);
+            let sheet = if id < 512 { "faces" } else { "faces2" };
+            let left = x + 61 * i as i32;
+            self.art(
+                sheet,
+                [id % 16 * 32, (id % 512) / 16 * 16, 32, 16],
+                [left, y, 60, 30],
+                0xffffff,
+                1.,
+            );
+            self.shade(left + 4, y + 4, 52, 22, 0x87eaff, glow);
+        }
+        self.art(
+            "war",
+            [44, 92, 30, 12],
+            [x + 315, y + 1, 70, 28],
+            0xff5214,
+            1.,
+        );
+    }
+
     pub(super) fn battle(&mut self, game: &Game, hover: Option<u8>) {
         let Some(b) = game.battle.as_ref() else {
             return;
@@ -500,7 +524,14 @@ impl Ui {
                     self.metal_row(left, t, w - 2, h);
                 }
                 let inset = if w >= 150 { 11 } else { 4 };
-                if let Some(id) = pic {
+                let horde = b.horde.filter(|_| {
+                    w >= 600
+                        && self.art.sheets.contains_key("faces")
+                        && self.art.sheets.contains_key("faces2")
+                });
+                if let Some(faces) = horde {
+                    self.horde_target(faces, left + inset, t + (h - 30) / 2);
+                } else if let Some(id) = pic {
                     let size = (if current { 42 } else { 36 }).min(w - inset - 4);
                     self.face(
                         id,
@@ -510,7 +541,13 @@ impl Ui {
                     );
                 }
                 if w >= 150 {
-                    let pad = if pic.is_some() { inset + 46 } else { inset };
+                    let pad = if horde.is_some() {
+                        inset + 404
+                    } else if pic.is_some() {
+                        inset + 46
+                    } else {
+                        inset
+                    };
                     self.label(
                         left + pad,
                         t + 32,

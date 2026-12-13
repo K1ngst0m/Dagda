@@ -84,6 +84,8 @@ impl Art {
             ("selection", "messagewindow/m_window001"),
             ("result", "levelupresult/result001"),
             ("war", "battlelow/battle_low001"),
+            ("faces", "faceiconall/faceiconall"),
+            ("faces2", "faceiconall/faceiconall_002"),
             ("help", "buttonhelp/button_help"),
             ("edge", "common/dejigara"),
             ("map", "icon/automap_icon3"),
