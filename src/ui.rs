@@ -469,7 +469,7 @@ impl Ui {
             220,
         );
     }
-    fn group_overview(&mut self, game: &Game) {
+    fn unit_overview(&mut self, game: &Game) {
         self.metal_row(604, 171, 645, 38);
         self.label(618, 199, 25., LIGHT, true, "Party", 145);
         if let Some(u) = game
@@ -483,17 +483,28 @@ impl Ui {
         for i in 0..game.view.count.min(28) as usize {
             let (x, y, w, h) = crate::controls::compact_slot(i);
             self.metal_row(x, y, w, h);
+            let group = game.view.group_targets;
+            let current = if group == 0 {
+                i == game.view.row as usize
+            } else {
+                group & (1 << i) != 0
+            };
+            if current || game.unit_source == Some(i) {
+                self.shade(x + 2, y + 2, w - 4, h - 4, 0x02cfee, 88);
+                self.outline(x, y, w, h, 2, if current { LIGHT } else { AQUA });
+            }
             let Some(Some(u)) = game.roster.get(i) else {
+                self.center(x, y + 28, w, 20., MUTED, "Empty");
                 continue;
             };
             self.bust(u.portrait, x + 2, y + 2, h - 4);
-            if game.view.group_targets & (1 << i) == 0 {
+            if i >= 4 && game.roster.iter().take(4).flatten().any(|a| a.id == u.id) {
                 self.shade(x, y, w, h, 0x07111a, 171);
                 self.center(x + 40, y + 30, w - 40, 23., LIGHT, "Party");
             } else {
-                self.shade(x + 2, y + 2, w - 4, h - 4, 0x02cfee, 88);
-                self.outline(x, y, w, h, 2, 0x56edff);
-                self.label(x + 44, y + 28, 20., LIGHT, true, &u.name, w - 49);
+                self.condition(u, x + 13, y + 16);
+                let color = if u.hp == 0 { 0xff554d } else { LIGHT };
+                self.label(x + 44, y + 28, 20., color, true, &u.name, w - 49);
                 self.shade(x, y, w, h, 0x31f6ff, self.motion.recovery(u.id));
             }
         }
@@ -531,10 +542,10 @@ impl Ui {
         } else {
             0
         };
-        if targeting && game.view.group_zoom {
-            self.group_overview(game);
+        if targeting && game.view.unit_zoom {
+            self.unit_overview(game);
         }
-        let special = game.view.group_zoom || (!targeting && self.camp_contents(c));
+        let special = game.view.unit_zoom || (!targeting && self.camp_contents(c));
         for i in 0..if special { 0 } else { 12 } {
             let index = if i < 4 { i } else { i + first };
             let Some(slot) = game
@@ -631,7 +642,7 @@ impl Ui {
                         left + 43,
                         top + 24,
                         21.,
-                        LIGHT,
+                        if u.hp == 0 { 0xff554d } else { LIGHT },
                         true,
                         &u.name,
                         112 - status_width,
@@ -661,10 +672,10 @@ impl Ui {
                         if current { LIGHT } else { 0x49e5ff },
                     );
                     self.outline(left + 3, top + 3, 153, 74, 1, 0x0bdcff);
-                    if group != 0 {
-                        if let Some(u) = slot {
-                            self.shade(left, top, 159, 80, 0x31f6ff, self.motion.recovery(u.id));
-                        }
+                }
+                if matches!(game.view.mode, 2 | 3) {
+                    if let Some(u) = slot {
+                        self.shade(left, top, 159, 80, 0x31f6ff, self.motion.recovery(u.id));
                     }
                 }
                 continue;

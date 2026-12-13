@@ -541,12 +541,15 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
                     crate::fusion::SHORTCUTS[(x as usize - l as usize) / w as usize].0,
                 ));
             }
-        } else if view.group_zoom {
+        } else if view.unit_zoom {
             for i in 0..view.count.min(28) {
                 let (l, t, w, h) = compact_slot(i as usize);
                 if (l as f32..(l + w) as f32).contains(&x)
                     && (t as f32..(t + h) as f32).contains(&y)
                 {
+                    if view.group_targets == 0 {
+                        return Some(Intent::Row(i));
+                    }
                     return (view.group_targets & (1 << i) != 0).then_some(Intent::Confirm);
                 }
             }
@@ -782,6 +785,25 @@ impl Navigation {
 mod tests {
     use super::*;
     #[test]
+    fn zoomed_single_targeting_retains_the_absolute_cursor() {
+        let v = View {
+            page: Page::Units,
+            mode: 2,
+            count: 28,
+            unit_zoom: true,
+            row: 13,
+            ready: true,
+            ..View::default()
+        };
+        for i in 0..28 {
+            let (x, y, w, h) = compact_slot(i);
+            assert!(
+                matches!(hit_test(v, ((x+w/2) as f32,(y+h/2) as f32)),Some(Intent::Row(row)) if row as usize == i)
+            );
+            assert!(hit_test(v, ((x + w) as f32, y as f32)).is_none());
+        }
+    }
+    #[test]
     fn group_cast_selects_the_whole_grid_without_cursor_navigation() {
         let unit = |id| {
             Some(crate::battle::Unit {
@@ -822,7 +844,7 @@ mod tests {
         nav.apply(&g, &mut input, 11);
         assert_eq!(input.buttons, Pad::A);
         let before = g.view;
-        g.view.group_zoom = true;
+        g.view.unit_zoom = true;
         assert!(!nav.command(&g, before, click, 25));
         assert!(hit_test(g.view, (635., 290.)).is_none());
         assert!(matches!(

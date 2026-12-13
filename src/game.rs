@@ -74,7 +74,7 @@ pub struct View {
     pub partner_level: bool,
     pub partner_line: bool,
     pub group_targets: u32,
-    pub group_zoom: bool,
+    pub unit_zoom: bool,
     pub price_visible: bool,
     pub skill_change: bool,
     pub ready: bool,
@@ -354,7 +354,19 @@ impl Game {
             }
             if next.page == Page::Camp {
                 let selection = camp.as_ref().and_then(|c| c.fusion.as_ref());
-                if selection.is_some_and(|s| s.message) {
+                let field = matches!(next.mode, 2 | 3)
+                    .then(|| crate::menu::field_panel(mem))
+                    .flatten();
+                if let Some(panel) = field {
+                    next.page = Page::Units;
+                    next.count = panel.count;
+                    next.row = panel.row;
+                    next.ready = panel.ready;
+                    if panel.group {
+                        next.group_targets = crate::menu::group_slots(&self.roster);
+                    }
+                    next.unit_zoom = panel.zoom || panel.group && panel.count > 12;
+                } else if selection.is_some_and(|s| s.message) {
                     // The failed attempt leaves the rows drawn underneath,
                     // but Mido now owns input, including auto and next.
                     next.page = Page::Hidden;
@@ -366,16 +378,6 @@ impl Game {
                     next.row = row;
                     next.count = count;
                     next.ready = true;
-                }
-            }
-            if next.page == Page::Camp && matches!(next.mode, 2 | 3) {
-                if let Some((count, zoom, ready)) = crate::menu::group_panel(mem) {
-                    next.page = Page::Units;
-                    next.count = count;
-                    next.row = 0;
-                    next.ready = ready;
-                    next.group_targets = crate::menu::group_slots(&self.roster);
-                    next.group_zoom = zoom || count > 12;
                 }
             }
             changed |= self.camp != camp;
@@ -419,7 +421,7 @@ impl Game {
                 };
                 self.install_list(Some(list), &mut next, &mut changed);
                 next.group_targets = 0;
-                next.group_zoom = false;
+                next.unit_zoom = false;
             }
         }
         let source = if next.page == Page::Units && matches!(next.mode, 2 | 4 | 26) {

@@ -415,7 +415,7 @@ pub fn source_slot(m: &Memory, mode: u8) -> Option<usize> {
         // The grid is already targeting on first entry (0). State 21
         // is the return from a cast with another target available.
         // Group casts keep the same source across repeat uses (22).
-        (2, 8, 0 | 21) | (2, 10, 0 | 22) | (2, 22, 10) => {
+        (2, 8, 0 | 21) | (2, 21, 8) | (2, 10, 0 | 22) | (2, 22, 10) => {
             let caster = half(&a, 0x38);
             if caster == u16::MAX {
                 return Some(0);
@@ -445,19 +445,34 @@ pub fn group_slots(roster: &[Option<crate::battle::Unit>]) -> u32 {
     mask
 }
 
-pub fn group_panel(m: &Memory) -> Option<(u8, bool, bool)> {
+pub struct FieldPanel {
+    pub row: u8,
+    pub count: u8,
+    pub group: bool,
+    pub zoom: bool,
+    pub ready: bool,
+}
+
+pub fn field_panel(m: &Memory) -> Option<FieldPanel> {
     let p = m.plain_read32(0x57f268)?;
     let a = words::<0x44>(m, p)?;
-    // During the 15-tick recovery flash the controller leaves the
-    // target grid visible but does not accept another cast.
-    let ready = match (word(&a, 0x1c), word(&a, 0x20)) {
-        (10, _) => true,
-        (22, 10) => false,
+    // During recovery the previous grid stays visible, without input.
+    let (group, ready) = match (word(&a, 0x1c), word(&a, 0x20)) {
+        (8, _) => (false, true),
+        (10, _) => (true, true),
+        (21, 8) => (false, false),
+        (22, 10) => (true, false),
         _ => return None,
     };
     let zoom = a[0x42] != 0;
-    let (_, count) = grid_cursor(m, p, 8, zoom)?;
-    Some((count, zoom, ready))
+    let (row, count) = grid_cursor(m, p, 8, zoom)?;
+    Some(FieldPanel {
+        row: if group { 0 } else { row },
+        count,
+        group,
+        zoom,
+        ready,
+    })
 }
 
 pub fn panel_cursor(m: &Memory) -> Option<(u8, u8)> {
