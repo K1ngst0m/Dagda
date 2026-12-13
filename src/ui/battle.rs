@@ -518,9 +518,8 @@ impl Ui {
             return;
         }
         if speaking {
-            // Some negotiators lean into the left of the scene. Keep faces
-            // and resource costs within the same top strip as the controls.
-            self.compact_party(b, 22, 7);
+            // Keep portraits and controls on the same side of the dialogue.
+            self.compact_party(b, 22, crate::actions::speech_y(game.view));
             if let Some(item) = b.holding.as_ref().filter(|_| game.view.choice.is_some()) {
                 let start = 22
                     + 125

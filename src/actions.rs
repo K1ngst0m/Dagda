@@ -163,6 +163,17 @@ pub fn speaking(v: View) -> bool {
     v.page == Page::Battle
         && (v.shortcuts & 0x3c00 != 0 || v.choice.is_some() && matches!(v.mode, 15 | 29))
 }
+/// A horde greets the party in speech bubbles across the top of the
+/// battlefield. Its Hide text / FFWD / OK strip differs from the Next
+/// prompt over a boss's caption, even though both use mode 15.
+pub fn speech_y(v: View) -> i32 {
+    const BUBBLES: u16 = (1 << 11) | (1 << 12) | CONFIRM;
+    if v.mode == 15 && v.choice.is_none() && v.shortcuts == BUBBLES {
+        658
+    } else {
+        7
+    }
+}
 pub fn actions(v: View) -> impl Iterator<Item = (i32, i32, Pad, &'static str)> {
     let units = v.page == Page::Units;
     let talking = speaking(v);
@@ -185,7 +196,7 @@ pub fn actions(v: View) -> impl Iterator<Item = (i32, i32, Pad, &'static str)> {
         }
     };
     let y = if talking {
-        7
+        speech_y(v)
     } else if units {
         568
     } else if v.mode == 2 {
@@ -217,6 +228,40 @@ pub fn actions(v: View) -> impl Iterator<Item = (i32, i32, Pad, &'static str)> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn horde_greeting_moves_the_party_and_clicks_below_the_bubbles() {
+        use crate::controls::{hit_test, Intent};
+        use crate::game::{Page, View};
+        use zakuro_core::services::hid::PadState as Pad;
+        let mut v = View {
+            page: Page::Battle,
+            mode: 15,
+            ready: true,
+            shortcuts: 0x1a00,
+            ..Default::default()
+        };
+        let buttons: Vec<_> = super::actions(v).collect();
+        assert_eq!(buttons.len(), 3);
+        assert!(buttons[0].0 > 22 + 5 * 125);
+        for (x, y, key, _) in buttons {
+            assert_eq!(y, super::speech_y(v));
+            assert!(y > 600 && y + 52 < 720);
+            let px = (x + 12) as f32;
+            assert!(hit_test(v, (px, 30.)).is_none());
+            let hit = hit_test(v, (px, (y + 22) as f32));
+            if key == Pad::A {
+                assert!(matches!(hit, Some(Intent::Confirm)));
+            } else {
+                assert!(matches!(hit, Some(Intent::Shortcut(k)) if k == key));
+            }
+        }
+        v.shortcuts = 0x3c00;
+        assert!(super::actions(v).all(|(_, y, _, _)| y == 7));
+        v.shortcuts = 0x1a00;
+        v.choice = Some(0);
+        assert_eq!(super::speech_y(v), 7);
+    }
+
     #[test]
     fn spell_execution_is_not_negotiation() {
         use crate::game::{Page, View};
