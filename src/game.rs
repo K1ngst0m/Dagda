@@ -77,6 +77,7 @@ pub struct View {
     pub unit_zoom: bool,
     pub price_visible: bool,
     pub shop_current: bool,
+    pub item_scroll: bool,
     pub skill_change: bool,
     pub ready: bool,
     pub shortcuts: u16,
@@ -302,6 +303,7 @@ impl Game {
                 next.skill_start = b.skill_start;
                 next.partner_line = b.partner_line;
                 next.count = b.rows.len() as u8;
+                next.item_scroll = b.mode == 10 && usize::from(b.total) > b.rows.len();
                 next.mode = b.mode;
                 next.ready = b.visible() && !b.rows.is_empty();
             }

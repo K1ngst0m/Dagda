@@ -744,10 +744,35 @@ impl Ui {
             12 => crate::i18n::TALK,
             _ => crate::i18n::SKILL,
         };
-        self.panel(x - 9, t - 41, w + 18, h * b.rows.len() as i32 + 47);
-        self.rect(x - 9, t - 41, w + 18, 2, CYAN);
+        let rail = if game.view.item_scroll { 24 } else { 0 };
+        let height = h * b.rows.len() as i32;
+        self.panel(x - 9, t - 41, w + 18 + rail, height + 47);
+        self.rect(x - 9, t - 41, w + 18 + rail, 2, CYAN);
+        if rail > 0 {
+            self.scroll_rail(
+                x + w + 4,
+                t,
+                height,
+                usize::from(b.offset),
+                b.rows.len(),
+                usize::from(b.total),
+            );
+        }
         self.label(x + 10, t - 12, 19., CYAN, true, heading, 115);
-        if b.mode == 6 {
+        if b.mode == 10 {
+            if let Some(Some(unit)) = b.party.get(b.actor as usize) {
+                self.label(x + 120, t - 12, 21., LIGHT, true, &unit.name, w - 219);
+            }
+            let position = b.offset + u16::from(b.row) + 1;
+            self.center(
+                x + w - 95,
+                t - 12,
+                95,
+                21.,
+                AQUA,
+                &format!("{position} / {}", b.total),
+            );
+        } else if b.mode == 6 {
             self.label(
                 x + 151,
                 t - 12,
@@ -783,6 +808,17 @@ impl Ui {
                 left += size + 10;
             }
             let mut right = x + w - 9;
+            if let Some(count) = b.item_counts.get(i) {
+                right -= 68;
+                self.center(
+                    right + 2,
+                    y + h / 2 + 9,
+                    66,
+                    if current { 26. } else { 23. },
+                    LIGHT,
+                    &format!("×{count}"),
+                );
+            }
             if b.targets_party() {
                 if let Some(Some(unit)) = b.party.get(i) {
                     right -= 130;

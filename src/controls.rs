@@ -172,6 +172,8 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
             // Keep the enemy portrait and the stat table visible above
             // the selector. The description ends above the tab buttons.
             (702, 532 - i32::from(view.count) * 36, 446, 36)
+        } else if view.mode == 10 {
+            (871, 615 - h * i32::from(view.count), 348, h)
         } else if view.mode == 19 {
             let count = i32::from(view.count.max(1));
             let width = 620 / count;
@@ -316,6 +318,25 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
         }
         if view.count == 0 {
             return None;
+        }
+        if view.page == Page::Battle && view.mode == 10 && view.choice.is_none() {
+            let (l, t, w, h) = geometry(view);
+            if view.item_scroll && ((l + w) as f32..(l + w + 33) as f32).contains(&x) {
+                let bottom = t + h * i32::from(view.count);
+                if (t as f32..(t + 32) as f32).contains(&y) {
+                    return Some(Intent::Shortcut(Pad::UP));
+                }
+                if ((bottom - 32) as f32..bottom as f32).contains(&y) {
+                    return Some(Intent::Shortcut(Pad::DOWN));
+                }
+            }
+            // The selected plate overlaps its neighbors and extends beyond the grid.
+            let top = t + h * i32::from(view.row);
+            if ((l - 18) as f32..(l + w) as f32).contains(&x)
+                && ((top - 3) as f32..(top + h + 3) as f32).contains(&y)
+            {
+                return Some(Intent::Row(view.row));
+            }
         }
         if view.page == Page::Battle && view.mode == 8 && view.choice.is_none() {
             let (l, t, w, h) = geometry(view);
@@ -1342,6 +1363,42 @@ mod tests {
         assert!(hit_test(v, (980., 255.)).is_none());
         assert!(matches!(hit_test(v, (980., 401.)), Some(Intent::Row(0))));
         assert!(matches!(hit_test(v, (980., 465.)), Some(Intent::Row(1))));
+    }
+    #[test]
+    fn item_rail_wrap_and_raised_row_have_distinct_hit_regions() {
+        let mut v = View {
+            page: Page::Battle,
+            mode: 10,
+            count: 6,
+            row: 5,
+            ready: true,
+            item_scroll: true,
+            shortcuts: 0x227,
+            ..View::default()
+        };
+        let (l, t, w, h) = geometry(v);
+        let hit = |v, x: i32, y: i32| hit_test(v, (x as f32, y as f32));
+        assert!(matches!(
+            hit(v, l + w + 12, t + 6),
+            Some(Intent::Shortcut(Pad::UP))
+        ));
+        assert!(matches!(
+            hit(v, l + w + 12, t + 6 * h - 6),
+            Some(Intent::Shortcut(Pad::DOWN))
+        ));
+        assert!(matches!(
+            hit(v, l - 16, t + 5 * h - 2),
+            Some(Intent::Row(5))
+        ));
+        assert!(matches!(
+            hit(v, l + 12, t + 5 * h - 4),
+            Some(Intent::Row(4))
+        ));
+        v.row = 0;
+        assert!(matches!(hit(v, l + 4, t + h + 2), Some(Intent::Row(0))));
+        assert!(matches!(hit(v, l + 4, t + h + 3), Some(Intent::Row(1))));
+        v.item_scroll = false;
+        assert!(hit(v, l + w + 12, t + 6).is_none());
     }
     #[test]
     fn all_battle_commands_remain_clickable_after_scrolling() {

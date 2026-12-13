@@ -257,6 +257,8 @@ pub struct Battle {
     pub sealed: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub costs: Vec<u32>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub item_counts: Vec<u16>,
     pub skill: Option<String>,
     pub skill_icon: Option<u8>,
     pub skill_rank: i8,
@@ -524,15 +526,21 @@ impl Battle {
                 if total > 124 || start >= total {
                     return None;
                 }
-                b.row = word(g, 0x20) as u8;
+                let visible = word(g, 0x18).min(10).min(total - start);
+                let row = word(g, 0x20);
+                if row >= visible {
+                    return None;
+                }
+                b.row = row as u8;
                 b.offset = start as u16;
                 b.total = total as u16;
-                for i in start..(start + word(g, 0x18).min(10)).min(total) {
+                for i in start..start + visible {
                     let addr = ptr.checked_add(0x3ca8 + i * 2)?;
                     let id = half(&words::<4>(m, addr & !3)?, (addr & 2) as usize);
-                    let row = crate::inventory::item(m, id)?;
-                    b.icons.push(row.icon);
-                    b.rows.push(format!("{}     {}", row.name, row.detail));
+                    let (item, count) = crate::inventory::read_item(m, id, None)?;
+                    b.icons.push(item.icon);
+                    b.item_counts.push(count);
+                    b.rows.push(item.name);
                 }
             }
             12 => {
