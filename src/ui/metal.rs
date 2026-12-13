@@ -1,7 +1,51 @@
 //! Shared list furniture. Keep the corners at native scale while the
 //! centre of the metal work stretches to fit localized text.
 use super::*;
+#[derive(PartialEq, Eq, Hash, Clone, Copy)]
+enum Plate {
+    Panel,
+    Row,
+}
+
+#[derive(Default)]
+pub(super) struct Plates {
+    images: std::collections::HashMap<(Plate, [i32; 4]), Pixmap>,
+    bytes: usize,
+}
 impl Ui {
+    // These two backgrounds start with an opaque fill. Cache only their
+    // interiors, never the shadow, animation, labels or underlying scene.
+    fn plate(&mut self, kind: Plate, x: i32, y: i32, w: i32, h: i32) {
+        // Keep the origin in the key. Bilinear sampling rounds differently
+        // after translation, and a cold draw must match a warm one.
+        let key = (kind, [x, y, w, h]);
+        let visible = x >= 0 && y >= 0 && w > 0 && h > 0 && x + w <= W as i32 && y + h <= H as i32;
+        if visible {
+            if let Some(src) = self.plates.images.get(&key) {
+                for (row, pixels) in src.pixels().chunks_exact(w as usize).enumerate() {
+                    let i = (y as usize + row) * W as usize + x as usize;
+                    self.canvas.pixels_mut()[i..i + w as usize].copy_from_slice(pixels);
+                }
+                return;
+            }
+        }
+        match kind {
+            Plate::Panel => self.paint_panel(x, y, w, h),
+            Plate::Row => self.paint_row(x, y, w, h),
+        }
+        if visible {
+            let rect = tiny_skia::IntRect::from_xywh(x, y, w as u32, h as u32).unwrap();
+            if let Some(image) = self.canvas.clone_rect(rect) {
+                let size = image.data().len();
+                if self.plates.bytes + size > 16 * 1024 * 1024 {
+                    self.plates = Default::default();
+                }
+                self.plates.bytes += size;
+                self.plates.images.insert(key, image);
+            }
+        }
+    }
+
     pub(super) fn outline(&mut self, x: i32, y: i32, w: i32, h: i32, n: i32, color: u32) {
         self.rect(x, y, w, n, color);
         self.rect(x, y + h - n, w, n, color);
@@ -9,7 +53,13 @@ impl Ui {
         self.rect(x + w - n, y + n, n, h - 2 * n, color);
     }
     pub(super) fn backplate(&mut self, x: i32, y: i32, w: i32, h: i32) {
-        self.shade(x - 3, y - 3, w + 6, h + 7, 0x000000, 228);
+        self.shade(x - 3, y - 3, w + 6, 3, 0, 228);
+        self.shade(x - 3, y + h, w + 6, 4, 0, 228);
+        self.shade(x - 3, y, 3, h, 0, 228);
+        self.shade(x + w, y, 3, h, 0, 228);
+        self.plate(Plate::Panel, x, y, w, h);
+    }
+    fn paint_panel(&mut self, x: i32, y: i32, w: i32, h: i32) {
         self.rect(x, y, w, h, 0x111318);
         self.art("panel", [0, 7, 410, 110], [x, y, w, h], 0xe0f4ff, 0.85);
         self.art(
@@ -31,6 +81,9 @@ impl Ui {
         self.rect(x + 1, y + h - 2, w - 2, 1, 0x2e3743);
     }
     pub(super) fn metal_row(&mut self, x: i32, y: i32, w: i32, h: i32) {
+        self.plate(Plate::Row, x, y, w, h);
+    }
+    fn paint_row(&mut self, x: i32, y: i32, w: i32, h: i32) {
         self.rect(x, y, w, h, 0x171a1e);
         self.art(
             "selection",

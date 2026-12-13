@@ -49,6 +49,10 @@ opt-level = 2
 opt-level = 3
 
 
+# Keep the vector blend routines in the same codegen unit as their callers.
+[profile.release.package.tiny-skia]
+codegen-units = 1
+
 [profile.release]
 opt-level = 3
 debug = "line-tables-only"
@@ -85,6 +89,7 @@ tempfile = "3"
 rhai = { version = "1.23", features = ["no_float", "no_module", "only_i64"] }
 
 [profile.dev.package.tiny-skia]
+codegen-units = 1
 opt-level = 3
 
 [features]

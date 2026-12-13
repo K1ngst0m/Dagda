@@ -10,8 +10,7 @@ impl Ui {
         self.active = true;
         self.key = Some(key);
         self.generation = self.generation.wrapping_add(1);
-        self.canvas.fill(tiny_skia::Color::TRANSPARENT);
-        self.shade(0, 0, 1280, 720, 0x030614, 87);
+        self.canvas.fill(tiny_skia::Color::from_rgba8(3, 6, 20, 87));
         let rows = m.rows();
         let layout = crate::preferences::Rows::layout(m.page, rows.len());
         let (y, h, w) = (layout.y, layout.h, layout.w);

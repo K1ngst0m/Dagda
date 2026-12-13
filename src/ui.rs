@@ -96,6 +96,7 @@ pub struct Ui {
     pub edges: bool,
     pub canvas: Pixmap,
     fonts: [FontArc; 2],
+    plates: metal::Plates,
     art: assets::Art,
     hints: hints::Hints,
     camera: field::Camera,
@@ -134,6 +135,7 @@ impl Ui {
         }
         Ok(Self {
             edges: false,
+            plates: Default::default(),
             art: assets::Art::new(title),
             hints: Default::default(),
             camera: Default::default(),

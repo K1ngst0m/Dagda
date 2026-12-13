@@ -902,6 +902,10 @@ fn desktop_options_round_trip() -> crate::Result<()> {
         assert!(host.poll(None)?);
         assert!(host.menu.open);
         ui.options(&host.menu, &memory);
+        let first = ui.canvas.data().to_owned();
+        ui.invalidate();
+        ui.options(&host.menu, &memory);
+        assert!(ui.canvas.data() == first, "warm repaint changed page {i}");
         host.present(
             &creator,
             &mut surface,
