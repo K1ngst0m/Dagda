@@ -496,7 +496,10 @@ impl Game {
         }
         changed |= stats != self.stats;
         self.stats = stats;
-        let mut choices = crate::menu::choices(mem);
+        // Medusa stages her replies while Next still belongs to the current
+        // line. Publishing them now would disable the Next button itself.
+        let battle_line = next.page == Page::Battle && next.shortcuts & crate::actions::NEXT != 0;
+        let mut choices = crate::menu::choices(mem).filter(|c| c.interactive || !battle_line);
         // DDS is still under the Camp controller while the game explains
         // the offline service. Let its message window own the action bar.
         let dds = next.page == Page::Camp

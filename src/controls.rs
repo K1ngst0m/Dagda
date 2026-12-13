@@ -1209,12 +1209,12 @@ mod tests {
             ..Default::default()
         };
         assert!(matches!(
-            hit_test(view, (105., 483.)),
+            hit_test(view, (105., 545.)),
             Some(Intent::Shortcut(Pad::R))
         ));
         view.shortcuts = 32;
         assert!(matches!(
-            hit_test(view, (105., 483.)),
+            hit_test(view, (105., 545.)),
             Some(Intent::Shortcut(Pad::B))
         ));
         assert!(hit_test(view, (1090., 664.)).is_none());

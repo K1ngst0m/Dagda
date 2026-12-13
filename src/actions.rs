@@ -39,6 +39,7 @@ const COMMANDS: [(usize, u32, Pad, &str); 16] = [
     (4, 0x460002, Pad::B, "Exit"),
 ];
 pub const CONFIRM: u16 = 1 << 9;
+pub const NEXT: u16 = 1 << 13;
 pub fn camp_keys(v: View) -> impl Iterator<Item = (i32, i32, i32, Pad, &'static str)> {
     let camp = v.page == Page::Camp && !matches!(v.mode, 8 | 10 | 11);
     let cast = v.page == Page::List && v.mode == 2;
@@ -106,7 +107,9 @@ pub fn actions(v: View) -> impl Iterator<Item = (i32, i32, Pad, &'static str)> {
     } else if v.mode == 6 {
         660
     } else if v.count == 0 {
-        463
+        // The partner occupies the fifth slot through y=512 even before
+        // the first command. Keep the lower strip clear for battle text.
+        524
     } else {
         559
     };
@@ -116,7 +119,7 @@ pub fn actions(v: View) -> impl Iterator<Item = (i32, i32, Pad, &'static str)> {
         .filter_map(move |i| {
             let (_, _, key, label) = COMMANDS[i];
             let inline = talking
-                || v.page == Page::Battle && v.mode == 19
+                || v.page == Page::Battle && (v.mode == 19 || v.count == 0)
                 || key != Pad::A && (key != Pad::B || (!units && (v.count == 0 || v.mode == 6)));
             (v.shortcuts & (1 << i) != 0 && inline).then_some((key, label))
         })
@@ -145,6 +148,37 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["Hide text", "Cancel", "OK"]
         );
+    }
+    #[test]
+    fn opening_commands_clear_the_partner_and_include_confirm() {
+        use crate::controls::{hit_test, Intent};
+        use crate::game::{Page, View};
+        use zakuro_core::services::hid::PadState as Pad;
+        let v = View {
+            page: Page::Battle,
+            mode: 14,
+            shortcuts: 7 | super::CONFIRM,
+            ready: true,
+            ..Default::default()
+        };
+        let keys: Vec<_> = super::actions(v).collect();
+        assert_eq!(keys.len(), 4);
+        for (x, y, key, _) in keys {
+            assert!(y > 512 && y + 47 < 600);
+            let hit = hit_test(v, ((x + 75) as f32, (y + 22) as f32));
+            if key == Pad::A {
+                assert!(matches!(hit, Some(Intent::Confirm)));
+            } else {
+                assert!(matches!(hit, Some(Intent::Shortcut(k)) if k == key));
+            }
+        }
+        assert!(hit_test(v, (60., 480.)).is_none());
+        let picker = View {
+            count: 6,
+            mode: 8,
+            ..v
+        };
+        assert_eq!(super::actions(picker).count(), 3);
     }
     #[test]
     fn action_slots_follow_ambush_auto_and_analyze() {
