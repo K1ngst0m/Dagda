@@ -10,11 +10,11 @@ fn encode(codec: &super::charset::Codec, s: &str) -> Result<Vec<u8>> {
     let wide = super::charset::nfc(s)
         .chars()
         .map(|c| match c {
-            ' ' => '\u{3000}',
-            '!'..='~' => char::from_u32(c as u32 + 0xfee0).unwrap(),
-            c => codec.encode(c),
+            ' ' => Ok('\u{3000}'),
+            '!'..='~' => Ok(char::from_u32(c as u32 + 0xfee0).unwrap()),
+            c => codec.checked_alias(c),
         })
-        .collect::<String>();
+        .collect::<Result<String>>()?;
     let (bytes, _, bad) = SHIFT_JIS.encode(&wide);
     if bad || bytes.len() % 2 != 0 || bytes.chunks_exact(2).any(|c| c[0] >= 0xf8 || c[0] < 0x81) {
         return Err(format!("Text is outside this game's two-byte character set: {s:?}").into());
@@ -179,4 +179,16 @@ fn holes_do_not_hide_offsets_after_the_declared_count() {
     assert_eq!(word(&result, 72), 86);
     assert_eq!(word(&result, 12), 74);
     assert_eq!(result[86..], d[84..]);
+}
+
+#[test]
+fn rejects_reassigned_kanji_and_combines_accented_glyphs() {
+    let codec = super::charset::Codec::new("载é").unwrap();
+    assert!(encode(&codec, "亜").is_err());
+    assert_eq!(
+        encode(&codec, "e\u{301}").unwrap(),
+        encode(&codec, "é").unwrap()
+    );
+    let codec = super::charset::Codec::new("载亜").unwrap();
+    assert_eq!(encode(&codec, "亜").unwrap(), [0x88, 0xa0]);
 }

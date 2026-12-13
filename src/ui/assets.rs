@@ -244,7 +244,7 @@ impl BitmapFont {
                 if !(start..=end).contains(&id) || id == 0xffff {
                     return Some(());
                 }
-                let ch = if cp < 128 {
+                let native = if cp < 128 {
                     char::from_u32(cp as u32)?
                 } else {
                     let buf = cp.to_be_bytes();
@@ -252,7 +252,7 @@ impl BitmapFont {
                     if bad || s.chars().count() != 1 {
                         return Some(());
                     }
-                    codec.character(s.chars().next()?)
+                    s.chars().next()?
                 };
                 let g = id as usize;
                 let info = widths.get((g - start as usize) * 3..)?.get(..3)?;
@@ -270,15 +270,29 @@ impl BitmapFont {
                         );
                     }
                 }
-                glyphs.insert(
-                    ch,
-                    Glyph {
-                        left,
-                        w: gw,
-                        advance,
-                        ink,
-                    },
-                );
+                // A custom alias can be followed by the same character in
+                // an untouched later JIS row. Prefer the generated glyph.
+                let slot = glyphs.entry(codec.character(native));
+                if !matches!(codec, zakuro_core::memory::TextCodec::Aliases(map)
+                    if map.contains_key(&native))
+                    && matches!(slot, std::collections::hash_map::Entry::Occupied(_))
+                {
+                    return Some(());
+                }
+                let g = Glyph {
+                    left,
+                    w: gw,
+                    advance,
+                    ink,
+                };
+                match slot {
+                    std::collections::hash_map::Entry::Occupied(mut e) => {
+                        e.insert(g);
+                    }
+                    std::collections::hash_map::Entry::Vacant(e) => {
+                        e.insert(g);
+                    }
+                }
                 Some(())
             };
             if kind == 2 {

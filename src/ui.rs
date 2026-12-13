@@ -130,9 +130,15 @@ impl Ui {
         let mut strings = std::collections::HashMap::<String, String>::new();
         if !safe_mode {
             strings = match std::fs::read_to_string(data.join("ui.toml")) {
-                Ok(src) => toml::from_str(&src)?,
+                Ok(src) => toml::from_str(&src).unwrap_or_else(|e| {
+                    log::warn!("Ignoring invalid ui.toml: {e}");
+                    Default::default()
+                }),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => Default::default(),
-                Err(e) => return Err(e.into()),
+                Err(e) => {
+                    log::warn!("Cannot read ui.toml: {e}");
+                    Default::default()
+                }
             };
             strings.extend(overrides.clone());
         }

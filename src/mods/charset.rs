@@ -36,6 +36,21 @@ impl Codec {
     pub fn encode(&self, ch: char) -> char {
         self.encode.get(&ch).copied().unwrap_or(ch)
     }
+    // A native kanji which has been reassigned must be declared as an
+    // alias too. Encoding its old bytes would silently display another glyph.
+    pub fn checked_alias(&self, ch: char) -> Result<char> {
+        let encoded = self.encode(ch);
+        if self
+            .decode
+            .get(&encoded)
+            .is_some_and(|&decoded| decoded != ch)
+        {
+            return Err(
+                format!("Add {ch:?} to the font alphabet: its Shift-JIS slot is in use").into(),
+            );
+        }
+        Ok(encoded)
+    }
     pub fn new(alphabet: &str) -> Result<Self> {
         let alphabet = nfc(alphabet);
         let mut out = Self::default();
