@@ -22,18 +22,41 @@ fn result_rows_follow_the_roll_in_until_the_first_reward() {
     assert_eq!(slide(21, 8), 0);
 }
 
+// Leave room for the caption. The wider database sheets fit all
+// eight icons in a row, while a level-up overlay can wrap once.
+fn learnable_grid(width: i32, count: usize) -> (usize, i32, i32) {
+    let available = (width - 125).max(36);
+    let columns = count.clamp(1, (available / 36) as usize);
+    let stride = (available / columns as i32).min(41);
+    let extra = count.div_ceil(columns).saturating_sub(1) as i32 * 27;
+    (columns, stride, extra)
+}
+
+#[test]
+fn learnable_icons_stay_inside_their_panel() {
+    for w in [290, 418, 450, 510] {
+        for count in 0..=8 {
+            let (cols, stride, extra) = learnable_grid(w, count);
+            assert!(125 + cols as i32 * stride <= w);
+            assert_eq!(extra, if w == 290 && count > 4 { 27 } else { 0 });
+        }
+    }
+}
+
 impl Ui {
     pub(super) fn learnable(&mut self, x: i32, bottom: i32, w: i32, learnable: &[Option<u8>]) {
         self.label(x + 8, bottom + 33, 21., AQUA, true, "Learnable", 108);
         if learnable.is_empty() {
             self.label(x + 130, bottom + 33, 21., PALE, true, "None", w - 134);
         }
+        let (cols, stride, _) = learnable_grid(w, learnable.len());
         for (i, icon) in learnable.iter().enumerate() {
-            let l = x + 125 + i as i32 * 41;
+            let l = x + 125 + (i % cols) as i32 * stride;
+            let bottom = bottom + (i / cols) as i32 * 27;
             if let Some(idx) = icon {
                 self.element(*idx, l, bottom + 14, 21);
             }
-            self.label(l + 22, bottom + 32, 19., LIGHT, true, "?", 17);
+            self.label(l + 22, bottom + 32, 19., LIGHT, true, "?", stride - 22);
         }
     }
     pub(super) fn results(
@@ -174,7 +197,8 @@ impl Ui {
             Summary::Level { list, .. } => {
                 let (x, y, w, h) = crate::controls::geometry(view);
                 let bottom = y + h * i32::from(view.count);
-                self.panel(x - 11, y - 44, w + 22, bottom - y + 98);
+                let (_, _, extra) = learnable_grid(w, list.learnable.len());
+                self.panel(x - 11, y - 44, w + 22, bottom - y + 98 + extra);
                 self.label(x + 10, y - 13, 24., AQUA, true, "Skills", w - 20);
                 for (i, e) in list.entries.iter().enumerate() {
                     let t = y + i as i32 * h;
@@ -189,11 +213,30 @@ impl Ui {
                     if let Some(icon) = e.icon {
                         self.element(icon, x + 38, t + 3, h - 7);
                     }
-                    self.label(x + 72, t + h - 8, 22., LIGHT, true, &e.name, w - 165);
-                    self.label(x + w - 89, t + h - 8, 20., AQUA, true, &e.detail, 84);
+                    let cost_width = if e.detail.is_empty() { 0 } else { 72 };
+                    self.label(
+                        x + 72,
+                        t + h - 8,
+                        22.,
+                        LIGHT,
+                        true,
+                        &e.name,
+                        w - 81 - cost_width,
+                    );
+                    if cost_width != 0 {
+                        self.label(
+                            x + w - cost_width,
+                            t + h - 8,
+                            20.,
+                            AQUA,
+                            true,
+                            &e.detail,
+                            cost_width - 4,
+                        );
+                    }
                 }
                 self.learnable(x, bottom, w, &list.learnable);
-                self.floating_help(x - 11, bottom + 56, w + 22, &list.help);
+                self.floating_help(x - 11, bottom + extra + 56, w + 22, &list.help);
                 self.dialogue(view, None);
                 return;
             }

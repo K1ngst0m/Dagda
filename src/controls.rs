@@ -90,7 +90,10 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
         if view.partner_level {
             (47, 289, 510, 33)
         } else {
-            (901, 278, 345, (228 / i32::from(view.count.max(1))).min(34))
+            // Keep the central portrait and the diagonal level-up banner clear.
+            let rows = i32::from(view.count.max(1));
+            let step = (228 / rows).min(34);
+            (966, (376 - rows * step).min(245), 290, step)
         }
     } else if view.page == Page::Stats {
         (747, 377, 310, 36)
@@ -747,6 +750,24 @@ mod tests {
         v.shortcuts = 1 << 9;
         assert!(hit_test(v, (998., 188.)).is_none());
         assert!(matches!(hit_test(v, (1120., 272.)), Some(Intent::Row(0))));
+    }
+    #[test]
+    fn demon_level_rows_track_the_short_and_full_skill_lists() {
+        for count in 1..=8 {
+            let v = View {
+                page: Page::Level,
+                count,
+                ready: true,
+                ..Default::default()
+            };
+            let (x, y, w, h) = geometry(v);
+            assert!(x >= 960 && x + w + 11 <= 1280);
+            assert!(y >= 140 && y + h * i32::from(count) + 135 + 27 <= 540);
+            for i in 0..count {
+                let point = ((x + w / 2) as f32, (y + h * i32::from(i) + h / 2) as f32);
+                assert!(matches!(hit_test(v, point), Some(Intent::Row(r)) if r == i));
+            }
+        }
     }
     #[test]
     fn level_rows_do_not_advance_the_message() {
