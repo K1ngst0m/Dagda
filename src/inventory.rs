@@ -487,6 +487,22 @@ fn affinity_marks_use_the_learned_level_or_signed_demon_rating() {
     );
     assert_eq!([-2, 0, 1].map(|v| display_rank(v, false)), [-2, 0, 1]);
 }
+pub fn teaching_skill(m: &Memory, user: i16, id: u16, boost: bool) -> Option<SkillInfo> {
+    let data = words::<0x88>(m, keyed(m, 4, id)?)?;
+    let mut rank = learned_rank(m, user, id)?;
+    if user == -1 && boost {
+        rank = rank.max(1).saturating_add(1);
+    }
+    Some(SkillInfo {
+        rank: display_rank(rank, user == -1),
+        cost: if data[0x22] == 0 {
+            None
+        } else {
+            Some(adjusted_cost(m, id, &data, rank, user == -1)? as u32)
+        },
+        caster: None,
+    })
+}
 pub fn skill_cost(m: &Memory, user: i16, id: u16) -> Option<i32> {
     let r = words::<0x88>(m, keyed(m, 4, id)?)?;
     adjusted_cost(m, id, &r, learned_rank(m, user, id)?, user == -1)

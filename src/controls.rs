@@ -26,7 +26,7 @@ pub const fn list_geometry(page: Page) -> (i32, i32, i32, i32) {
     }
 }
 pub fn teach_geometry(right: bool) -> (i32, i32, i32, i32) {
-    (if right { 888 } else { 30 }, 125, 362, 39)
+    (if right { 888 } else { 30 }, 112, 362, 38)
 }
 pub fn partner_prompt(view: View) -> bool {
     view.page == Page::List

@@ -4,13 +4,21 @@ use crate::{
     battle::{skill_name, unit},
     data::half,
     game::{word, words},
-    inventory::{base_cost, skill_cost, skill_icon, Entry},
+    inventory::{skill_icon, teaching_skill, Entry, SkillInfo},
 };
 use zakuro_core::memory::Memory;
 #[derive(Debug, PartialEq, Eq, serde::Serialize)]
+pub struct Slot {
+    #[serde(flatten)]
+    pub entry: Entry,
+    pub skill: SkillInfo,
+    pub blocked: bool,
+    pub boosted: bool,
+}
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Whisper {
     pub names: [String; 2],
-    pub slots: [Vec<Entry>; 2],
+    pub slots: [Vec<Slot>; 2],
     pub mode: u8,
     pub row: u8,
     pub source: u8,
@@ -32,7 +40,7 @@ impl Whisper {
         }
         let root = m.plain_read32(0x57f69c)?;
         let names = [unit(m, root, -1)?.name, unit(m, root, index)?.name];
-        let work = words::<0xd8>(m, p.checked_add(0x75dc)?)?;
+        let work = words::<0xe8>(m, p.checked_add(0x75dc)?)?;
         let from = words::<16>(m, root.checked_add(0xf4 + 0x12c * index as u32 + 0x34)?)?;
         let mut slots = [vec![], vec![]];
         for side in 0..2 {
@@ -57,20 +65,28 @@ impl Whisper {
                 } else {
                     skill_name(m, id)
                 };
-                let detail = if id == 0 {
-                    String::new()
+                // The left grid stages rank increases before they reach the save.
+                // +0xc8 holds the skill ids, followed by the eight upgrade flags.
+                let boosted = !teach && id != 0 && half(&work, 0xd8 + i * 2) != 0;
+                let skill = if id == 0 {
+                    SkillInfo::default()
                 } else {
-                    let cost = match base_cost(m, id) {
-                        Some(0) => 0,
-                        _ => skill_cost(m, if teach { index } else { -1 }, id).unwrap_or_default(),
-                    };
-                    format!("{cost} MP")
+                    teaching_skill(m, if teach { index } else { -1 }, id, boosted)
+                        .unwrap_or_default()
                 };
-                slots[side].push(Entry {
-                    id,
-                    name,
-                    detail,
-                    icon: (id != 0).then(|| skill_icon(m, id)).flatten(),
+                let blocked = teach
+                    && !end
+                    && (skill.cost.is_none() || slots[0].iter().any(|s: &Slot| s.entry.id == id));
+                slots[side].push(Slot {
+                    entry: Entry {
+                        id,
+                        name,
+                        icon: skill_icon(m, id),
+                        ..Entry::default()
+                    },
+                    skill,
+                    blocked,
+                    boosted,
                 });
             }
         }

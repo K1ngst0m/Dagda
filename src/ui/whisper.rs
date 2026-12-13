@@ -20,33 +20,26 @@ impl Ui {
                 &info.names[side],
                 w - 12,
             );
-            for (i, e) in info.slots[side].iter().enumerate() {
+            let cursor = (active && game.view.ready && game.view.choice.is_none())
+                .then_some(usize::from(info.row));
+            self.list_bars(x, y, w, h, info.slots[side].len(), cursor);
+            for (i, slot) in info.slots[side].iter().enumerate() {
                 let top = y + i as i32 * h;
-                let on = active && i == info.row as usize && game.view.ready;
-                let pinned = !active && side == 1 && i == info.source as usize;
-                if on {
-                    self.focus_bar(x - 5, top - 1, w + 5, h + 2, true)
-                } else {
-                    self.metal_row(x, top, w, h - 2);
-                    if pinned {
-                        self.shade(x, top, w, h - 2, 0x12608d, 180);
-                    }
+                let on = cursor == Some(i);
+                let pinned = !active && side == 1 && i == usize::from(info.source);
+                if pinned {
+                    self.shade(x, top, w, h - 2, 0x12608d, 190);
+                }
+                if slot.boosted {
+                    self.shade(x, top + 3, w, h - 6, 0x315908, 115);
+                }
+                self.skill_strip((x, top + h / 2, w, h), &slot.entry, &slot.skill, on);
+                if slot.blocked {
+                    self.shade(x + 2, top + 3, w - 4, h - 6, 0x030407, 142);
                 }
                 if active && hover == Some(i as u8) {
                     self.rect(x + w - 4, top, 4, h - 3, AQUA);
                 }
-                if let Some(icon) = e.icon {
-                    self.element(icon, x + 19, top + 7, 23);
-                }
-                let color = if on || pinned {
-                    AQUA
-                } else if side == 1 && e.detail == "0 MP" {
-                    MUTED
-                } else {
-                    LIGHT
-                };
-                self.label(x + 45, top + 26, 24., color, true, &e.name, w - 134);
-                self.label(x + w - 78, top + 26, 21., PALE, true, &e.detail, 76);
             }
         }
         if game.view.choice.is_some() {
@@ -54,7 +47,10 @@ impl Ui {
         }
         self.floating_help(
             28,
-            (144 + info.slots[0].len() as i32 * 39).min(418),
+            {
+                let (_, y, _, h) = crate::controls::teach_geometry(false);
+                y + info.slots[0].len() as i32 * h + 18
+            },
             650,
             &info.help,
         );
