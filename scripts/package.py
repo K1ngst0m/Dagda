@@ -70,11 +70,15 @@ def macos_bundle(tree, binary, driver, license_file, otool="otool"):
         shutil.copyfile(src, dest)
         dest.chmod(0o755)
     shutil.copyfile(license_file, tree / "LICENSE-MoltenVK")
+    resources = contents / "Resources"
+    resources.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(ROOT / "scripts/dagda.icns", resources / "dagda.icns")
     with (contents / "Info.plist").open("wb") as out:
         plistlib.dump({
             "CFBundleName": "Dagda",
             "CFBundleIdentifier": "io.github.k1ngst0m.dagda",
             "CFBundleExecutable": exe.name,
+            "CFBundleIconFile": "dagda.icns",
             "CFBundlePackageType": "APPL",
             "CFBundleShortVersionString": "0.1.0",
             "CFBundleVersion": "1",
