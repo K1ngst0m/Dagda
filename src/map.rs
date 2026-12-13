@@ -146,6 +146,9 @@ pub struct MapFeature {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum FieldKeys {
     Walking,
+    // Scripted crossings allow Mapper and camera control but lock Camp
+    // and field attacks until the event starts.
+    Story,
     World,
     Confirm,
     Trap { remaining: u8, effort: u8 },
@@ -197,12 +200,13 @@ impl FieldKeys {
         match (y, x, b, a) {
             (0x1e0004, 0x490003, 0x510002, 0x10001) => Self::Walking,
             (0x1e0004, _, 0x510002, 0x10001) => Self::World,
+            (0x510012, 0x510012, 0x510002, 0x10001) => Self::Story,
             (_, _, 0x20002, 0x10001) => Self::Confirm,
             _ => Self::Off,
         }
     }
     pub fn exploration(self) -> bool {
-        matches!(self, Self::Walking | Self::World)
+        matches!(self, Self::Walking | Self::Story | Self::World)
     }
     pub fn corner(self) -> (i32, i32) {
         // Relic totals occupy the right side until the player dismisses them.
@@ -221,6 +225,7 @@ impl FieldKeys {
                 (Pad::B, "Camera"),
                 (Pad::A, "OK"),
             ],
+            Self::Story => &[(Pad::ZL, "Map"), (Pad::B, "Camera"), (Pad::A, "OK")],
             Self::World => &[
                 (Pad::ZL, "Map"),
                 (Pad::Y, "Camp"),
@@ -233,7 +238,9 @@ impl FieldKeys {
         };
         let (l, t) = self.corner();
         keys.iter().enumerate().map(move |(i, &(key, label))| {
-            let (x, y) = if i < 2 {
+            let (x, y) = if self == Self::Story && i == 0 {
+                (l + 63, t + 192)
+            } else if i < 2 && self != Self::Story {
                 (l + i as i32 * 126, t + 192)
             } else {
                 (l + 252 - 126 * (keys.len() - i) as i32, t + 229)
@@ -347,7 +354,9 @@ mod actor_tests {
 }
 impl Map {
     pub fn free_look(&self) -> bool {
-        self.keys == FieldKeys::Walking && !self.open && self.scanning.is_none()
+        matches!(self.keys, FieldKeys::Walking | FieldKeys::Story)
+            && !self.open
+            && self.scanning.is_none()
     }
     pub fn read(m: &Memory, base: u32) -> Option<Self> {
         if !(0x100000..0x40000000).contains(&base) {
@@ -613,6 +622,18 @@ mod tests {
         assert_eq!(prompts.hit(1100., 250.), None);
         assert_eq!(prompts.hit(1170., 370.), None);
     }
+    #[test]
+    fn crossing_allows_camera_and_map_without_camp_or_attack() {
+        let keys = FieldKeys::decode(0x510012, 0x510012, 0x510002, 0x10001);
+        assert!(keys.exploration());
+        assert_eq!(keys.hit(1100., 230.), Some(Pad::ZL));
+        assert_eq!(keys.hit(1110., 333.), Some(Pad::ZL));
+        assert_eq!(keys.hit(1050., 370.), Some(Pad::B));
+        assert_eq!(keys.hit(1170., 370.), Some(Pad::A));
+        assert_eq!(keys.hit(905., 370.), None);
+        assert_eq!(keys.hit(1230., 333.), None);
+    }
+
     #[test]
     fn trap_consumes_only_the_escape_strip() {
         let trap = FieldKeys::trap(96, 12, 120, 12);
