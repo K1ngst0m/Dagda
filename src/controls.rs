@@ -67,6 +67,9 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
     } else if view.page == Page::Stats && view.choice.is_some() {
         // Between Nanashi's face and the two-line confirmation message.
         (824, 338, 394, 64)
+    } else if view.speakers && view.page == Page::Hidden {
+        // The actors and their own bubbles occupy the lower half of the room.
+        (42, 90, 394, (232 / i32::from(view.count.max(1))).min(64))
     } else if story_reply(view) {
         let gap = if view.count == 3 { 50 } else { 64 };
         (824, 502 - gap * i32::from(view.count), 394, gap)
@@ -209,7 +212,7 @@ pub fn prompt_keys(view: View) -> impl Iterator<Item = (i32, i32, Pad, &'static 
     } else if across {
         // Keep the question above both answers and the Choose tag on the right clear.
         (l - 22, t + (h - 46) / 2)
-    } else if story_reply(view) {
+    } else if !view.speakers && story_reply(view) {
         (l - 22, 456)
     } else {
         (l + w, t - 66)
@@ -1098,6 +1101,30 @@ mod tests {
             assert!(prompt_keys(g.view).next().is_none());
             g.view.choice = None;
             assert!(!g.view.prompt_controls());
+        }
+    }
+
+    #[test]
+    fn room_roster_keeps_actions_and_pointer_targets_above_the_actors() {
+        let v = View {
+            speakers: true,
+            choice: Some(0),
+            count: 3,
+            shortcuts: 0xa20,
+            ready: true,
+            ..Default::default()
+        };
+        let (x, y, w, h) = geometry(v);
+        assert!(y + 3 * h < 330);
+        for i in 0..3 {
+            let p = ((x + w - 30) as f32, (y + i * h + h / 2) as f32);
+            assert!(matches!(hit_test(v, p), Some(Intent::Row(r)) if i == i32::from(r)));
+        }
+        let keys: Vec<_> = prompt_keys(v).collect();
+        assert_eq!(keys.len(), 3);
+        for (l, t, _, _) in keys {
+            assert!(l >= 0 && t > 0 && t + 46 < y);
+            assert!(hit_test(v, ((l + 60) as f32, (t + 20) as f32)).is_some());
         }
     }
 

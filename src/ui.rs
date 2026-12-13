@@ -1054,6 +1054,29 @@ impl Ui {
             if hover == Some(i as u8) {
                 self.rect(l + w - 5, y + 2, 3, h - 8, LIGHT);
             }
+            let bubble = c.speech.as_ref().filter(|s| s.rows & (1 << i) != 0);
+            if let Some(s) = bubble {
+                let scale = ((h - 4) / 22).clamp(1, 2);
+                let x = l + w - 17 - 32 * scale;
+                let y = y + (h - 3 - 22 * scale) / 2;
+                self.art(
+                    "selection",
+                    [51, 106, 32 | 0x8000, 22],
+                    [x, y, 32 * scale, 22 * scale],
+                    0xffffff,
+                    1.,
+                );
+                for (dot, &alpha) in s.dots.iter().enumerate() {
+                    self.shade(
+                        x + (9 + dot as i32 * 6) * scale,
+                        y + 7 * scale,
+                        2 * scale,
+                        2 * scale,
+                        0,
+                        alpha,
+                    );
+                }
+            }
             self.label(
                 l + 42,
                 y + h / 2 + 7,
@@ -1061,7 +1084,7 @@ impl Ui {
                 if selected { AQUA } else { LIGHT },
                 true,
                 line,
-                w - 62,
+                w - 62 - if bubble.is_some() { 68 } else { 0 },
             );
         }
     }

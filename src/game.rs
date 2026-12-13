@@ -71,6 +71,7 @@ pub struct View {
     pub skill_start: u8,
     pub confirming: bool,
     pub choice: Option<u8>,
+    pub speakers: bool,
     pub partner_level: bool,
     pub partner_line: bool,
     pub group_targets: u32,
@@ -646,6 +647,7 @@ impl Game {
             next.ready = dialog.interactive;
             next.count = dialog.lines.len() as u8;
             next.choice = Some(dialog.row);
+            next.speakers = dialog.speech.is_some();
             if next.prompt_controls() {
                 next.shortcuts = crate::actions::read(mem).unwrap_or_default();
             }
@@ -700,6 +702,7 @@ impl Game {
         if old.page != next.page
             || old.shop_current != next.shop_current
             || (old.group_targets != 0) != (next.group_targets != 0)
+            || old.speakers != next.speakers
             || modal_changed
             || (matches!(
                 next.page,

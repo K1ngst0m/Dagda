@@ -237,11 +237,103 @@ pub struct Choice {
     pub lines: Vec<String>,
     pub row: u8,
     pub interactive: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub speech: Option<Speech>,
 }
+
+#[derive(Debug, Serialize, PartialEq, Eq, Default)]
+pub struct Speech {
+    pub rows: u8,
+    pub dots: [u8; 3],
+}
+
+// The guest advances the three dots on the same clock as the actors on the
+// upper display. Each starts three ticks after the previous one.
+fn speech_dots(clock: u32) -> [u8; 3] {
+    std::array::from_fn(|i| match clock.saturating_sub(i as u32 * 3) % 29 {
+        n @ 0..=1 => (n * 255 / 2) as u8,
+        2..=10 => 255,
+        n @ 11..=15 => ((16 - n) * 51) as u8,
+        _ => 0,
+    })
+}
+
+// USA v2 0x151fa8 maps displayed rows to actors. 0x1691a8 also checks
+// pending dialogue on that actor after the persistent flag has cleared.
+fn room_speaker(m: &Memory, room: u32, save: u32, row: u32) -> Option<bool> {
+    let slot = m.plain_read32(room.checked_add(0x64 + row * 16)?)? as i16;
+    let count = m.plain_read32(room.checked_add(0xf4)?)?;
+    if slot < 0 || slot as u32 >= count.min(8) {
+        return None;
+    }
+    let speaker = m.plain_read32(room.checked_add(0x28 + slot as u32 * 4)?)?;
+    if speaker == 0 {
+        return None;
+    }
+    // The room id and the per-actor mask come from the active speaker
+    // record. Duplicate names and reordered actors are both common.
+    let id = m.plain_read32(speaker)? & 0xffff;
+    let mask = m.plain_read32(speaker.checked_add(0x50)?)? >> 16 & 255;
+    let flags = m.plain_read32(save.checked_add(0x27f40 + (id & !3))?)?;
+    if (flags >> (8 * (id & 3))) & mask != 0 {
+        return Some(true);
+    }
+    let pending = words::<12>(m, room.checked_add(0x108 + slot as u32 * 12)?)?;
+    Some((word(&pending, 0) as i32) < word(&pending, 4) as i32 || (word(&pending, 8) as i32) < 5)
+}
+
+fn speech(m: &Memory, window: u32, count: usize) -> Option<Speech> {
+    if count > 8 {
+        return None;
+    }
+    let mode = words::<8>(m, window.checked_add(0x1a10)?)?;
+    let mut rows = 0;
+    let dots = if mode[0] != 0 {
+        // Scripted conversations provide four row switches and their own
+        // opacity values instead of a room roster.
+        for i in 0..count.min(4) {
+            rows |= u8::from(mode[1 + i] != 0) << i;
+        }
+        let alpha = words::<12>(m, window.checked_add(0x1a1c)?)?;
+        std::array::from_fn(|i| (f32::from_bits(word(&alpha, i * 4)) * 255.) as u8)
+    } else {
+        let room = m.plain_read32(0x588124)?;
+        if room == 0 {
+            return None;
+        }
+        let save = m.plain_read32(0x57f69c)?;
+        let mut roster = false;
+        for i in 0..count {
+            if let Some(unread) = room_speaker(m, room, save, i as u32) {
+                roster = true;
+                rows |= u8::from(unread) << i;
+            }
+        }
+        if !roster {
+            return None;
+        }
+        speech_dots(m.plain_read32(room.checked_add(0x168)?)?)
+    };
+    // Keep the roster layout after the last conversation, without animating invisible dots.
+    Some(Speech {
+        rows,
+        dots: if rows != 0 { dots } else { [0; 3] },
+    })
+}
+
+#[test]
+fn room_dots_follow_the_speakers_clock() {
+    assert_eq!(speech_dots(0), [0; 3]);
+    assert_eq!(speech_dots(180), [255, 255, 0]);
+    assert_eq!(speech_dots(29 + 15), [51, 204, 255]);
+    assert_eq!(speech_dots(838), [0; 3]);
+}
+
 /// Decode the game's logical text rows. This reads character codes and control sequences only.
 /// No dependence on raster positions, glyph images, or presentation order.
 pub fn choices(m: &Memory) -> Option<Choice> {
-    let win = words::<0x40>(m, m.plain_read32(0x57f590)?)?;
+    let window = m.plain_read32(0x57f590)?;
+    let win = words::<0x40>(m, window)?;
     let count = word(&win, 0x20) as usize;
     let row = word(&win, 0x18) as usize;
     if !matches!(win[8], 1 | 2) || win[9] != 11 || !(1..=12).contains(&count) || row >= count {
@@ -254,6 +346,7 @@ pub fn choices(m: &Memory) -> Option<Choice> {
     Some(Choice {
         row: row as u8,
         interactive: win[8] == 1,
+        speech: speech(m, window, count),
         lines,
     })
 }
