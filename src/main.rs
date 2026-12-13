@@ -487,6 +487,19 @@ fn play(options: &mut Options) -> Result<Option<(preferences::Restart, preferenc
                     .contains(zakuro_core::services::hid::PadState::Y),
             );
             ui.motion.tick(&observer, frame, confirm);
+            // A fade reuses the last visible canvas. Sparse captures need
+            // the same pre-exit image as a window that redraws every tick.
+            // Compose just the overlay and only in the lead-up to a dump.
+            if options.headless
+                && options
+                    .dump
+                    .range(ui.motion.exit_window())
+                    .next()
+                    .is_some_and(|&f| f > frame)
+            {
+                ui.prepare(&observer, system.title.as_ref().unwrap());
+                ui.compose(&observer, None, None);
+            }
         }
         let samples = system.take_audio();
         let dump = options.dump.contains(&frame);

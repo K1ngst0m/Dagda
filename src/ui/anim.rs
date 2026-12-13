@@ -39,6 +39,10 @@ impl Bar {
     }
 }
 impl Motion {
+    const EXIT_TICKS: u64 = 6;
+    pub fn exit_window(&self) -> std::ops::RangeInclusive<u64> {
+        self.now..=self.now.saturating_add(Self::EXIT_TICKS)
+    }
     fn update_unit(&mut self, u: &Unit) {
         let now = self.now;
         let target = [u.hp as f32, u.mp as f32];
@@ -207,14 +211,15 @@ impl Motion {
         }
     }
     pub fn exiting(&self) -> bool {
-        self.leaving.is_some_and(|t| self.now - t < 6)
+        self.leaving
+            .is_some_and(|t| self.now - t < Self::EXIT_TICKS)
     }
     pub fn transform(&self) -> (f32, f32) {
         if let Some(t) = self.defeated {
             return (1. - eased((self.now - t).saturating_sub(190), 72), 0.);
         }
         if let Some(t) = self.leaving {
-            let p = eased(self.now - t + 1, 6);
+            let p = eased(self.now - t + 1, Self::EXIT_TICKS);
             return (1. - p, p * 15.);
         }
         if self.switching
