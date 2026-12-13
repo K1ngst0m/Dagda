@@ -1115,6 +1115,9 @@ impl Ui {
         self.canvas.data_mut().fill(0);
         self.active = true;
         self.edges = false;
+        if game.view.field_prompt {
+            self.field(game);
+        }
         match game.view.page {
             Page::Name => self.name_form(game, hover),
             Page::Whisper => self.whisper(game, hover),

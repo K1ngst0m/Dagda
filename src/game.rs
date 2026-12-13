@@ -72,6 +72,7 @@ pub struct View {
     pub confirming: bool,
     pub choice: Option<u8>,
     pub speakers: bool,
+    pub field_prompt: bool,
     pub partner_level: bool,
     pub partner_line: bool,
     pub group_targets: u32,
@@ -606,10 +607,11 @@ impl Game {
         let file_message = matches!(next.page, Page::Load | Page::Save) && !next.ready;
         // The field controller survives full-page announcements and
         // conversations with overworld NPCs. A hidden map cannot take clicks.
-        let field_message = next.page == Page::Field
-            && self.map.as_ref().is_some_and(|map| {
-                !map.open && map.scanning.is_none() && map.keys == crate::map::FieldKeys::Off
-            });
+        let field_map = self
+            .map
+            .as_ref()
+            .filter(|map| next.page == Page::Field && !map.open && map.scanning.is_none());
+        let field_message = field_map.is_some_and(|map| map.keys == crate::map::FieldKeys::Off);
         if (matches!(next.page, Page::Hidden | Page::Battle)
             || field_message
             || difficulty_message
@@ -630,6 +632,7 @@ impl Game {
                 } else {
                     mask
                 };
+                next.field_prompt = field_message;
                 next.page = Page::Dialogue;
                 next.price_visible = matches!(mask, 13..=15) && crate::dialogue::price_visible(mem);
                 next.row = 0;
@@ -639,8 +642,10 @@ impl Game {
         }
         if let Some(dialog) = &choices {
             // Elevators and world interactions keep the map task alive.
-            // Retire its input epoch and use the standard choice controls.
+            // Keep the floor and travel direction visible but retire the
+            // field input epoch. A cached map from an earlier room is stale.
             if next.page == Page::Field {
+                next.field_prompt = field_map.is_some() && dialog.speech.is_none();
                 next.page = Page::Hidden;
                 next.mode = 0;
             }

@@ -286,7 +286,11 @@ impl Ui {
                 ..expanded(map)
             }
         } else {
-            let (l, t) = map.keys.corner();
+            let (l, t) = if game.view.field_prompt {
+                (34, 62)
+            } else {
+                map.keys.corner()
+            };
             Plane {
                 l,
                 t,
@@ -298,7 +302,14 @@ impl Ui {
             }
         };
         let Plane { l, t, w, h, .. } = view;
-        self.panel(l - 5, t - 45, w + 10, h + if big { 105 } else { 82 });
+        let border = if big {
+            105
+        } else if game.view.field_prompt {
+            50
+        } else {
+            82
+        };
+        self.panel(l - 5, t - 45, w + 10, h + border);
         self.rect(l - 5, t - 45, w + 10, 2, RULE);
         self.rect(l - 5, t - 45, 49, 3, AQUA);
         if big && map.unknown_goal {
@@ -643,7 +654,7 @@ impl Ui {
                     row[b - n..b].fill(0);
                 }
             }
-        } else {
+        } else if !game.view.field_prompt {
             self.field_keys(map.keys, t + h);
         }
     }
