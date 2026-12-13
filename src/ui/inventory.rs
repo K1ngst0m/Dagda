@@ -536,7 +536,13 @@ impl Ui {
                 left,
                 mid + 9,
                 if selected { 30. } else { 26. },
-                if selected { AQUA } else { LIGHT },
+                if e.marker == crate::inventory::Marker::Unavailable {
+                    MUTED
+                } else if selected {
+                    AQUA
+                } else {
+                    LIGHT
+                },
                 true,
                 &e.name,
                 x + w - left - suffix - 13,

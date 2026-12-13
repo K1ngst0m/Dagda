@@ -11,6 +11,7 @@ use zakuro_core::memory::Memory;
 pub enum Marker {
     #[default]
     Normal,
+    Unavailable,
     Moving,
     Fresh,
     Purchased,
@@ -105,6 +106,13 @@ fn use_item_icon_kind_for_drops_and_shop_rows() {
     assert_eq!(category_icon(8, &item), Some(22));
 }
 pub fn item(m: &Memory, id: u16) -> Option<Entry> {
+    read_item(m, id, None)
+}
+fn read_item(
+    m: &Memory,
+    id: u16,
+    targets: Option<&[Option<crate::battle::Unit>]>,
+) -> Option<Entry> {
     let (kind, offset) = bank(m, id)?;
     let storage = [
         0, 0xf0, 0x168, 0x258, 0x348, 0x438, 0x528, 0x618, 0x708, 0x76c, 0x8fc, 0, 0xf3c,
@@ -131,13 +139,17 @@ pub fn item(m: &Memory, id: u16) -> Option<Entry> {
     } else {
         format!("× {qty}")
     };
-    return Some(Entry {
-        marker: Default::default(),
+    Some(Entry {
+        marker: if matches!(kind, 1 | 12) && targets.is_some_and(|party| !field_item(&r, party)) {
+            Marker::Unavailable
+        } else {
+            Marker::Normal
+        },
         id,
         name,
         detail,
         icon,
-    });
+    })
 }
 
 pub(crate) fn price(m: &Memory, id: u16, sell: bool) -> Option<u32> {
@@ -239,8 +251,32 @@ fn field_effect(id: u16, r: &[u8; 0x88], targets: &[Option<crate::battle::Unit>]
     }
     let effect = r[0x3c] & 0x7f;
     let restore = half(r, 0x3a) & 0xfff != 0 || r[0x4b] != 0;
+    eligible_recipient(effect, half(r, 0x86) != 6, restore, false, targets)
+}
+
+fn field_item(r: &[u8; 76], targets: &[Option<crate::battle::Unit>]) -> bool {
+    // Bit 0 permits field use. Field-only items such as incense can
+    // raise a stat even when the optional healing effect would do nothing.
+    match r[0x41] & 3 {
+        1 => return true,
+        3 => (),
+        _ => return false,
+    }
+    let effect = r[0x3a] & 0x7f;
+    let hp = half(r, 0x34) != 0 || r[0x38] != 0;
+    let mp = half(r, 0x36) != 0 || r[0x39] != 0;
+    (effect == 0 && !hp && !mp) || eligible_recipient(effect, true, hp, mp, targets)
+}
+
+fn eligible_recipient(
+    effect: u8,
+    cures: bool,
+    hp: bool,
+    mp: bool,
+    targets: &[Option<crate::battle::Unit>],
+) -> bool {
     let cure = match effect {
-        _ if half(r, 0x86) == 6 => 0,
+        _ if !cures => 0,
         22 => 0x3be0,
         23 => 0x80,
         28 => 0x39c0,
@@ -256,8 +292,46 @@ fn field_effect(id: u16, r: &[u8; 0x88], targets: &[Option<crate::battle::Unit>]
         if matches!(effect, 1 | 24) {
             return flags & 2 != 0;
         }
-        flags & 2 == 0 && (flags & cure != 0 || restore && target.hp < target.max_hp)
+        flags & 2 == 0
+            && (flags & cure != 0
+                || hp && target.hp < target.max_hp
+                || mp && target.mp < target.max_mp)
     })
+}
+#[test]
+fn items_distinguish_injury_exhaustion_revival_and_field_only_use() {
+    let mut party = [
+        None,
+        Some(crate::battle::Unit {
+            hp: 50,
+            max_hp: 50,
+            mp: 7,
+            max_mp: 20,
+            ..Default::default()
+        }),
+    ];
+    let mut r = [0; 76];
+    r[0x41] = 3;
+    r[0x38] = 100;
+    assert!(!field_item(&r, &party));
+    r[0x36] = 30;
+    assert!(field_item(&r, &party));
+    r[0x41] = 2;
+    assert!(!field_item(&r, &party));
+    r[0x41] = 3;
+    r[0x36] = 0;
+    let u = party[1].as_mut().unwrap();
+    u.hp = 0;
+    u.ailments = 2;
+    assert!(!field_item(&r, &party));
+    r[0x3a] = 1;
+    assert!(field_item(&r, &party));
+    party[1].as_mut().unwrap().ailments = 0;
+    assert!(!field_item(&r, &party));
+    r[0x41] = 1;
+    r[0x3a] = 0;
+    party[1].as_mut().unwrap().hp = 50;
+    assert!(field_item(&r, &party));
 }
 #[test]
 fn field_effect_needs_a_valid_recipient() {
@@ -350,7 +424,7 @@ pub fn list(m: &Memory, camp: &crate::menu::Camp) -> Option<List> {
     // leaves fewer visible choices than in a regular item list.
     let visible = word(&cursor, 0x18);
     let len = (total - start).min(visible.min(11));
-    let targets = (grid == 3)
+    let targets = matches!(grid, 0 | 3)
         .then(|| crate::menu::roster(m))
         .unwrap_or_default();
     let mut skills = Vec::new();
@@ -388,7 +462,7 @@ pub fn list(m: &Memory, camp: &crate::menu::Camp) -> Option<List> {
         } else {
             let a = p.checked_add(ids + 2 * i)?;
             let id = half(&words::<4>(m, a & !3)?, (a & 2) as usize);
-            item(m, id).unwrap_or_else(|| Entry {
+            read_item(m, id, (grid == 0).then_some(targets.as_slice())).unwrap_or_else(|| Entry {
                 marker: Default::default(),
                 id,
                 name: format!("#{id}"),
