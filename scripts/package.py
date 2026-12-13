@@ -9,10 +9,13 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import tomllib
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / "dist"
+# Cargo.toml is the single version source for archive names and bundle metadata.
+VERSION = tomllib.loads((ROOT / "Cargo.toml").read_text())["package"]["version"]
 
 def notices(folder, target):
     metadata = json.loads(subprocess.check_output([
@@ -80,7 +83,7 @@ def macos_bundle(tree, binary, driver, license_file, otool="otool"):
             "CFBundleExecutable": exe.name,
             "CFBundleIconFile": "dagda.icns",
             "CFBundlePackageType": "APPL",
-            "CFBundleShortVersionString": "0.1.0",
+            "CFBundleShortVersionString": VERSION.split("-")[0],
             "CFBundleVersion": "1",
             "LSMinimumSystemVersion": ".".join(map(str, minimum)),
             "NSHighResolutionCapable": True,
@@ -126,7 +129,7 @@ def package():
         "linux": ("x86_64-unknown-linux-gnu", "Linux-x64"),
         "windows": ("x86_64-pc-windows-gnu", "Windows-x64"),
     }[args.platform]
-    stem = f"Dagda-0.1.0-preview-{suffix}"
+    stem = f"Dagda-{VERSION}-{suffix}"
     DIST.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=DIST) as tmp:
         tree = Path(tmp) / stem
