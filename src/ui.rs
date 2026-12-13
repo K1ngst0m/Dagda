@@ -768,7 +768,22 @@ impl Ui {
         }
         if targeting {
             self.action_bar(game);
-            self.help(&game.help);
+            // The character sheet uses the lower left for skill affinities
+            // and page controls. Keep the description with the target grid.
+            let help_y = if game.view.unit_zoom {
+                let last = usize::from(game.view.count.saturating_sub(1));
+                let (_, top, _, height) = crate::controls::compact_slot(last);
+                let below = top + height + 7;
+                // A full stock leaves no room above the action keys.
+                if below + 79 <= 568 {
+                    below
+                } else {
+                    85
+                }
+            } else {
+                156
+            };
+            self.floating_help(603, help_y, 649, &game.help);
             self.action_footer(game);
             return;
         }
