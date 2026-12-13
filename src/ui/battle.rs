@@ -4,7 +4,7 @@ const CYAN: u32 = 0x41ddff;
 impl Ui {
     pub(super) fn condition(&mut self, unit: &Unit, x: i32, y: i32) {
         // Bit positions follow the status selector. Bit 2 is never
-        // presented by the party strip. The last three use bt_icon.
+        // presented by the party strip. All tiles are in st_icon.
         const ICONS: [(u16, i32, i32); 12] = [
             (1, 0, 12),
             (3, 24, 12),
@@ -43,9 +43,9 @@ impl Ui {
             if width <= 0 {
                 continue;
             }
-            let (bit, l, t) = icons.clone().nth(n).unwrap();
+            let (_, l, t) = icons.clone().nth(n).unwrap();
             self.art(
-                if bit >= 11 { "condition" } else { "status" },
+                "status",
                 [l + skip, t, width, 12],
                 [x + 2 * offset, y, width * 2, 24],
                 0xffffff,
@@ -104,7 +104,14 @@ impl Ui {
     }
     fn vitals(&mut self, x: i32, y: i32, unit: &Unit, active: bool) {
         self.party_frame(x, y, 286, 94, active);
-        self.bust(unit.portrait, x + 2, y + 2, 90);
+        // Charm multiplies the portrait by (1, 0, 1/3), leaving the
+        // metal backing, turn badge and cycling status tiles unchanged.
+        let tint = if unit.ailments & (1 << 11) != 0 {
+            0xff0055
+        } else {
+            0xffffff
+        };
+        self.tinted_bust(unit.portrait, x + 2, y + 2, 90, tint);
         self.label(x + 100, y + 23, 23., LIGHT, true, &unit.name, 118);
         self.center(
             x + 220,

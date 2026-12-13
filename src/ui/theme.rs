@@ -64,6 +64,20 @@ impl Ui {
             }
         }
     }
+    fn tint(piece: &mut tiny_skia::Pixmap, tint: u32) {
+        if tint != 0xffffff {
+            for c in piece.pixels_mut() {
+                let m = |v: u8, s: u32| (v as u32 * ((tint >> s) & 255) / 255) as u8;
+                *c = tiny_skia::PremultipliedColorU8::from_rgba(
+                    m(c.red(), 16),
+                    m(c.green(), 8),
+                    m(c.blue(), 0),
+                    c.alpha(),
+                )
+                .unwrap();
+            }
+        }
+    }
     pub(super) fn art(&mut self, key: &str, crop: [i32; 4], dest: [i32; 4], tint: u32, alpha: f32) {
         self.sprite(key, crop, dest, tint, alpha, None)
     }
@@ -99,18 +113,7 @@ impl Ui {
                 row.reverse();
             }
         }
-        if tint != 0xffffff {
-            for c in piece.pixels_mut() {
-                let m = |v: u8, s: u32| (v as u32 * ((tint >> s) & 255) / 255) as u8;
-                *c = tiny_skia::PremultipliedColorU8::from_rgba(
-                    m(c.red(), 16),
-                    m(c.green(), 8),
-                    m(c.blue(), 0),
-                    c.alpha(),
-                )
-                .unwrap();
-            }
-        }
+        Self::tint(&mut piece, tint);
         if key == "title" && l >= 448 && w > 60 {
             for (i, c) in piece.pixels_mut().iter_mut().enumerate() {
                 let u = i % w as usize;
@@ -204,21 +207,25 @@ impl Ui {
         );
     }
     pub(super) fn face(&mut self, id: u16, x: i32, y: i32, sz: i32) {
-        self.crop_face(id, x, y, sz, 100);
+        self.crop_face(id, x, y, sz, 100, 0xffffff);
     }
     pub(super) fn bust(&mut self, id: u16, x: i32, y: i32, sz: i32) {
-        self.crop_face(id, x, y, sz, if id == 0 { 53 } else { 89 });
+        self.tinted_bust(id, x, y, sz, 0xffffff);
     }
-    fn crop_face(&mut self, id: u16, x: i32, y: i32, sz: i32, percent: u32) {
+    pub(super) fn tinted_bust(&mut self, id: u16, x: i32, y: i32, sz: i32, tint: u32) {
+        self.crop_face(id, x, y, sz, if id == 0 { 53 } else { 89 }, tint);
+    }
+    fn crop_face(&mut self, id: u16, x: i32, y: i32, sz: i32, percent: u32, tint: u32) {
         let Some(Some(pic)) = self.art.portraits.get(&id) else {
             return;
         };
         let size = (pic.width().min(pic.height()) * percent / 100).max(1);
-        let Some(crop) = pic.as_ref().clone_rect(
+        let Some(mut crop) = pic.as_ref().clone_rect(
             IntRect::from_xywh(((pic.width() - size) / 2) as i32, 0, size, size).unwrap(),
         ) else {
             return;
         };
+        Self::tint(&mut crop, tint);
         Self::blit(&mut self.canvas, crop.as_ref(), [x, y, sz, sz], 1.);
     }
     pub(super) fn shade(&mut self, x: i32, y: i32, w: i32, h: i32, rgb: u32, a: u8) {
