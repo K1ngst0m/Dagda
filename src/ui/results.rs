@@ -168,42 +168,38 @@ impl Ui {
                         }
                         if g.raised {
                             self.shade(x, top, 129, h - 1, 0x159ab5, 85);
+                            let badge = (sz + 4) / 4;
                             self.art(
                                 "result",
                                 [22, 74, 48, 11],
-                                [x - 2, top + h - 17, 57, 14],
+                                [x - 1, top + h - badge - 2, sz + 2, badge],
                                 0xffffff,
                                 1.,
                             );
                         } else if !human && g.unit.ailments != 0 {
-                            self.condition(&g.unit, x, top + sz.saturating_sub(20).max(0));
+                            let tile = sz.min(24);
+                            self.condition_tile(&g.unit, x, top + sz + 3 - tile, tile);
                         }
                         if g.flash > 0 {
                             self.shade(x, top, 129, h - 1, 0x86f8ff, (g.flash * 5).min(120));
                         }
                         let left = x + sz + 3;
                         let w = 125 - sz;
-                        if h >= 46 {
-                            self.label(left, top + 19, 18., LIGHT, true, &g.unit.name, w);
-                            self.label(
-                                left,
-                                top + 37,
-                                17.,
-                                AQUA,
-                                true,
-                                &format!("Lv. {}  +{}", g.unit.level, g.xp),
-                                w,
-                            );
+                        let level = format!("Lv. {}", g.unit.level);
+                        let xp = format!("+{}", g.xp);
+                        // At four rows the portrait leaves room for six-digit
+                        // XP only if the level has a separate baseline.
+                        if h >= 40 {
+                            if h >= 56 {
+                                self.label(left, top + 15, 16., LIGHT, true, &g.unit.name, w);
+                            }
+                            self.figures(left, top + h - 27, 18., LIGHT, &level, w);
+                            self.figures(left, top + h - 8, 21., AQUA, &xp, w);
                         } else {
-                            self.label(
-                                left,
-                                top + h / 2 + 3,
-                                16.,
-                                LIGHT,
-                                true,
-                                &format!("Lv. {}   +{}", g.unit.level, g.xp),
-                                w,
-                            );
+                            let baseline = top + h / 2 + 3;
+                            let size = (h - 5).min(18) as f32;
+                            self.figures(left, baseline, size, LIGHT, &level, 39);
+                            self.figures(left + 42, baseline, size, AQUA, &xp, w - 42);
                         }
                         self.rect(left, top + h - 5, w, 3, RULE);
                         self.rect(left, top + h - 5, w * g.progress as i32 / 44, 3, AQUA);
@@ -313,4 +309,66 @@ impl Ui {
             self.hint(1055, 679, 173, Pad::A, crate::i18n::ALLOT, true);
         }
     }
+}
+
+#[test]
+fn reserve_xp_keeps_its_last_digit_at_every_row_count() -> crate::Result<()> {
+    use crate::{battle::Unit, results::Gain};
+    let Some(path) = crate::developer_env("TEST_GAME") else {
+        return Ok(());
+    };
+    let root = tempfile::tempdir()?;
+    let title = zakuro_fs::Title::load(std::path::Path::new(&path))?;
+    let mut ui = Ui::new(
+        root.path(),
+        &title,
+        &Default::default(),
+        false,
+        &Default::default(),
+        "en",
+    )?;
+    let gain = |xp| Gain {
+        unit: Unit {
+            level: 61,
+            ..Default::default()
+        },
+        xp,
+        progress: 24,
+        raised: true,
+        flash: 0,
+    };
+    for scale in [1, 2] {
+        ui.resize((W * scale, H * scale), 16. / 9.);
+        for rows in 1_usize..=9 {
+            let mut render = |xp| {
+                let stock = rows.saturating_sub(2).min(6);
+                let mut partners: Vec<_> = (0..4 * (rows - stock)).map(|_| gain(0)).collect();
+                partners.last_mut().unwrap().xp = xp;
+                let summary = Summary::Stock {
+                    entrance: 21,
+                    entries: (0..4 * stock).map(|_| gain(0)).collect(),
+                    partners,
+                    rewards: vec![],
+                };
+                ui.canvas.fill(tiny_skia::Color::TRANSPARENT);
+                ui.results(&summary, Default::default(), None);
+                ui.canvas
+                    .clone_rect(
+                        tiny_skia::IntRect::from_xywh(
+                            1164 * scale as i32,
+                            632 * scale as i32,
+                            85 * scale,
+                            68 * scale,
+                        )
+                        .unwrap(),
+                    )
+                    .unwrap()
+            };
+            assert!(
+                render(215046).data() != render(215047).data(),
+                "{rows} rows, {scale}x"
+            );
+        }
+    }
+    Ok(())
 }

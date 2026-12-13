@@ -192,12 +192,32 @@ impl Ui {
         }
     }
     fn label(&mut self, x: i32, baseline: i32, px: f32, col: u32, bold: bool, s: &str, max: i32) {
+        self.draw_line(x, baseline, Self::type_size(px), col, bold, s, max, true);
+    }
+    // Scale numeric readouts down to fit. An ellipsis would change the value.
+    fn figures(&mut self, x: i32, baseline: i32, px: f32, col: u32, s: &str, max: i32) {
+        self.draw_line(x, baseline, px, col, true, s, max, false);
+    }
+    fn draw_line(
+        &mut self,
+        x: i32,
+        baseline: i32,
+        px: f32,
+        col: u32,
+        bold: bool,
+        s: &str,
+        max: i32,
+        ellipsis: bool,
+    ) {
         if max < 1 || s.is_empty() {
             return;
         }
-        let px = Self::type_size(px);
         let translated = self.strings.get(s);
-        let short = self.fit(&translated, px, bold, max);
+        let short = if ellipsis {
+            self.fit(&translated, px, bold, max)
+        } else {
+            None
+        };
         let s = short.as_deref().unwrap_or(&translated);
         if !self.vector_text(s, bold)
             && self

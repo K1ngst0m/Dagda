@@ -5,7 +5,7 @@ impl Ui {
     pub(super) fn condition(&mut self, unit: &Unit, x: i32, y: i32) {
         self.condition_tile(unit, x, y, 24);
     }
-    fn condition_tile(&mut self, unit: &Unit, x: i32, y: i32, size: i32) {
+    pub(super) fn condition_tile(&mut self, unit: &Unit, x: i32, y: i32, size: i32) {
         // Bit positions follow the status selector. Bit 2 is never
         // presented by the party strip. All tiles are in st_icon.
         const ICONS: [(u16, i32, i32); 12] = [
