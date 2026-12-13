@@ -77,6 +77,7 @@ impl Art {
         for (key, name) in [
             ("title", "title/title_down"),
             ("commands", "commandmenu/menu_icon001"),
+            ("list", "commandmenu/commandlist001"),
             ("party", "partypanel/party_panel001"),
             ("save", "saveload/saveload"),
             ("panel", "messagewindow/m_window002"),
@@ -314,6 +315,7 @@ impl BitmapFont {
         y: i32,
         px: f32,
         col: u32,
+        bold: bool,
         s: &str,
         max: i32,
     ) -> bool {
@@ -321,7 +323,8 @@ impl BitmapFont {
         let Some(span) = self.span(s).filter(|n| *n > 0 && *n <= 4096) else {
             return false;
         };
-        let scale = (px / 20.).min(max as f32 / span as f32);
+        let sx = (px / 20.).min(max as f32 / span as f32);
+        let scale = (px / 20.).min(sx * 1.26);
         let mut line = Pixmap::new(span as u32 + 4, self.height as u32 + 2).unwrap();
         let mut pen = 2;
         for c in s.chars() {
@@ -345,25 +348,51 @@ impl BitmapFont {
             ..Default::default()
         };
         let tf = Transform::from_row(
-            scale,
+            sx,
             0.,
             0.,
             scale,
-            x as f32 - 2. * scale,
+            x as f32 - 2. * sx,
             y as f32 - (self.baseline + 1) as f32 * scale,
         );
+        // A4 coverage is very light after filtering. Reinforce the right
+        // edge of each stroke in source space, then outline the silhouette
+        // once. Drawing several shifted copies blurs the counters at 720p.
+        let stride = line.width() as usize;
+        let mut ink = vec![0u8; line.pixels().len()];
+        for (i, p) in line.pixels().iter().enumerate() {
+            let a = u16::from(p.alpha());
+            if a == 0 {
+                continue;
+            }
+            ink[i] = ink[i].max((a * 5 / 4).min(255) as u8);
+            if i % stride + 1 < stride {
+                ink[i + 1] = ink[i + 1].max((a * if bold { 7 } else { 4 } / 16) as u8);
+            }
+        }
         if col > 0x333333 {
+            let pixels = line.pixels_mut();
+            for i in stride + 1..ink.len() - stride {
+                let a = ink[i]
+                    .max(ink[i - stride])
+                    .max(ink[i + stride])
+                    .max(ink[i - 1])
+                    .max(ink[i + 1])
+                    .max(ink[i - stride - 1]);
+                if a > 0 {
+                    pixels[i] = PremultipliedColorU8::from_rgba(0, 0, 0, a).unwrap();
+                }
+            }
             canvas.draw_pixmap(
                 0,
                 0,
                 line.as_ref(),
                 &paint,
-                tf.post_translate(1.5, 1.5),
+                tf.post_translate(0.4, 0.65),
                 None,
             );
         }
-        for p in line.pixels_mut().iter_mut() {
-            let a = p.alpha();
+        for (p, a) in line.pixels_mut().iter_mut().zip(ink) {
             let ch = |s: u32| (((col >> s) & 255) * a as u32 / 255) as u8;
             *p = PremultipliedColorU8::from_rgba(ch(16), ch(8), ch(0), a).unwrap();
         }

@@ -25,12 +25,12 @@ impl Ui {
                 let on = active && i == info.row as usize && game.view.ready;
                 let pinned = !active && side == 1 && i == info.source as usize;
                 if on {
-                    self.cursor(x, top, w, h - 2)
+                    self.focus_bar(x - 5, top - 1, w + 5, h + 2, true)
                 } else {
+                    self.metal_row(x, top, w, h - 2);
                     if pinned {
                         self.shade(x, top, w, h - 2, 0x12608d, 180);
                     }
-                    self.rect(x, top, w, 1, RULE);
                 }
                 if active && hover == Some(i as u8) {
                     self.rect(x + w - 4, top, 4, h - 3, AQUA);

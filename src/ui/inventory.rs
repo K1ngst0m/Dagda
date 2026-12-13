@@ -12,9 +12,9 @@ impl Ui {
         let dx = shop::shift(list.mode);
         if let Some((n, max)) = list.quantity {
             self.panel(462 + dx, 24, 389, 70);
-            self.center(465 + dx, 70, 75, 37., AQUA, "−");
+            self.keycap(477 + dx, 40, 51, 38, "−", LIGHT);
             self.center(540 + dx, 68, 234, 29., LIGHT, &format!("×{n}  /  {max}"));
-            self.center(774 + dx, 70, 72, 37., AQUA, "+");
+            self.keycap(785 + dx, 40, 51, 38, "+", LIGHT);
         } else if list.mode != shop::APPRAISE {
             self.panel(462 + dx, 24, 389, 70);
             self.hint(465 + dx, 67, 115, Pad::L, "Prev", true);
@@ -41,23 +41,28 @@ impl Ui {
                 &format!("{}/{}", list.start + list.row as u16 + 1, list.total),
             );
         }
+        self.list_frame(x, y, w, h, list, true);
         for (i, e) in list.entries.iter().enumerate() {
             let top = y + h * i as i32;
             let selected = i == list.row as usize;
-            if selected {
-                self.cursor(x, top, w, h - 1)
-            } else {
-                self.rect(x, top, w, 1, RULE);
-            }
             if hover == Some(i as u8) {
                 self.rect(x + w - 6, top, 4, h - 3, LIGHT);
             }
             if let Some(icon) = e.icon {
-                self.element(
+                let side = if narrow {
+                    21
+                } else if selected {
+                    30
+                } else {
+                    25
+                };
+                self.affinity_icon(
                     icon,
-                    x + if narrow { 19 } else { 26 },
-                    top + if narrow { 4 } else { 7 },
-                    if narrow { 17 } else { 23 },
+                    x + if selected { -8 } else { 7 },
+                    top + if narrow { 3 } else { (h - side) / 2 },
+                    side,
+                    0,
+                    selected,
                 );
             }
             let (value, amount) = e.detail.split_once('×').unwrap_or(("", &e.detail));
@@ -75,7 +80,15 @@ impl Ui {
                     69,
                 );
             } else {
-                self.label(x + 55, top + 26, 25., col, true, &e.name, w - 302);
+                self.label(
+                    x + if selected { 33 } else { 43 },
+                    top + 27,
+                    if selected { 29. } else { 25. },
+                    col,
+                    true,
+                    &e.name,
+                    w - 288,
+                );
                 self.center(x + w - 244, top + 26, 120, 24., LIGHT, value.trim());
                 self.center(x + w - 120, top + 26, 94, 24., PALE, amount.trim());
             }
@@ -107,7 +120,7 @@ impl Ui {
                 if selected {
                     self.cursor(329, y, 622, 46);
                 } else {
-                    self.rect(329, y, 622, 1, RULE);
+                    self.metal_row(329, y, 622, 46);
                 }
                 self.element(20 + i as u8, 364, y + 7, 31);
                 self.label(
@@ -142,7 +155,7 @@ impl Ui {
                 if !c.open && i as u8 == c.row {
                     self.cursor(42, y, w - 16, 86);
                 }
-                self.rect(48, y, w - 27, 1, RULE);
+                self.metal_row(43, y, w - 18, 86);
                 for (j, id) in pair.portraits.iter().enumerate() {
                     self.face(*id, 56 + j as i32 * 71, y + 13, 56);
                 }
@@ -222,21 +235,17 @@ impl Ui {
                 PALE,
                 &format!("{} / {}", list.start + u16::from(list.row) + 1, list.total),
             );
+            self.list_frame(x, y, w, h, list, true);
             for (i, e) in list.entries.iter().enumerate() {
-                let t = y + (i as i32) * h;
+                let t = y + i as i32 * h;
                 let selected = i == list.row as usize;
-                if selected {
-                    self.cursor(x, t, w, h - 2);
-                } else {
-                    self.rect(x, t, w, 1, RULE);
-                }
                 if hover == Some(i as u8) {
                     self.rect(x - 4, t, 3, h - 2, LIGHT);
                 }
                 self.label(
-                    x + 40,
-                    t + 28,
-                    24.,
+                    if selected { x - 6 } else { x + 12 },
+                    t + 29,
+                    if selected { 29. } else { 25. },
                     if selected { AQUA } else { LIGHT },
                     true,
                     &e.name,
@@ -262,7 +271,7 @@ impl Ui {
                 if active {
                     self.cursor(x, top, w, h - 1)
                 } else {
-                    self.rect(x, top, w, 1, RULE)
+                    self.metal_row(x, top, w, h - 1)
                 }
                 if hover == Some(i as u8) {
                     self.rect(x + w - 5, top, 4, h - 2, LIGHT)
@@ -343,7 +352,7 @@ impl Ui {
                 if sel {
                     self.cursor(left, top, w - 2, h - 1);
                 } else {
-                    self.rect(left, top, w, 1, RULE);
+                    self.metal_row(left, top, w - 2, h - 1);
                 }
                 if hover == Some(i as u8) {
                     self.rect(left + w - 4, top, 3, h - 1, LIGHT);
@@ -454,55 +463,60 @@ impl Ui {
                 list.total
             ),
         );
+        self.list_frame(x, y, w, h, list, true);
         for (i, e) in list.entries.iter().enumerate() {
             let top = y + h * i as i32;
+            let mid = top + h / 2;
             let selected = i == list.row as usize;
-            if selected {
-                self.cursor(x, top, w, h - 2);
-            } else {
-                self.shade(x, top, w, h - 2, 0x010406, 120);
-                self.rect(x, top, w, 1, RULE);
-            }
             if hover == Some(i as u8) {
-                self.rect(x + w - 5, top, 3, h - 2, LIGHT);
+                self.rect(x + w - 5, top + 2, 3, h - 4, LIGHT);
             }
+            if list.mode == crate::fusion::SEARCH {
+                self.condition_row((x, top, w, h), e, selected);
+                continue;
+            }
+            if let Some(info) = list.skills.get(i) {
+                self.skill_strip((x, mid, w, h), e, info, selected);
+                continue;
+            }
+            let mut left = x + if selected { -7 } else { 9 };
             if let Some(icon) = e.icon {
-                self.element(icon, x + 28, top + 6, 26);
+                let size = if selected { 31 } else { 26 };
+                self.affinity_icon(icon, left, mid - size / 2, size, 0, selected);
+                left += size + 11;
             }
+            let suffix = if e.detail.is_empty() {
+                0
+            } else if search {
+                148
+            } else {
+                189
+            };
             self.label(
-                x + 57,
-                top + h / 2 + 8,
-                26.,
+                left,
+                mid + 9,
+                if selected { 30. } else { 26. },
                 if selected { AQUA } else { LIGHT },
                 true,
                 &e.name,
-                if e.detail.is_empty() {
-                    w - 70
-                } else if search {
-                    w - 215
-                } else {
-                    w - 280
-                },
+                x + w - left - suffix - 13,
             );
-            self.label(
-                x + w - if search { 147 } else { 212 },
-                top + h / 2 + 8,
-                24.,
-                if list.mode == crate::camp::APP {
-                    if e.detail == "Bought" {
-                        AQUA
-                    } else if e.detail.starts_with("NEW") {
-                        0xf2fd78
-                    } else {
-                        PALE
-                    }
-                } else {
-                    PALE
-                },
-                true,
-                &e.detail,
-                if search { 139 } else { 201 },
-            );
+            if suffix > 0 {
+                let color = match e.detail.as_str() {
+                    "Bought" if list.mode == crate::camp::APP => AQUA,
+                    s if list.mode == crate::camp::APP && s.starts_with("NEW") => 0xf2fd78,
+                    _ => PALE,
+                };
+                self.label(
+                    x + w - suffix,
+                    mid + 9,
+                    24.,
+                    color,
+                    true,
+                    &e.detail,
+                    suffix - 8,
+                );
+            }
         }
         if list.entries.is_empty() {
             self.center(x, y + 72, w, 28., MUTED, "No Data");

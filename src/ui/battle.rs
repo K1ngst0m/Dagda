@@ -63,38 +63,105 @@ impl Ui {
             1.,
         );
     }
-    fn vitals(&mut self, x: i32, y: i32, unit: &Unit, active: bool) {
-        self.shade(x, y, 271, 83, 0x020408, 209);
-        self.art("title", [0, 0, 250, 58], [x, y, 271, 83], 0x8ba4bc, 0.4);
+    pub(super) fn party_frame(&mut self, x: i32, y: i32, w: i32, h: i32, active: bool) {
+        self.rect(x - 2, y - 2, w + 4, h + 4, 0x010204);
+        self.rect(x, y, w, h, 0x14171a);
+        self.art("party", [0, 0, 77, 39], [x, y, w, h], 0xffffff, 0.9);
+        self.art(
+            "war",
+            [77, 0, 18, 30],
+            [x + 2, y + 2, h - 4, h - 4],
+            0xc0c4c9,
+            0.85,
+        );
+        self.art(
+            "war",
+            [78, 32, 32, 33],
+            [x + 1, y + 1, h - 2, h - 2],
+            0xcfd3d7,
+            0.9,
+        );
+        self.rect(x + h, y + 1, w - h - 1, 29, 0x272934);
+        self.art(
+            "list",
+            [115, 109, 140, 19],
+            [x + h, y + 1, w - h - 1, 29],
+            0xeeeeff,
+            0.94,
+        );
+        self.rect(x + h, y + 29, w - h - 1, 2, 0x040506);
+        self.outline(x, y, w, h, 2, 0x72828c);
         if active {
             self.art(
                 "party",
                 [162, 30, 86, 49],
-                [x - 3, y - 4, 277, 91],
-                0xafffff,
-                0.53 + 0.47 * self.motion.pulse(),
+                [x - 8, y - 7, w + 16, h + 14],
+                0xdaffff,
+                0.70 + 0.3 * self.motion.pulse(),
             );
+            self.outline(x, y, w, h, 2, 0x9ef4ff);
         }
-        self.face(unit.portrait, x + 2, y + 2, 79);
-        self.label(
-            x + 85,
+    }
+    fn vitals(&mut self, x: i32, y: i32, unit: &Unit, active: bool) {
+        self.party_frame(x, y, 286, 94, active);
+        self.bust(unit.portrait, x + 2, y + 2, 90);
+        self.label(x + 100, y + 23, 23., LIGHT, true, &unit.name, 118);
+        self.center(
+            x + 220,
             y + 23,
-            23.,
-            if active { CYAN } else { LIGHT },
-            true,
-            &unit.name,
-            127,
-        );
-        self.label(
-            x + 214,
-            y + 23,
-            18.,
+            63,
+            19.,
             PALE,
-            true,
             &format!("Lv.{}", unit.level),
-            55,
         );
-        self.gauges(x + 85, y + 33, 176, unit);
+        self.gauges(x + 99, y + 33, 180, unit);
+    }
+    fn partner_vitals(&mut self, u: &Unit, y: i32, assist: u8) {
+        let x = 23;
+        self.party_frame(x, y, 286, 94, false);
+        self.partner_face(u.id, x + 2, y + 2, 90);
+        self.art(
+            "selection",
+            [451, 48, 41, 11],
+            [x + 99, y + 6, 79, 21],
+            0xd9f6ff,
+            1.,
+        );
+        self.center(x + 179, y + 23, 103, 22., LIGHT, &u.name);
+        self.gauge(x + 99, y + 33, 180, u, 0, 28);
+        self.label(x + 99, y + 84, 18., LIGHT, true, "Assist", 53);
+        let pulse = self.motion.pulse();
+        for n in 0..8 {
+            let on = n < assist;
+            let l = x + 155 + i32::from(n) * 15;
+            for j in 0..19 {
+                let left = l + (18 - j) / 3;
+                self.rect(left - 1, y + 67 + j, 15, 1, 0x020305);
+                self.shade(
+                    left,
+                    y + 67 + j,
+                    12,
+                    1,
+                    if on {
+                        if j < 3 {
+                            0xb3ffff
+                        } else {
+                            0x3bcdec
+                        }
+                    } else {
+                        0x474858
+                    },
+                    if assist == 8 {
+                        (167. + pulse * 88.) as u8
+                    } else {
+                        255
+                    },
+                );
+            }
+        }
+        if assist == 8 {
+            self.center(x + 175, y + 84, 85, 20., LIGHT, "MAX");
+        }
     }
     fn impact(&mut self, u: &Unit, y: i32, value: i32) {
         if u.hp == 0 && u.max_mp > 0 {
@@ -106,9 +173,9 @@ impl Ui {
         }
         let t = self.motion.hit_progress(u.id);
         let color = if value > 0 { 0x65fda6 } else { 0xff694f };
-        let x = 288;
+        let x = 304;
         let top = y + 19 - (t * 18.) as i32;
-        self.shade(23, y, 271, 79, color, ((1. - t) * 132.) as u8);
+        self.shade(23, y, 286, 94, color, ((1. - t) * 132.) as u8);
         self.shade(x, top, 101, 49, BG, 219);
         self.center(x, top + 35, 101, 34., color, &format!("{value:+}"));
     }
@@ -166,6 +233,162 @@ impl Ui {
             }
         }
     }
+    pub(super) fn command_tile(&mut self, x: i32, y: i32, size: i32, selected: bool) {
+        let tone = if selected { 0x29ccff } else { 0xfff5da };
+        self.shade(x - 3, y - 2, size + 6, size + 6, 0x050507, 252);
+        self.art("commands", [173, 188, 33, 33], [x, y, size, size], tone, 1.);
+        if selected {
+            self.art(
+                "party",
+                [162, 30, 86, 49],
+                [x - 7, y - 7, size + 14, size + 14],
+                0xceffff,
+                0.74 + 0.25 * self.motion.pulse(),
+            );
+            self.outline(x, y, size, size, 2, 0x98ffff);
+            self.shade(x, y, size, size, LIGHT, (self.motion.flash() * 155.) as u8);
+        } else {
+            self.shade(x + 1, y + 1, size - 2, size - 2, 0xfff2d5, 142);
+            self.outline(x, y, size, size, 1, 0xf7edda);
+        }
+    }
+    fn commands(&mut self, b: &crate::battle::Battle, x: i32, t: i32, w: i32, hover: Option<u8>) {
+        // The command strip stays behind the open ability picker.
+        let count = if b.actor == 0 { 6 } else { 4 };
+        let open = b.mode == 8;
+        let active = if open { 0 } else { b.row };
+        let edge = w - 10;
+        self.art(
+            "panel",
+            [0, 10, 410, 108],
+            [x - 26, t - 18, count * w + 52, edge + 66],
+            0xffffff,
+            1.,
+        );
+        let names = ["Skill", "Item", "Talk", "Swap", "Flee", "Next"];
+        for i in 0..count {
+            let current = active == i as u8;
+            let j = if count == 4 && i > 0 { i + 2 } else { i };
+            let left = x + i * w + 5;
+            let up = if open {
+                if current {
+                    1.
+                } else {
+                    0.
+                }
+            } else {
+                self.motion.lift(i as u8, current)
+            };
+            let top = t + 9 - (up * 14.) as i32;
+            self.command_tile(left, top, edge, current);
+            let (a, c) = match j {
+                0 => (0, 0),
+                1 => (0, 3),
+                2 => (4, 8),
+                3 => (0, 8),
+                4 => (6, 7),
+                _ => (0, 0),
+            };
+            let sz = edge * 2 / 3;
+            let dst = [left + (edge - sz) / 2, top + (edge - sz) / 2 - 1, sz, sz];
+            let tint = if current { 0xffffff } else { 0x181711 };
+            if j == 5 {
+                self.art("war", [128, 72, 23, 23], dst, tint, 1.);
+            } else if j == 2 {
+                self.art("war", [153, 25, 22, 22], dst, tint, 1.);
+            } else if j == 3 {
+                self.art("war", [128, 49, 23, 22], dst, tint, 1.);
+            } else if j == 4 {
+                self.art("war", [153, 49, 22, 22], dst, tint, 1.);
+            } else {
+                self.art("commands", [a * 24, c * 24, 24, 24], dst, tint, 1.);
+            }
+            if !open && hover == Some(i as u8) {
+                self.outline(left, top, edge, edge, 3, 0xffffff);
+            }
+            self.center(
+                left - 4,
+                top + edge + 11,
+                w - 2,
+                if current { 26. } else { 23. },
+                if current { AQUA } else { LIGHT },
+                names[j as usize],
+            );
+        }
+    }
+    fn ability_picker(
+        &mut self,
+        b: &crate::battle::Battle,
+        hover: Option<u8>,
+        (x, t, w, h): (i32, i32, i32, i32),
+    ) {
+        let start = b.skill_start as usize;
+        let count = b.rows.len().min(6);
+        let height = count as i32 * h;
+        self.panel(x - 5, t - 5, w + 34, height + 10);
+        self.scroll_rail(x + w + 3, t, height, start, count, b.rows.len());
+        // Draw the enlarged selected strip last, on top of its neighbours.
+        let selected = b.row as usize;
+        for i in (start..start + count)
+            .filter(|&i| i != selected)
+            .chain(std::iter::once(selected))
+        {
+            let Some(name) = b.rows.get(i) else { continue };
+            let on = i == selected;
+            let y = t + (i as i32 - start as i32) * h;
+            let center = y + h / 2 + 4 * (i as i32 - selected as i32).signum();
+            let extend = if on {
+                (21. + 11. * self.motion.slide()) as i32
+            } else {
+                0
+            };
+            let left = x - extend;
+            if on {
+                self.focus_bar(left, y - 6, w + extend + 1, h + 12, true);
+            } else {
+                self.metal_row(left, y, w, h);
+            }
+            if hover == Some(i as u8) {
+                self.rect(left + 1, y + 2, 4, h - 4, LIGHT);
+            }
+            let size = if on { 42 } else { 33 };
+            if let Some(code) = b.icons.get(i).copied().flatten() {
+                self.affinity_icon(
+                    code,
+                    left + 9,
+                    center - size / 2,
+                    size,
+                    b.affinities.get(i).copied().unwrap_or_default(),
+                    on,
+                );
+            }
+            let cost = b.costs[i];
+            let blocked = cost > 0
+                && (b.sealed
+                    || b.party
+                        .get(b.actor as usize)
+                        .and_then(Option::as_ref)
+                        .is_some_and(|u| cost > u32::from(u.mp)));
+            let right = x + w - if on { 104 } else { 93 };
+            let tx = left + size + 19;
+            self.label(
+                tx,
+                center + if on { 12 } else { 10 },
+                if on { 38. } else { 29. },
+                if blocked {
+                    MUTED
+                } else if on {
+                    0xb0f3ff
+                } else {
+                    LIGHT
+                },
+                true,
+                name,
+                right - tx - 6,
+            );
+            self.price_mp(right, center, cost, blocked, on);
+        }
+    }
     pub(super) fn battle(&mut self, game: &Game, hover: Option<u8>) {
         let Some(b) = game.battle.as_ref() else {
             return;
@@ -203,60 +426,11 @@ impl Ui {
                         self.condition(u, 80, y + 2);
                     }
                     self.impact(u, y, b.impacts[i]);
-                    y += 86;
+                    y += 98;
                 }
             }
             if let Some(u) = &b.partner {
-                self.shade(23, y, 271, 85, BG, 209);
-                self.label(35, y + 23, 18., AQUA, true, "Partner", 104);
-                self.label(142, y + 23, 21., LIGHT, true, &u.name, 144);
-                let hp = self.motion.value(u.id, 0, u.hp).min(u.max_hp as f32);
-                self.shade(40, y + 37, 172, 8, BG, 240);
-                self.rect(
-                    40,
-                    y + 37,
-                    (172. * hp / u.max_hp.max(1) as f32).round() as i32,
-                    8,
-                    0xfbbe62,
-                );
-                self.label(
-                    231,
-                    y + 48,
-                    19.,
-                    if u.hp == 0 { 0xff564f } else { LIGHT },
-                    true,
-                    &if u.hp == 0 {
-                        "KO".into()
-                    } else {
-                        u.hp.to_string()
-                    },
-                    56,
-                );
-                self.label(36, y + 75, 17., AQUA, true, "Assist", 64);
-                let pulse = self.motion.pulse();
-                for i in 0..8 {
-                    let lit = i < b.assist;
-                    let x = 106 + i32::from(i) * 17;
-                    for j in 0..13 {
-                        self.shade(
-                            x + (12 - j) / 3,
-                            y + 62 + j,
-                            14,
-                            1,
-                            if lit { 0x3edbff } else { 0x4e5262 },
-                            if b.assist == 8 {
-                                (170. + 85. * pulse) as u8
-                            } else if lit {
-                                255
-                            } else {
-                                136
-                            },
-                        );
-                    }
-                }
-                if b.assist == 8 {
-                    self.center(243, y + 75, 49, 18., LIGHT, "MAX");
-                }
+                self.partner_vitals(u, y, b.assist);
                 if b.impacts[4] != 0 {
                     self.impact(u, y, b.impacts[4]);
                 }
@@ -266,32 +440,38 @@ impl Ui {
             return;
         }
         let (x, t, w, h) = crate::controls::geometry(game.view);
+        if b.mode == 8 || b.mode == 1 {
+            if b.mode == 8 {
+                let count = if b.actor == 0 { 6 } else { 4 };
+                self.commands(b, 1050 - count * 34, 519, 68, None);
+                self.ability_picker(b, hover, (x, t, w, h));
+            } else {
+                self.commands(b, x, t, w, hover);
+            }
+            self.help(&game.help);
+            self.action_footer(game);
+            return;
+        }
         if b.mode == 19 {
             // Mirror the horizontal target selector above the monsters.
             // The game's own pointer and lower-left name stay unobscured.
             let span = w * b.rows.len() as i32;
-            self.panel(x - 5, t - 38, span + 10, h + 43);
-            self.rect(x - 5, t - 38, span + 10, 2, CYAN);
-            self.label(x + 5, t - 9, 20., CYAN, true, "TARGET", 100);
+            self.panel(x - 5, t - 43, span + 10, h + 51);
+            self.label(x + 5, t - 12, 22., CYAN, true, "TARGET", 100);
             if let Some(skill) = b.skill.as_deref() {
+                if let Some(icon) = b.skill_icon {
+                    self.affinity_icon(icon, x + 104, t - 38, 30, 0, true);
+                }
                 self.label(
-                    x + 115,
-                    t - 9,
-                    22.,
+                    x + 148,
+                    t - 11,
+                    28.,
                     LIGHT,
                     true,
                     skill,
-                    if w < 150 { 183 } else { 359 },
+                    if w < 150 { 155 } else { 353 },
                 );
-                self.label(
-                    x + span - 90,
-                    t - 9,
-                    20.,
-                    CYAN,
-                    true,
-                    &format!("{} MP", b.cost),
-                    86,
-                );
+                self.price_mp(x + span - 90, t - 23, b.cost, false, false);
             }
             if w < 150 {
                 self.label(
@@ -314,13 +494,13 @@ impl Ui {
                     .flatten()
                     .filter(|id| self.art.portraits.get(id).is_some_and(Option::is_some));
                 if current {
-                    self.cursor(left, t, w - 2, h);
+                    self.focus_bar(left, t - 3, w - 2, h + 6, true);
                 } else {
-                    self.shade(left, t, w - 2, h, 0x050912, 180);
+                    self.metal_row(left, t, w - 2, h);
                 }
-                let inset = if w >= 70 { 34 } else { 1 };
+                let inset = if w >= 150 { 11 } else { 4 };
                 if let Some(id) = pic {
-                    let size = 42.min(w - inset - 4);
+                    let size = (if current { 42 } else { 36 }).min(w - inset - 4);
                     self.face(
                         id,
                         left + inset + (if w < 150 { (w - inset - size) / 2 } else { 0 }),
@@ -332,8 +512,8 @@ impl Ui {
                     let pad = if pic.is_some() { inset + 46 } else { inset };
                     self.label(
                         left + pad,
-                        t + 31,
-                        22.,
+                        t + 32,
+                        if current { 29. } else { 25. },
                         if current { CYAN } else { LIGHT },
                         true,
                         name,
@@ -357,7 +537,6 @@ impl Ui {
             return;
         }
         let heading = match b.mode {
-            1 => "COMMAND",
             4 => "STATUS",
             6 => "ANALYZE",
             22 | 34 | 45 => "TARGET",
@@ -386,57 +565,28 @@ impl Ui {
         }) {
             self.label(x + 124, t - 12, 21., LIGHT, true, name, w - 134)
         }
+        self.list_bars(x, t, w, h, b.rows.len(), Some(b.row as usize));
         for (i, line) in b.rows.iter().enumerate() {
-            let y = t + i as i32 * h;
             let current = i == b.row as usize;
-            if current {
-                self.cursor(x, y, w, h - 3);
-            } else {
-                self.shade(x, y, w, h - 3, 0x050912, 132);
-            }
+            let y = t + i as i32 * h;
+            let mut left = if current { x - 7 } else { x + 9 };
             if hover == Some(i as u8) {
-                self.rect(x - 6, y, 3, h - 3, LIGHT);
+                self.rect(left - 7, y + 3, 3, h - 6, LIGHT);
             }
-            let cost = b.costs.get(i);
-            let blocked = cost.is_some_and(|cost| {
-                *cost > 0
-                    && (b.sealed
-                        || b.party
-                            .get(b.actor as usize)
-                            .and_then(Option::as_ref)
-                            .is_some_and(|u| *cost > u32::from(u.mp)))
-            });
-            let icon = b.icons.get(i).copied().flatten();
-            if let Some(code) = icon {
-                self.element(code, x + 32, y + (h - 28) / 2, 25);
+            if let Some(icon) = b.icons.get(i).copied().flatten() {
+                let size = (h - 8).min(if current { 34 } else { 29 });
+                self.affinity_icon(icon, left, y + (h - size) / 2, size, 0, current);
+                left += size + 10;
             }
-            let inset = if icon.is_some() { 65 } else { 39 };
             self.label(
-                x + inset,
-                y + h / 2 + 6,
-                24.,
-                if blocked {
-                    MUTED
-                } else if current {
-                    CYAN
-                } else {
-                    LIGHT
-                },
+                left,
+                y + h / 2 + 9,
+                if current { 28. } else { 24. },
+                if current { AQUA } else { LIGHT },
                 true,
                 line,
-                w - inset - if cost.is_some() { 90 } else { 9 },
+                x + w - left - 9,
             );
-            if let Some(cost) = cost {
-                self.label(
-                    x + w - 77,
-                    y + h / 2 + 5,
-                    19.,
-                    if blocked { 0xff715c } else { CYAN },
-                    true,
-                    &format!("{cost} MP"),
-                    72,
-                );
-            }
         }
         if b.mode == 6 {
             self.floating_help(641, t + h * b.rows.len() as i32 + 14, 410, &game.help);

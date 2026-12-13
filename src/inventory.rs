@@ -15,7 +15,15 @@ pub struct Entry {
     pub icon: Option<u8>,
 }
 #[derive(Debug, Default, Serialize, PartialEq, Eq)]
+pub struct SkillInfo {
+    pub rank: i8,
+    pub cost: Option<u32>,
+    pub caster: Option<(u16, String, bool)>,
+}
+#[derive(Debug, Default, Serialize, PartialEq, Eq)]
 pub struct List {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub skills: Vec<SkillInfo>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub learnable: Vec<Option<u8>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -236,19 +244,29 @@ pub fn list(m: &Memory, camp: &crate::menu::Camp) -> Option<List> {
         return None;
     }
     let len = (total - start).min(11);
+    let mut skills = Vec::new();
     let mut entries = Vec::new();
     for i in start..start + len {
         let e = if grid == 3 {
             let pair = words::<8>(m, p.checked_add(ids + 8 * i)?)?;
             let id = half(&pair, 0);
-            let from = unit(m, m.plain_read32(0x57f69c)?, half(&pair, 4) as i16)?;
+            let user = half(&pair, 4) as i16;
+            let from = unit(m, m.plain_read32(0x57f69c)?, user)?;
+            let cost = skill_cost(m, user, id).map(|n| n as u32);
+            skills.push(SkillInfo {
+                rank: skill_rank(m, user, id).unwrap_or_default(),
+                cost,
+                caster: Some((
+                    from.portrait,
+                    from.name,
+                    cost.is_some_and(|n| n > from.mp.into()) || from.hp == 0,
+                )),
+            });
             Entry {
                 id,
                 name: skill_name(m, id),
                 icon: skill_icon(m, id),
-                detail: skill_cost(m, half(&pair, 4) as i16, id)
-                    .map(|n| format!("{}    {n} MP", from.name))
-                    .unwrap_or(from.name),
+                ..Default::default()
             }
         } else {
             let a = p.checked_add(ids + 2 * i)?;
@@ -275,6 +293,7 @@ pub fn list(m: &Memory, camp: &crate::menu::Camp) -> Option<List> {
         }
     }
     Some(List {
+        skills,
         learnable: Vec::new(),
         main_partner: None,
         quantity: None,
@@ -348,9 +367,8 @@ fn hero_and_demon_costs_have_different_rank_origins() {
     r[0x3f] = 0x20;
     assert_eq!(ranked_cost(&r, 3, true), 5);
 }
-pub fn skill_cost(m: &Memory, user: i16, id: u16) -> Option<i32> {
+fn learned_rank(m: &Memory, user: i16, id: u16) -> Option<i8> {
     let root = m.plain_read32(0x57f69c)?;
-    let r = words::<0x88>(m, keyed(m, 4, id)?)?;
     let offset = match user {
         -1 => 0x90,
         0..=23 => 0xf4 + user as u32 * 0x12c,
@@ -360,6 +378,30 @@ pub fn skill_cost(m: &Memory, user: i16, id: u16) -> Option<i32> {
     let rank = (0..8)
         .find(|i| half(&u, 0x34 + i * 2) == id)
         .map_or(0, |i| u[0x44 + i] as i8);
+    Some(rank)
+}
+fn display_rank(raw: i8, hero: bool) -> i8 {
+    if hero {
+        raw.max(1) - 1
+    } else {
+        raw
+    }
+}
+pub fn skill_rank(m: &Memory, user: i16, id: u16) -> Option<i8> {
+    Some(display_rank(learned_rank(m, user, id)?, user == -1))
+}
+#[test]
+fn affinity_marks_use_the_learned_level_or_signed_demon_rating() {
+    assert_eq!(
+        [2, 2, 1, 2, 1].map(|v| display_rank(v, true)),
+        [1, 1, 0, 1, 0]
+    );
+    assert_eq!([-2, 0, 1].map(|v| display_rank(v, false)), [-2, 0, 1]);
+}
+pub fn skill_cost(m: &Memory, user: i16, id: u16) -> Option<i32> {
+    let root = m.plain_read32(0x57f69c)?;
+    let r = words::<0x88>(m, keyed(m, 4, id)?)?;
+    let rank = learned_rank(m, user, id)?;
     let mut cost = ranked_cost(&r, rank, user == -1);
     if user >= 0 {
         let bits = m.plain_read32(root.checked_add(0x2d68)?)?;

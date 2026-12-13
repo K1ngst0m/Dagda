@@ -44,8 +44,11 @@ impl Ui {
             let y = t + i as i32 * h;
             if c.row as usize == i {
                 self.cursor(x, y, w, h - 4);
-            } else if c.current == Some(i as u8) {
-                self.shade(x, y, w, h - 4, AQUA, 174);
+            } else {
+                self.metal_row(x, y, w, h - 4);
+                if c.current == Some(i as u8) {
+                    self.shade(x, y, w, h - 4, AQUA, 108);
+                }
             }
             if hover == Some(i as u8) {
                 self.rect(x + w - 4, y, 3, h - 4, LIGHT);

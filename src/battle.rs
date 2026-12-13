@@ -167,12 +167,16 @@ pub struct Battle {
     pub impacts: [i32; 5],
     pub rows: Vec<String>,
     pub icons: Vec<Option<u8>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub affinities: Vec<i8>,
+    pub skill_start: u8,
     pub row: u8,
     pub cost: u32,
     pub sealed: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub costs: Vec<u32>,
     pub skill: Option<String>,
+    pub skill_icon: Option<u8>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub targets: Vec<Option<u16>>,
     pub offset: u16,
@@ -362,9 +366,13 @@ impl Battle {
                         b.icons.push(Some(9));
                     }
                     b.costs.resize(b.icons.len(), 0);
+                    b.affinities.resize(b.icons.len(), 0);
+                    b.skill_start = word(grid, 0x24).min(skill_count.saturating_sub(6)) as u8;
                     let user = half(&slots, 2 * actor) as i16;
                     for id in ids {
                         b.icons.push(crate::inventory::skill_icon(m, id));
+                        b.affinities
+                            .push(crate::inventory::skill_rank(m, user, id).unwrap_or_default());
                         b.costs.push(
                             crate::inventory::skill_cost(m, user, id)
                                 .unwrap_or_default()
@@ -454,8 +462,16 @@ impl Battle {
                     b.rows.clear()
                 }
                 if mode == 19 && word(list, 0x48) == 0 {
-                    b.skill =
-                        skills().and_then(|(rows, _, _)| rows.get(selected as usize).cloned());
+                    if let Some((rows, ids, gun)) = skills() {
+                        b.skill = rows.get(selected as usize).cloned();
+                        b.skill_icon = match selected {
+                            0 => Some(7),
+                            1 if gun => Some(9),
+                            n => ids
+                                .get(n as usize - 1 - usize::from(gun))
+                                .and_then(|&id| crate::inventory::skill_icon(m, id)),
+                        };
+                    }
                     b.cost = pending_cost().unwrap_or(0);
                 }
             }

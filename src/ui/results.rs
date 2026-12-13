@@ -182,7 +182,7 @@ impl Ui {
                     if i == usize::from(list.row) {
                         self.cursor(x, t, w, h - 1);
                     } else {
-                        self.rect(x, t, w, 1, RULE);
+                        self.metal_row(x, t, w, h - 1);
                     }
                     if hover == Some(i as u8) {
                         self.rect(x, t, 4, h - 1, AQUA);
@@ -228,7 +228,7 @@ impl Ui {
             if on {
                 self.cursor(x, top, w, h - 2)
             } else {
-                self.rect(x, top, w, 1, RULE);
+                self.metal_row(x, top, w, h - 2);
             }
             if hover.is_some_and(|a| i32::from(a) == idx) {
                 self.rect(x + w - 4, top, 4, h - 2, LIGHT);

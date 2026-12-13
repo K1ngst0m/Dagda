@@ -108,7 +108,12 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
         (640 - w * count / 2, 509, w, 111)
     } else if view.page == Page::Battle {
         let h = 46.min(500 / (view.count as i32).max(1));
-        if view.mode == 6 {
+        if view.mode == 8 {
+            (855, 495 - 49 * i32::from(view.count.min(6)), 366, 49)
+        } else if view.mode == 1 {
+            let w = 92;
+            (640 - w * i32::from(view.count) / 2, 445, w, 101)
+        } else if view.mode == 6 {
             (644, 136, 318, 36)
         } else if view.mode == 19 {
             let count = i32::from(view.count.max(1));
@@ -185,11 +190,34 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
         if view.count == 0 {
             return None;
         }
-        if view.page == Page::Battle && view.mode == 19 && view.choice.is_none() {
+        if view.page == Page::Battle && view.mode == 8 && view.choice.is_none() {
             let (l, t, w, h) = geometry(view);
-            return ((t as f32..(t + h) as f32).contains(&y)
-                && (l as f32..(l + w * i32::from(view.count)) as f32).contains(&x))
-            .then(|| Intent::Row(((x as i32 - l) / w) as u8));
+            // Navigation targets are absolute, even when only six skills fit.
+            let current = t + (i32::from(view.row) - i32::from(view.skill_start)) * h;
+            if (l as f32 - 32.0..(l + w) as f32).contains(&x)
+                && (current as f32 - 6.0..(current + h + 6) as f32).contains(&y)
+                && view.row < view.count
+            {
+                return Some(Intent::Row(view.row));
+            }
+            if (l as f32..(l + w) as f32).contains(&x)
+                && (t as f32..(t + h * i32::from(view.count.min(6))) as f32).contains(&y)
+            {
+                return Some(Intent::Row(
+                    view.skill_start + ((y - t as f32) / h as f32) as u8,
+                ));
+            }
+        }
+        if view.page == Page::Battle && matches!(view.mode, 1 | 19) && view.choice.is_none() {
+            let (l, t, w, h) = geometry(view);
+            if (t as f32..(t + h) as f32).contains(&y)
+                && (l as f32..(l + w * i32::from(view.count)) as f32).contains(&x)
+            {
+                return Some(Intent::Row(((x as i32 - l) / w) as u8));
+            }
+            if view.mode == 19 {
+                return None;
+            }
         }
         if view.choice.is_none() && (632.0..707.0).contains(&y) && (860.0..1250.0).contains(&x) {
             if matches!(view.page, Page::Battle) && matches!(view.mode, 6 | 19) {
@@ -325,6 +353,28 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
             return None;
         }
     }
+    // The active strip covers several pixels of its neighbours.
+    // Route those clicks to the topmost row before ordinary row division.
+    if view.choice.is_none()
+        && view.row < view.count
+        && ((view.page == Page::Battle && !matches!(view.mode, 1 | 8 | 19))
+            || (view.page == Page::List
+                && !matches!(
+                    view.mode,
+                    crate::database::PARTNER_SKILLS
+                        | crate::journal::MODE
+                        | crate::camp::PARTNER
+                        | 108
+                        | crate::results::REPLACE
+                )))
+    {
+        let top = t + h * i32::from(view.row);
+        if ((l - 18) as f32..(l + w) as f32).contains(&x)
+            && ((top - 3) as f32..(top + h + 3) as f32).contains(&y)
+        {
+            return Some(Intent::Row(view.row));
+        }
+    }
     if view.choice.is_none() && view.page == Page::List && crate::fusion::search_page(view.mode) {
         if (l as f32..(l + w) as f32).contains(&x)
             && (t as f32..(t + h * i32::from(view.count)) as f32).contains(&y)
@@ -419,7 +469,8 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
         if view.page == Page::Title {
             return None;
         }
-    } else if (l as f32..(l + w) as f32).contains(&x)
+    } else if !(view.page == Page::Battle && matches!(view.mode, 1 | 8) && view.choice.is_none())
+        && (l as f32..(l + w) as f32).contains(&x)
         && (t as f32..(t + view.count as i32 * h) as f32).contains(&y)
     {
         return Some(Intent::Row(((y - t as f32) / h as f32) as u8));
@@ -824,21 +875,83 @@ mod tests {
     #[test]
     fn all_battle_commands_remain_clickable_after_scrolling() {
         for count in 7..=10 {
-            let view = View {
-                page: Page::Battle,
-                mode: 8,
-                count,
-                row: count - 1,
-                ready: true,
-                shortcuts: 0x227,
-                ..Default::default()
-            };
-            let (x, y, w, h) = geometry(view);
-            for row in 0..count {
-                let point = ((x + w / 2) as f32, (y + i32::from(row) * h + h / 2) as f32);
-                assert!(matches!(hit_test(view, point), Some(Intent::Row(index)) if index == row));
+            for start in 0..=count - 6 {
+                for selected in start..start + 6 {
+                    let view = View {
+                        page: Page::Battle,
+                        mode: 8,
+                        count,
+                        row: selected,
+                        skill_start: start,
+                        ready: true,
+                        shortcuts: 0x227,
+                        ..Default::default()
+                    };
+                    let (x, y, w, h) = geometry(view);
+                    for n in 0..6 {
+                        let point = ((x + w / 2) as f32, (y + i32::from(n) * h + h / 2) as f32);
+                        assert!(
+                            matches!(hit_test(view,point), Some(Intent::Row(index)) if index==start+n)
+                        );
+                    }
+                    let sy = y + i32::from(selected - start) * h;
+                    assert!(
+                        matches!(hit_test(view,((x-23)as f32,(sy-4)as f32)),Some(Intent::Row(index)) if index==selected)
+                    );
+                    assert!(hit_test(view, ((x + 10) as f32, (y + 6 * h + 12) as f32)).is_none());
+                }
             }
         }
+    }
+    #[test]
+    fn raised_row_owns_its_border_even_over_a_neighbour() {
+        for mode in [crate::fusion::SEARCH, crate::status::DEMON, 2] {
+            let v = View {
+                page: Page::List,
+                row: 2,
+                count: 5,
+                ready: true,
+                mode,
+                ..Default::default()
+            };
+            let (l, t, _, h) = geometry(v);
+            for point in [
+                (l - 11, t + 2 * h),
+                (l + 4, t + 2 * h - 2),
+                (l + 4, t + 3 * h + 1),
+            ] {
+                assert!(matches!(
+                    hit_test(v, (point.0 as f32, point.1 as f32)),
+                    Some(Intent::Row(2))
+                ));
+            }
+            assert!(matches!(
+                hit_test(v, ((l + 5) as f32, (t + 3 * h + 5) as f32)),
+                Some(Intent::Row(3))
+            ));
+        }
+    }
+    #[test]
+    fn horizontal_command_rail_has_no_hidden_rows() {
+        let view = View {
+            page: Page::Battle,
+            mode: 1,
+            count: 6,
+            ready: true,
+            shortcuts: 0x227,
+            ..Default::default()
+        };
+        let (x, y, w, h) = geometry(view);
+        for i in 0..6 {
+            assert!(
+                matches!(hit_test(view,((x+w*i+8)as f32,(y+8)as f32)),Some(Intent::Row(n))if i==n as i32)
+            );
+        }
+        assert!(hit_test(view, ((x + 7) as f32, (y + h + 10) as f32)).is_none());
+        assert!(matches!(
+            hit_test(view, (1155., 673.)),
+            Some(Intent::Confirm)
+        ));
     }
     #[test]
     fn scout_advances_and_selects_without_covering_the_speaker() {

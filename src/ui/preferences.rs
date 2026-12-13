@@ -167,7 +167,7 @@ impl Ui {
             if m.row == i {
                 self.cursor(left, top, w - 2, h - 2);
             } else {
-                self.rect(left, top, w - 2, 1, RULE);
+                self.metal_row(left, top, w - 2, h - 2);
             }
             let key = if split { 290 } else { 423 };
             self.label(left + 47, top + h / 2 + 9, 26., LIGHT, true, name, key - 56);
@@ -204,15 +204,33 @@ impl Ui {
                     let key = m.legends.name(button);
                     let x = layout.x + slot * i as i32;
                     let baseline = y + height + 49;
-                    let key_width = (key.len() as i32 * 13 + 25).clamp(62, slot / 2);
-                    self.center(x, baseline, key_width, 21., AQUA, &key);
-                    self.center(
-                        x + key_width,
-                        baseline,
-                        slot - key_width - 10,
-                        22.,
-                        PALE,
-                        caption,
+                    self.key_hint(x, baseline, slot - 3, &key, caption, true);
+                }
+                return;
+            }
+        }
+        if !m.pad_prompts && m.notice.is_empty() && !m.listening {
+            let keys: &[(&str, &str)] = match m.page {
+                Tab::Main if m.row == 2 => &[("Left / Right", "Adjust"), ("Enter", "Mute")],
+                Tab::Main if (3..=5).contains(&m.row) => &[],
+                Tab::Main | Tab::Keys | Tab::Buttons => {
+                    &[("Enter", "Select"), ("Esc", "Back"), ("F1", "Resume")]
+                }
+                Tab::Mods if m.mods.editable() && rows.len() > 1 => {
+                    &[("Enter", "Toggle package"), ("Esc", "Discard changes")]
+                }
+                _ => &[],
+            };
+            if !keys.is_empty() {
+                let cell = 680 / keys.len() as i32;
+                for (i, &(key, label)) in keys.iter().enumerate() {
+                    self.key_hint(
+                        300 + cell * i as i32,
+                        y + height + 49,
+                        cell - 3,
+                        key,
+                        label,
+                        true,
                     );
                 }
                 return;

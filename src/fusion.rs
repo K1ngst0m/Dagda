@@ -4,7 +4,7 @@ use crate::{
     game::{word, words},
     inventory::List,
 };
-pub use search::{OPTIONS, SEARCH};
+pub use search::{ANY, OPTIONS, SEARCH};
 use zakuro_core::memory::Memory;
 #[derive(Debug, serde::Serialize, PartialEq, Eq)]
 pub struct Pair {
@@ -53,6 +53,7 @@ fn skills(m: &Memory, slots: &[u8], n: usize, row: u32, start: u32, editing: boo
         return None;
     }
     let mut entries = vec![];
+    let mut skills = vec![];
     for i in start as usize..(n + usize::from(editing)).min(start as usize + 10) {
         if i == n {
             entries.push(Entry {
@@ -63,6 +64,10 @@ fn skills(m: &Memory, slots: &[u8], n: usize, row: u32, start: u32, editing: boo
         }
         let id = half(slots, i * 2);
         let cost = crate::inventory::base_cost(m, id);
+        skills.push(crate::inventory::SkillInfo {
+            cost: cost.filter(|v| *v > 0).map(u32::from),
+            ..Default::default()
+        });
         entries.push(Entry {
             id,
             name: if id == 0 {
@@ -71,9 +76,7 @@ fn skills(m: &Memory, slots: &[u8], n: usize, row: u32, start: u32, editing: boo
                 skill_name(m, id)
             },
             icon: skill_icon(m, id),
-            detail: cost
-                .filter(|&v| v > 0)
-                .map_or(String::new(), |v| format!("{v} MP")),
+            detail: String::new(),
         });
     }
     Some(List {
@@ -89,6 +92,7 @@ fn skills(m: &Memory, slots: &[u8], n: usize, row: u32, start: u32, editing: boo
         total: (n + usize::from(editing)) as u16,
         ready: row < entries.len() as u32,
         entries,
+        skills,
         help: crate::menu::help(m),
         ..Default::default()
     })

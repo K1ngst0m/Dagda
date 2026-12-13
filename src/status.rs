@@ -16,7 +16,7 @@ pub const ORDER: u8 = 153;
 pub const QUICK: u8 = 156;
 pub const VIEW_HERO: u8 = 157;
 
-fn skill(m: &Memory, user: Option<i16>, id: u16) -> Entry {
+fn skill(m: &Memory, user: Option<i16>, id: u16) -> inventory::SkillInfo {
     let base = inventory::base_cost(m, id).unwrap_or_default();
     let cost = if base == 0 {
         0
@@ -24,11 +24,12 @@ fn skill(m: &Memory, user: Option<i16>, id: u16) -> Entry {
         user.and_then(|idx| inventory::skill_cost(m, idx, id))
             .unwrap_or(i32::from(base))
     };
-    Entry {
-        id,
-        name: skill_name(m, id),
-        detail: format!("{cost} MP"),
-        icon: inventory::skill_icon(m, id),
+    inventory::SkillInfo {
+        rank: user
+            .and_then(|u| inventory::skill_rank(m, u, id))
+            .unwrap_or_default(),
+        cost: Some(cost as u32),
+        caster: None,
     }
 }
 fn ordering(m: &Memory, status: u32, save: u32) -> Option<List> {
@@ -53,12 +54,19 @@ fn ordering(m: &Memory, status: u32, save: u32) -> Option<List> {
         let id = half(&work, 8 * i as usize);
         // Unassigned, unlocked slots remain selectable move targets.
         let mut e = if matches!(id, 0 | 0xffff) {
+            list.skills.push(Default::default());
             Entry {
                 name: "– – –".into(),
                 ..Default::default()
             }
         } else {
-            skill(m, slot, id)
+            list.skills.push(skill(m, slot, id));
+            Entry {
+                id,
+                name: skill_name(m, id),
+                icon: inventory::skill_icon(m, id),
+                ..Default::default()
+            }
         };
         if i == pinned {
             e.detail = "Move".into()
@@ -118,9 +126,7 @@ pub fn party(m: &Memory) -> Option<List> {
                 })
             };
             list.mode = if hero { HERO } else { DEMON };
-            for e in &mut list.entries {
-                *e = skill(m, user, e.id)
-            }
+            list.skills = list.entries.iter().map(|e| skill(m, user, e.id)).collect();
             if !hero {
                 list.learnable = inventory::learnable(m, p)?;
             }

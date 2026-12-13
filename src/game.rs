@@ -68,6 +68,7 @@ pub struct View {
     pub page: Page,
     pub row: u8,
     pub count: u8,
+    pub skill_start: u8,
     pub choice: Option<u8>,
     pub partner_level: bool,
     pub ready: bool,
@@ -280,6 +281,7 @@ impl Game {
             }
             if let Some(b) = &self.battle {
                 next.row = b.row;
+                next.skill_start = b.skill_start;
                 next.count = b.rows.len() as u8;
                 next.mode = b.mode;
                 next.ready = b.visible() && !b.rows.is_empty();

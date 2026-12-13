@@ -18,9 +18,7 @@ impl Ui {
     pub(super) fn action_bar(&mut self, game: &Game) {
         for (x, y, key, label) in crate::actions::actions(game.view) {
             let w = crate::actions::KEY_WIDTH;
-            self.shade(x, y, w - 1, 47, BG, 222);
-            self.rect(x, y, w - 1, 1, RULE);
-            self.hint(x + 4, y + 32, w - 9, key, label, true);
+            self.hint(x, y + 32, w - 2, key, label, true);
         }
     }
     pub fn input_source(&mut self, menu: &Menu) {
@@ -49,16 +47,74 @@ impl Ui {
     }
     pub(super) fn hint(&mut self, x: i32, y: i32, w: i32, k: Pad, s: &str, active: bool) {
         let key = self.binding(k);
-        let width = (key.len() as i32 * 13 + 11).clamp(33, w / 2);
-        self.center(x, y, width, 21., if active { AQUA } else { MUTED }, &key);
+        self.key_hint(x, y, w, &key, s, active)
+    }
+    pub(super) fn key_hint(&mut self, x: i32, y: i32, w: i32, key: &str, s: &str, active: bool) {
+        if w < 36 {
+            return;
+        }
+        let width = (key.chars().count() as i32 * 12 + 14).clamp(31, (w * 5 / 11).max(31));
+        let top = y - 30;
+        self.rect(x, top, w, 42, 0x030407);
+        self.art(
+            "help",
+            [204, 27, 52, 21],
+            [x, top, w, 42],
+            if active { 0x242834 } else { 0x15171b },
+            1.,
+        );
+        self.art(
+            "help",
+            [0, 216, 50, 29],
+            [x + 3, top + 3, w - 6, 36],
+            0xbfcfdc,
+            0.66,
+        );
+        self.rect(
+            x + 4,
+            top + 1,
+            w - 8,
+            1,
+            if active { 0x929ba5 } else { 0x404855 },
+        );
+        let ink = if active { 0xffffff } else { 0x828791 };
+        self.keycap(x + 5, top + 5, width, 32, key, ink);
         self.center(
-            x + width,
-            y,
-            w - width,
-            22.,
+            x + width + 8,
+            y - 1,
+            w - width - 13,
+            23.,
             if active { LIGHT } else { MUTED },
             s,
         );
+    }
+    pub(super) fn keycap(&mut self, x: i32, y: i32, w: i32, h: i32, key: &str, color: u32) {
+        let gamepad = self.hints.stamp.is_some_and(|s| s.1);
+        if gamepad && key.chars().count() == 1 && w <= 36 {
+            self.art(
+                "help",
+                [205, 0, 12, 12],
+                [x - 2, y - 2, h + 4, h + 4],
+                color,
+                1.,
+            );
+        } else {
+            // Chamfer the corners of the hardware key, keeping the border
+            // weight independent of the binding name or language.
+            self.rect(x + 3, y - 1, w - 6, h + 2, 0x000000);
+            self.rect(x - 1, y + 3, w + 2, h - 6, 0x000000);
+            for i in 0..h {
+                let cut = (4 - i.min(h - 1 - i)).max(0);
+                self.rect(
+                    x + cut,
+                    y + i,
+                    w - 2 * cut,
+                    1,
+                    if i >= h - 3 { 0x97a3af } else { color },
+                );
+            }
+        }
+        self.center(x + 2, y + h / 2 + 7, w - 4, 21., 0x0b1018, key);
     }
     pub(super) fn dialogue(&mut self, mode: u8, hover: Option<u8>) {
         use crate::dialogue::*;

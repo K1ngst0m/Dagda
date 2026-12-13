@@ -31,9 +31,10 @@ impl Ui {
             }
             let x = l + w * i32::from(i % 4);
             let y = t + h * i32::from(i / 4);
-            self.shade(x, y, w - 3, h - 4, if i < 4 { 0x1c2f40 } else { BG }, 206);
             if game.view.row == n {
-                self.cursor(x, y, w - 3, h - 4);
+                self.focus_bar(x - 2, y - 2, w + 1, h, true);
+            } else {
+                self.metal_row(x, y, w - 3, h - 4);
             }
             if hover == Some(n) {
                 self.rect(x, y, w - 3, 2, LIGHT);
@@ -87,5 +88,71 @@ impl Ui {
         }
         self.help(&game.help);
         self.footer(true, true);
+    }
+}
+
+impl Ui {
+    pub(super) fn condition_row(
+        &mut self,
+        (x, y, w, h): (i32, i32, i32, i32),
+        e: &crate::inventory::Entry,
+        active: bool,
+    ) {
+        let mid = y + h / 2;
+        let left = if active { x - 9 } else { x + 8 };
+        let toggle = matches!(e.id, 3 | 4 | 13..=15);
+        if matches!(e.id, 2 | 5 | 12) {
+            self.outline(left, mid - 12, 24, 24, 2, AQUA);
+            self.center(left + 1, mid + 8, 22, 25., AQUA, &e.detail);
+            self.center(x + 33, mid + 9, w - 68, 25., LIGHT, &e.name);
+            return;
+        }
+        if active && toggle {
+            self.rect(x - 13, y + 2, w + 8, h - 4, 0x51d9fa);
+        }
+        let checked = if toggle {
+            e.detail == "On"
+        } else {
+            e.detail != crate::fusion::ANY
+        };
+        self.rect(left, mid - 10, 21, 21, 0x040609);
+        self.outline(left, mid - 10, 21, 21, 2, 0x78909a);
+        if checked {
+            for i in 0..7 {
+                self.rect(left + 2 + i, mid - 4 + i, 4, 5, 0xe13224);
+            }
+            for i in 0..16 {
+                self.rect(left + 8 + i, mid + 2 - i, 4, 5, 0xff3627);
+            }
+        }
+        let color = if active && toggle {
+            0x06101b
+        } else if active {
+            AQUA
+        } else {
+            LIGHT
+        };
+        self.label(
+            left + 31,
+            mid + 9,
+            if active { 27. } else { 24. },
+            color,
+            true,
+            &e.name,
+            if toggle { w - 52 } else { 160 },
+        );
+        if !toggle {
+            let l = x + 201;
+            self.shade(l, mid - 14, w - 208, 29, 0x000000, 205);
+            self.label(l + 6, mid + 8, 24., LIGHT, true, &e.detail, w - 247);
+            self.outline(x + w - 32, mid - 12, 22, 25, 1, 0xcddae6);
+            self.art(
+                "list",
+                [32, 20, 11, 7],
+                [x + w - 30, mid - 5, 18, 12],
+                LIGHT,
+                1.,
+            );
+        }
     }
 }

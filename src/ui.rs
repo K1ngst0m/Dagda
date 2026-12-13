@@ -9,6 +9,7 @@ mod fusion;
 mod hints;
 mod inventory;
 pub mod layout;
+mod metal;
 mod name;
 mod preferences;
 mod results;
@@ -28,12 +29,12 @@ use zakuro_core::services::keyboard::Request;
 pub const W: u32 = 1280;
 pub const H: u32 = 720;
 const BG: u32 = 0x03070e;
-const LIGHT: u32 = 0xeaf3ef;
-const PALE: u32 = 0xb4c6d0;
-const MUTED: u32 = 0x899ca8;
-const AQUA: u32 = 0x76e7ff;
+const LIGHT: u32 = 0xffffff;
+const PALE: u32 = 0xe0e6ee;
+const MUTED: u32 = 0xa8b2c1;
+const AQUA: u32 = 0x8deaff;
 
-const RULE: u32 = 0x2c4445;
+const RULE: u32 = 0x678698;
 
 fn font(data: &Path, bold: bool) -> Result<FontArc> {
     let weight = if bold { "Bold" } else { "Regular" };
@@ -155,12 +156,16 @@ impl Ui {
         }
     }
     fn label(&mut self, x: i32, baseline: i32, px: f32, col: u32, bold: bool, s: &str, max: i32) {
+        if max < 1 || s.is_empty() {
+            return;
+        }
+        let px = Self::type_size(px);
         let s = self.strings.get(s).map(String::as_str).unwrap_or(s);
         if self
             .art
             .font
             .as_ref()
-            .is_some_and(|f| f.draw(&mut self.canvas, x, baseline, px, col, s, max))
+            .is_some_and(|f| f.draw(&mut self.canvas, x, baseline, px, col, bold, s, max))
         {
             return;
         }
@@ -360,8 +365,7 @@ impl Ui {
             if selected {
                 self.cursor(l, t, w - 3, h);
             } else {
-                self.shade(l, t, w - 3, h, 0x03070d, 120);
-                self.rect(l, t, w - 3, 1, RULE);
+                self.metal_row(l, t, w - 3, h);
             }
             if hover == Some(i as u8) {
                 self.rect(l, t + h - 3, w - 3, 3, LIGHT);
@@ -552,7 +556,7 @@ impl Ui {
                         330,
                     );
                 }
-                self.shade(left, top, 159, 80, 0x050711, 219);
+                self.metal_row(left, top, 159, 80);
                 if game.view.row as usize == index {
                     self.art(
                         "party",
@@ -566,7 +570,7 @@ impl Ui {
                     self.rect(left, top, 159, 3, LIGHT);
                 }
                 if let Some(u) = slot {
-                    self.face(u.portrait, left + 3, top + 1, 37);
+                    self.bust(u.portrait, left + 3, top + 1, 37);
                     let status_width = if u.ailments != 0 {
                         self.condition(u, left + 133, top + 4);
                         26
@@ -608,27 +612,31 @@ impl Ui {
             let left = 60 + 292 * col;
             let top = if row == 0 { 144 } else { 202 + row * 95 };
             if i == 0 || i == 4 {
-                self.panel(54, top - 38, 1173, 34);
-                self.label(
-                    74,
-                    top - 13,
-                    22.,
-                    LIGHT,
-                    true,
-                    if i == 0 { "Party" } else { "Stock" },
-                    135,
+                self.metal_row(55, top - 39, 1170, 35);
+                self.art(
+                    "war",
+                    [78, 32, 32, 33],
+                    [56, top - 38, 1168, 33],
+                    0xc6e1ea,
+                    0.9,
                 );
+                self.center(
+                    55,
+                    top - 13,
+                    1170,
+                    26.,
+                    LIGHT,
+                    if i == 0 { "Party" } else { "Stock" },
+                );
+                if i == 4 {
+                    let count = game.roster.iter().skip(4).flatten().count();
+                    self.rect(711, top - 36, 66, 28, 0x111820);
+                    self.center(711, top - 14, 66, 22., AQUA, &count.to_string());
+                }
             }
-            self.shade(left, top, 286, 92, 0x080910, 197);
-            self.art(
-                "title",
-                [0, 0, 260, 66],
-                [left, top, 286, 92],
-                0x819ba2,
-                0.37,
-            );
             if let Some(u) = slot {
-                self.face(u.portrait, left, top + 1, 90);
+                self.party_frame(left, top, 286, 92, false);
+                self.bust(u.portrait, left + 2, top + 1, 90);
                 self.condition(u, left + 66, top + 1);
                 self.label(left + 95, top + 26, 24., LIGHT, true, &u.name, 130);
                 self.label(
@@ -640,7 +648,7 @@ impl Ui {
                     &format!("Lv.{}", u.level),
                     60,
                 );
-                self.gauges(left + 95, top + 39, 178, u);
+                self.gauges(left + 98, top + 33, 181, u);
                 if i >= 4 && game.roster.iter().take(4).flatten().any(|a| a.id == u.id) {
                     self.art(
                         "party",
@@ -651,6 +659,15 @@ impl Ui {
                     );
                 }
             } else {
+                self.rect(left, top, 286, 92, 0x15171e);
+                self.art(
+                    "war",
+                    [78, 32, 32, 33],
+                    [left, top, 286, 92],
+                    0x9eacb8,
+                    0.76,
+                );
+                self.outline(left, top, 286, 92, 2, 0x7d8a92);
                 self.art(
                     "party",
                     [3, 58, 57, 20],
@@ -669,7 +686,7 @@ impl Ui {
         self.art(
             "panel",
             [0, 11, 410, 110],
-            [-38, 462, 1356, 200],
+            [-38, 486, 1356, 174],
             0xffffff,
             1.,
         );
@@ -679,31 +696,6 @@ impl Ui {
             let selected = i == c.row as usize;
             let lift = self.motion.lift(i as u8, selected);
             let t = t - (12. * lift).round() as i32 + ((1. - self.motion.reveal()) * 25.) as i32;
-            if selected {
-                self.art(
-                    "party",
-                    [164, 32, 82, 45],
-                    [left, t - 4, w, h + 4],
-                    0x7addff,
-                    1.,
-                );
-                self.shade(
-                    left + 6,
-                    t + 3,
-                    w - 12,
-                    h - 10,
-                    0x057cb4,
-                    106 + (64. * self.motion.pulse()) as u8,
-                );
-                self.shade(
-                    left + 6,
-                    t + 3,
-                    w - 12,
-                    h - 10,
-                    LIGHT,
-                    (193. * self.motion.flash()) as u8,
-                );
-            }
             if hover == Some(i as u8) {
                 self.rect(left + 10, t + h - 5, w - 20, 2, LIGHT);
             }
@@ -744,11 +736,13 @@ impl Ui {
                 51 => (2, 6),
                 _ => (6, 2),
             };
+            let side = if selected { 80 } else { 75 };
+            self.command_tile(left + (w - side) / 2, t + 70 - side, side, selected);
             self.art(
                 "commands",
                 [24 * a, 24 * b, 24, 24],
                 [left + w / 2 - 28, t + 6, 56, 56],
-                if selected { 0x94f3ff } else { 0xe5dbc4 },
+                if selected { 0xffffff } else { 0x1b160e },
                 1.,
             );
             self.center(
@@ -757,7 +751,11 @@ impl Ui {
                 w - 16,
                 26.,
                 if selected { AQUA } else { LIGHT },
-                cmd.label(),
+                if cmd.id == 7 && !self.strings.contains_key(cmd.label()) {
+                    "Mido"
+                } else {
+                    cmd.label()
+                },
             );
         }
         if reveal < 1. {
@@ -774,35 +772,66 @@ impl Ui {
         self.footer(true, game.can_confirm());
     }
     fn gauges(&mut self, x: i32, y: i32, w: i32, u: &crate::battle::Unit) {
-        for (i, (tag, v, m, c)) in [
+        let step = if w < 160 { 22 } else { 28 };
+        for i in 0..2 {
+            self.gauge(x, y + step * i as i32, w, u, i, step);
+        }
+    }
+    fn gauge(&mut self, x: i32, y: i32, w: i32, u: &crate::battle::Unit, i: usize, step: i32) {
+        let (v, m, tag, c) = if i == 0 {
             (
-                "HP",
                 u.hp,
                 u.max_hp,
+                "HP",
                 if u.hp as u32 * 4 <= u.max_hp as u32 {
-                    0xff5c4c
+                    0xff5242
                 } else {
-                    0xfbbe62
+                    0xffc43c
                 },
-            ),
-            ("MP", u.mp, u.max_mp, AQUA),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let y = y + i as i32 * 24;
-            self.label(x, y + 15, 18., c, true, tag, 31);
-            self.shade(x + 33, y + 5, w - 91, 9, 0x000000, 223);
+            )
+        } else {
+            (u.mp, u.max_mp, "MP", 0x28cff8)
+        };
+        let small = step < 25;
+        let num = if small { 44 } else { 57 };
+        let label = if small { 27 } else { 33 };
+        let top = y + step - 10;
+        let track = w - num - 3;
+        // The bevel runs behind the HP / MP label, above the gauge.
+        for j in 0..step - 12 {
             self.rect(
-                x + 33,
-                y + 5,
-                ((w - 91) as f32 * self.motion.value(u.id, i, v).min(m as f32) / m.max(1) as f32)
-                    .round() as i32,
-                8,
-                c,
+                x,
+                y + j + 1,
+                track * 4 / 5 - j,
+                1,
+                if j < 2 { 0x98a8b8 } else { 0xd5d5d2 },
             );
-            self.label(x + w - 50, y + 15, 19., LIGHT, true, &v.to_string(), 48);
         }
+        self.rect(x - 1, top - 1, track + 2, 10, 0x020406);
+        self.rect(x, top, track, 8, 0x383a44);
+        let progress = (track as f32 * self.motion.value(u.id, i, v).min(m as f32)
+            / m.max(1) as f32)
+            .round() as i32;
+        self.rect(x, top, progress, 8, c);
+        self.shade(x, top, progress, 2, 0xffffff, 104);
+        self.shade(x, top + 6, progress, 2, 0x130a07, 100);
+        self.label(
+            x,
+            y + step - 9,
+            if small { 15. } else { 17. },
+            c,
+            true,
+            tag,
+            label,
+        );
+        self.center(
+            x + w - num,
+            y + step - 6,
+            num,
+            if small { 20. } else { 25. },
+            if i == 0 && v == 0 { 0xff624e } else { LIGHT },
+            &v.to_string(),
+        );
     }
     fn prompt(&mut self, game: &Game, hover: Option<u8>) {
         let c = game.choices.as_ref().unwrap();
@@ -831,6 +860,8 @@ impl Ui {
             let selected = i == c.row as usize;
             if selected {
                 self.cursor(l, y, w, h - 3);
+            } else {
+                self.metal_row(l, y, w, h - 3);
             }
             if hover == Some(i as u8) {
                 self.rect(l + w - 5, y + 2, 3, h - 8, LIGHT);
@@ -838,7 +869,7 @@ impl Ui {
             self.label(
                 l + 42,
                 y + h / 2 + 7,
-                28f32.min(h as f32 - 4.),
+                (if selected { 32f32 } else { 28f32 }).min(h as f32 - 4.),
                 if selected { AQUA } else { LIGHT },
                 true,
                 line,

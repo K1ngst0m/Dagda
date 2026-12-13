@@ -247,10 +247,14 @@ pub fn status_tab(m: &Memory, status: u32, tab: u16) -> Option<List> {
     for i in window(total, 0, row, 8, 8)? {
         let skill = half(&skills, i as usize * 2);
         let cost = crate::inventory::base_cost(m, skill).unwrap_or_default();
+        list.skills.push(crate::inventory::SkillInfo {
+            cost: Some(cost.into()),
+            ..Default::default()
+        });
         list.entries.push(Entry {
             id: skill,
             name: crate::battle::skill_name(m, skill),
-            detail: format!("{cost} MP"),
+            detail: String::new(),
             icon: crate::inventory::skill_icon(m, skill),
         })
     }

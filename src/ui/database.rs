@@ -15,7 +15,7 @@ impl Ui {
                 if selected {
                     self.cursor(l, top, w - 6, h - 1);
                 } else {
-                    self.rect(l, top, w - 6, 1, RULE);
+                    self.metal_row(l, top, w - 6, h - 1);
                 }
                 if hover == Some(i as u8) {
                     self.rect(l, top, 3, h - 2, LIGHT);
@@ -75,25 +75,22 @@ impl Ui {
                 format!("{} / {}", first + list.row as u16, list.total)
             };
             self.center(x + w - 95, y - 21, 92, 20., PALE, &indicator);
-            if list.total as usize > list.entries.len() {
-                self.rect(x + w + 4, y, 3, height, RULE);
-                let progress = height / i32::from(list.total).max(1);
-                self.rect(
-                    x + w + 4,
-                    y + progress * i32::from(list.start),
-                    3,
-                    progress * list.entries.len() as i32,
-                    AQUA,
+            let selectable = view.mode != LOG && !biography(view.mode);
+            if selectable {
+                self.list_frame(x, y, w, h, list, true);
+            } else {
+                self.scroll_rail(
+                    x + w + 3,
+                    y,
+                    height,
+                    list.start as usize,
+                    list.entries.len(),
+                    list.total as usize,
                 );
             }
             for (i, e) in list.entries.iter().enumerate() {
                 let top = y + h * i as i32;
-                let selected = view.mode != LOG && !biography(view.mode) && i == list.row as usize;
-                if selected {
-                    self.cursor(x, top, w, h - 2)
-                } else {
-                    self.rect(x, top, w, 1, RULE);
-                }
+                let selected = selectable && i == list.row as usize;
                 if hover == Some(i as u8) && view.mode != LOG && !biography(view.mode) {
                     self.rect(x + w - 5, top + 2, 4, h - 5, LIGHT);
                 }
@@ -112,11 +109,12 @@ impl Ui {
                     if view.mode == ORDER && e.detail == "Move" {
                         self.shade(x, top, w, h - 1, 0x0878ae, 134);
                     }
-                    if let Some(icon) = e.icon {
-                        self.element(icon, x + 46, top + 6, 24);
-                    }
-                    self.label(x + 68, top + 27, 22., color, true, &e.name, w - 150);
-                    self.label(x + w - 75, top + 27, 21., PALE, true, &e.detail, 74);
+                    self.skill_strip(
+                        (x, top + h / 2, w, h),
+                        e,
+                        list.skills.get(i).unwrap_or(&Default::default()),
+                        selected,
+                    );
                 } else if biography(view.mode) {
                     self.label(x + 12, top + 27, 25., LIGHT, false, &e.name, w - 24);
                 } else if view.mode == INBOX {

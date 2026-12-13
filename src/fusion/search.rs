@@ -28,7 +28,7 @@ const TYPES: [&str; 20] = [
     "Auto-Mana Aid",
     "Auto-Item",
 ];
-const ANY: &str = "Don't specify";
+pub const ANY: &str = "Don't specify";
 
 fn level(i: usize) -> Option<String> {
     match i {
@@ -182,6 +182,7 @@ pub(super) fn read(m: &Memory, ptr: u32, state: u32) -> Option<List> {
         for i in range {
             let id = condition(i);
             entries.push(Entry {
+                id: id as u16,
                 name: name(m, &labels, id)?,
                 detail: detail(m, id, &f)?,
                 ..Default::default()

@@ -12,6 +12,13 @@ impl Ui {
                 }
             }
         }
+        if let Some(list) = &game.list {
+            for skill in &list.skills {
+                if let Some((id, _, _)) = &skill.caster {
+                    self.art.portrait(title, *id);
+                }
+            }
+        }
         if let Some(l) = game
             .list
             .as_ref()
@@ -187,10 +194,16 @@ impl Ui {
         );
     }
     pub(super) fn face(&mut self, id: u16, x: i32, y: i32, sz: i32) {
+        self.crop_face(id, x, y, sz, 100);
+    }
+    pub(super) fn bust(&mut self, id: u16, x: i32, y: i32, sz: i32) {
+        self.crop_face(id, x, y, sz, if id == 0 { 53 } else { 89 });
+    }
+    fn crop_face(&mut self, id: u16, x: i32, y: i32, sz: i32, percent: u32) {
         let Some(Some(pic)) = self.art.portraits.get(&id) else {
             return;
         };
-        let size = pic.width().min(pic.height());
+        let size = (pic.width().min(pic.height()) * percent / 100).max(1);
         let Some(crop) = pic.as_ref().clone_rect(
             IntRect::from_xywh(((pic.width() - size) / 2) as i32, 0, size, size).unwrap(),
         ) else {
@@ -224,25 +237,27 @@ impl Ui {
         );
     }
     pub(super) fn panel(&mut self, x: i32, y: i32, w: i32, h: i32) {
-        self.art(
-            "panel",
-            [0, 12, 410, 104],
-            [x - 25, y - 18, w + 50, h + 36],
-            0xffffff,
-            0.98,
-        );
-        self.shade(x, y, w, h, 0x02060b, 142);
-        self.art("title", [0, 0, 320, 64], [x, y, w, h], 0x80b6c4, 0.25);
+        self.backplate(x, y, w, h);
+    }
+    pub(super) fn type_size(px: f32) -> f32 {
+        px + if px < 20. {
+            3.0
+        } else if px < 30. {
+            2.25
+        } else {
+            1.
+        }
     }
     pub(super) fn center(&mut self, x: i32, y: i32, w: i32, px: f32, c: u32, s: &str) {
         let label = self.strings.get(s).map(String::as_str).unwrap_or(s);
+        let size = Self::type_size(px);
         let width = self
             .art
             .font
             .as_ref()
             .and_then(|f| f.span(label))
-            .map(|n| n as f32 * px / 20.)
-            .unwrap_or_else(|| label.chars().count() as f32 * px * 0.75);
+            .map(|n| n as f32 * size / 20.)
+            .unwrap_or_else(|| label.chars().count() as f32 * size * 0.75);
         self.label(
             x + (w - width.round() as i32).max(0) / 2,
             y,
@@ -254,30 +269,16 @@ impl Ui {
         );
     }
     pub(super) fn cursor(&mut self, x: i32, y: i32, w: i32, h: i32) {
-        let pulse = self.motion.pulse();
-        let shift = ((1. - self.motion.slide()) * 9.).round() as i32;
-        let x = x + shift;
-        let w = w - shift;
-        self.shade(x, y, w, h, 0x033149, 185);
-        self.shade(x, y, w, h, 0xb0f8ff, (self.motion.flash() * 158.) as u8);
-        self.art(
-            "party",
-            [162, 0, 89, 30],
-            [x - 3, y - 3, w + 6, h + 6],
-            0x7fefff,
-            0.22 + 0.20 * pulse,
-        );
-        self.rect(x, y, w, 1, AQUA);
-        self.rect(x, y + h - 1, w, 1, AQUA);
-        if w < 70 {
-            return;
+        self.focus_bar(x, y, w, h, false);
+        if w >= 70 && h >= 23 && h <= 72 {
+            let pulse = self.motion.pulse();
+            self.art(
+                "selection",
+                [140, 74, 25, 20],
+                [x + 2 + (4. * pulse) as i32, y + h / 2 - 10, 24, 20],
+                0xbcf5ff,
+                0.68 + 0.32 * pulse,
+            );
         }
-        self.art(
-            "selection",
-            [140, 74, 25, 20],
-            [x + 3 + (6. * pulse) as i32, y + h / 2 - 10, 25, 20],
-            AQUA,
-            0.58 + 0.42 * pulse,
-        );
     }
 }
