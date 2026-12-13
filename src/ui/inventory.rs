@@ -292,30 +292,23 @@ impl Ui {
                 let new = i + 1 == list.entries.len() && !list.secondary.is_empty();
                 let active = (list.ready || game.choices.is_some()) && list.row as usize == i;
                 if active {
-                    self.cursor(x, top, w, h - 1)
+                    self.focus_bar(x, top, w, h - 1, false)
                 } else {
                     self.metal_row(x, top, w, h - 1)
                 }
                 if hover == Some(i as u8) {
                     self.rect(x + w - 5, top, 4, h - 2, LIGHT)
                 }
-                if let Some(icon) = e.icon {
-                    self.element(icon, x + 18, top + 4, 23);
-                }
-                let color = if active || new { AQUA } else { LIGHT };
-                self.label(
-                    x + 39,
-                    top + 24,
-                    22.,
-                    color,
-                    true,
-                    &e.name,
-                    if new { 207 } else { 275 },
-                );
+                let inset = if new { 64 } else { 0 } + if active { 16 } else { 0 };
                 if new {
-                    self.label(x + 252, top + 23, 18., AQUA, true, "New", 63);
+                    self.center(x + 3, top + 27, 58, 20., AQUA, "New");
                 }
-                self.label(x + w - 86, top + 24, 21., PALE, true, &e.detail, 80);
+                self.skill_strip(
+                    (x + inset, top + h / 2, w - inset, h),
+                    e,
+                    &list.skills[i],
+                    active,
+                );
             }
             let mut top = bottom + 12;
             if !list.learnable.is_empty() {

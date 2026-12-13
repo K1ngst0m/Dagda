@@ -205,15 +205,10 @@ impl Summary {
                 }
                 let mut list = crate::database::status_tab(m, status, 3)?;
                 if slot < 24 {
-                    for e in &mut list.entries {
-                        if crate::inventory::base_cost(m, e.id) != Some(0) {
-                            if let Some(cost) =
-                                crate::inventory::skill_cost(m, i16::from(slot), e.id)
-                            {
-                                e.detail = format!("{cost} MP");
-                            }
-                        }
-                    }
+                    stage_skills(m, status, &mut list)?;
+                } else {
+                    // Partner abilities have no MP gauge.
+                    list.skills.clear();
                 }
                 list.learnable = crate::inventory::learnable(m, status)?;
                 Some(Self::Level { slot, list })
@@ -301,10 +296,32 @@ fn evolution_and_level_up_have_distinct_pending_skills() {
     assert_eq!(offered(&s, false), Some(101));
 }
 
+// The status widget already has the new species during evolution. The
+// party's learned ranks do not yet include the pending skill.
+fn stage_skills(m: &Memory, status: u32, list: &mut crate::inventory::List) -> Option<()> {
+    let species = m.plain_read32(status.checked_add(0x598)?)? as u16;
+    list.skills = list
+        .entries
+        .iter()
+        .map(|entry| {
+            // Passives have no active-skill table row. The result sheet
+            // explicitly shows zero MP for them.
+            if entry.id >= 401 && entry.id != u16::MAX {
+                return crate::inventory::SkillInfo {
+                    cost: Some(0),
+                    ..Default::default()
+                };
+            }
+            crate::inventory::preview_skill(m, species, entry.id).unwrap_or_default()
+        })
+        .collect();
+    Some(())
+}
+
 /// While an inherited skill is being replaced the status widget holds a
 /// staged copy. The persistent demon still has the previous skills.
 pub fn replacement(m: &Memory) -> Option<crate::inventory::List> {
-    use crate::inventory::{base_cost, skill_cost, skill_icon, Entry, List};
+    use crate::inventory::{skill_icon, Entry, List};
     let p = m
         .plain_read32(ROOT)
         .filter(|p| (0x100000..0x40000000).contains(p))?;
@@ -343,19 +360,15 @@ pub fn replacement(m: &Memory) -> Option<crate::inventory::List> {
         if skill == 0 || skill == 0xffff || (new && i + 1 != count as usize) {
             return None;
         }
-        let cost = match base_cost(m, skill) {
-            Some(0) => 0,
-            _ => skill_cost(m, id as i16, skill).unwrap_or_default(),
-        };
         entries.push(Entry {
             id: skill,
             name: battle::skill_name(m, skill),
             icon: skill_icon(m, skill),
-            detail: format!("{cost} MP"),
+            ..Default::default()
         });
     }
     let pending = count == 9 || crate::data::half(&s, 2 * (count as usize - 1)) == 0;
-    Some(List {
+    let mut list = List {
         mode: REPLACE,
         heading: if pending {
             "Select skill to forget"
@@ -383,5 +396,7 @@ pub fn replacement(m: &Memory) -> Option<crate::inventory::List> {
             vec![]
         },
         ..Default::default()
-    })
+    };
+    stage_skills(m, status, &mut list)?;
+    Some(list)
 }

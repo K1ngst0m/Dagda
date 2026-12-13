@@ -202,38 +202,22 @@ impl Ui {
                 self.label(x + 10, y - 13, 24., AQUA, true, "Skills", w - 20);
                 for (i, e) in list.entries.iter().enumerate() {
                     let t = y + i as i32 * h;
-                    if i == usize::from(list.row) {
-                        self.cursor(x, t, w, h - 1);
+                    let selected = i == usize::from(list.row);
+                    if selected {
+                        self.focus_bar(x, t, w, h - 1, false);
                     } else {
                         self.metal_row(x, t, w, h - 1);
                     }
                     if hover == Some(i as u8) {
                         self.rect(x, t, 4, h - 1, AQUA);
                     }
-                    if let Some(icon) = e.icon {
-                        self.element(icon, x + 38, t + 3, h - 7);
-                    }
-                    let cost_width = if e.detail.is_empty() { 0 } else { 72 };
-                    self.label(
-                        x + 72,
-                        t + h - 8,
-                        22.,
-                        LIGHT,
-                        true,
-                        &e.name,
-                        w - 81 - cost_width,
+                    let inset = if selected { 16 } else { 0 };
+                    self.skill_strip(
+                        (x + inset, t + h / 2, w - inset, h),
+                        e,
+                        list.skills.get(i).unwrap_or(&Default::default()),
+                        selected,
                     );
-                    if cost_width != 0 {
-                        self.label(
-                            x + w - cost_width,
-                            t + h - 8,
-                            20.,
-                            AQUA,
-                            true,
-                            &e.detail,
-                            cost_width - 4,
-                        );
-                    }
                 }
                 self.learnable(x, bottom, w, &list.learnable);
                 self.floating_help(x - 11, bottom + extra + 56, w + 22, &list.help);

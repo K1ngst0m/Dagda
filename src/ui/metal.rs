@@ -193,7 +193,10 @@ impl Ui {
         );
     }
     pub(super) fn price_mp(&mut self, x: i32, y: i32, cost: u32, blocked: bool, big: bool) {
-        let h = if big { 36 } else { 30 };
+        self.mp_badge(x, y, cost, blocked, if big { 36 } else { 30 });
+    }
+    fn mp_badge(&mut self, x: i32, y: i32, cost: u32, blocked: bool, h: i32) {
+        let big = h > 30;
         let y = y - h / 2;
         let w = if big { 96 } else { 84 };
         self.rect(x, y, w, h, 0x010205);
@@ -203,7 +206,7 @@ impl Ui {
             x + 1,
             y + h - 6,
             w - 42,
-            if big { 32. } else { 26. },
+            (h - 4) as f32,
             if blocked { 0xff725a } else { LIGHT },
             &cost.to_string(),
         );
@@ -314,12 +317,12 @@ impl Ui {
         } else if let Some(cost) = info.cost {
             let big = on && tall;
             right -= if big { 96 } else { 84 };
-            self.price_mp(
+            self.mp_badge(
                 right,
                 mid,
                 cost,
                 info.caster.as_ref().is_some_and(|c| c.short_mp),
-                big,
+                if big { 36 } else { (h - 2).min(30) },
             );
         }
         if let Some(caster) = &info.caster {

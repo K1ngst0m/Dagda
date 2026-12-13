@@ -81,7 +81,7 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
         let top = (518 - i32::from(view.count) * 42).min(161);
         (883, top, 350, 42)
     } else if view.page == Page::List && view.mode == crate::results::REPLACE {
-        (815, 99, 424, 32)
+        (815, 99, 424, 40)
     } else if view.page == Page::List && crate::database::is_page(view.mode) {
         match view.mode {
             crate::database::PARTNER_SKILLS => {
@@ -194,7 +194,8 @@ pub fn prompt_keys(view: View) -> impl Iterator<Item = (i32, i32, Pad, &'static 
 }
 pub fn replacement_keys(view: View) -> impl Iterator<Item = (i32, i32, Pad, &'static str)> {
     let keys = crate::actions::choice_buttons(view);
-    let left = 1254 - 167 * keys.clone().count() as i32;
+    // The original Choose indicator occupies the bottom-right corner.
+    let left = 1087 - 167 * keys.clone().count() as i32;
     keys.enumerate()
         .map(move |(i, (k, label))| (left + 167 * i as i32, 656, k, label))
 }
@@ -1669,17 +1670,21 @@ mod tests {
             shortcuts: 18944,
             ..Default::default()
         };
-        assert!(matches!(hit_test(v, (997., 179.)), Some(Intent::Row(2))));
+        for i in 0..5 {
+            let y = 119. + 40. * f32::from(i);
+            assert!(matches!(hit_test(v, (997., y)), Some(Intent::Row(row)) if row == i));
+        }
         v.choice = Some(0);
         v.count = 2;
         assert!(hit_test(v, (997., 179.)).is_none());
         assert!(matches!(hit_test(v, (568., 431.)), Some(Intent::Row(1))));
         assert!(matches!(
-            hit_test(v, (812., 676.)),
+            hit_test(v, (645., 676.)),
             Some(Intent::Shortcut(Pad::R))
         ));
-        assert!(matches!(hit_test(v, (991., 676.)), Some(Intent::Back)));
-        assert!(matches!(hit_test(v, (1198., 676.)), Some(Intent::Confirm)));
+        assert!(matches!(hit_test(v, (824., 676.)), Some(Intent::Back)));
+        assert!(matches!(hit_test(v, (1031., 676.)), Some(Intent::Confirm)));
+        assert!(hit_test(v, (1198., 676.)).is_none());
     }
     #[test]
     fn fusion_slots_and_parents_only_take_clicks_when_focused() {
