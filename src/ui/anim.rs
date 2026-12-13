@@ -209,6 +209,18 @@ impl Motion {
         let age = self.now.saturating_sub(start).saturating_sub(4) % 60;
         99 - (age.abs_diff(30) * 58 / 30) as u8
     }
+    // The portrait dims after MP is taken, then the light builds over ten
+    // vblanks. It cuts out before the effect slot is released.
+    pub fn cast_light(&self, id: u16) -> (u32, u8) {
+        let Some(bar) = self.bars.get(&id) else {
+            return (0, 0);
+        };
+        match self.now.saturating_sub(bar.start) {
+            2..=8 => (0, 36),
+            age @ 9..=27 => (0xfff3ca, (156. * eased(age - 8, 10)) as u8),
+            _ => (0, 0),
+        }
+    }
     pub fn hit_progress(&self, id: u16) -> f32 {
         self.bars
             .get(&id)

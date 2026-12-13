@@ -363,6 +363,7 @@ pub struct Battle {
     pub order: [Option<u8>; 4],
     pub assist: u8,
     pub impacts: [i32; 5],
+    pub spent_mp: u16,
     pub callouts: Callouts,
     pub rows: Vec<String>,
     pub icons: Vec<Option<u8>>,
@@ -512,6 +513,32 @@ impl Battle {
     pub fn targets_party(&self) -> bool {
         matches!(self.mode, 22 | 34 | 45)
     }
+    // The selector closes before the diamonds fade. The subsequent damage
+    // numbers can occupy the same space, including the leftmost opponent.
+    // Keep the layout through this actor's cast. A reflected hit, a counter
+    // or a party callout needs the full panel again, unlike the MP debit.
+    pub fn follow_attack(&mut self, previous: &Self) {
+        if self.actor != previous.actor || previous.enemy_targets == 0 {
+            return;
+        }
+        let confirming = self.mode == 28 && matches!(previous.mode, 19 | 28);
+        let casting = self.mode == 29 && matches!(previous.mode, 19 | 28 | 29);
+        if (confirming || casting)
+            && self.impacts == [0; 5]
+            && self.callouts.iter().flatten().all(Option::is_none)
+        {
+            self.enemy_targets = previous.enemy_targets;
+        }
+    }
+    // The effect bank publishes the exact MP debit with the same lifetime
+    // as a hit. The lower screen lights the caster, without a damage number.
+    fn record_effect(&mut self, i: usize, bank: u8, amount: i32) {
+        if self.mode == 29 && i == usize::from(self.actor) && bank == 1 && amount < 0 {
+            self.spent_mp = amount.unsigned_abs().min(u32::from(u16::MAX)) as u16;
+        } else {
+            self.impacts[i] = amount;
+        }
+    }
     pub fn party_focus(&self) -> Option<usize> {
         // The portrait follows the ally cursor, even when the acting
         // demon occupies a different slot. Never highlight the caster
@@ -551,14 +578,14 @@ impl Battle {
             .map(|n| n as u16)
             .filter(|&n| n <= 8)
             .unwrap_or_default() as u8;
-        for (i, unit) in self
-            .party
-            .iter()
-            .chain(std::iter::once(&self.partner))
-            .enumerate()
-        {
-            if let Some(u) = unit.as_ref().filter(|_| fx[i] != 0) {
-                self.impacts[i] = hit_amount(&fx, i, u);
+        for i in 0..5 {
+            let slot = if i == self.party.len() {
+                &self.partner
+            } else {
+                &self.party[i]
+            };
+            if let Some(u) = slot.as_ref().filter(|_| fx[i] != 0) {
+                self.record_effect(i, fx[0x4d + i], hit_amount(&fx, i, u));
             }
         }
         Some(())
@@ -853,6 +880,62 @@ mod tests {
         assert_eq!(super::horde_icons(&record), Some(faces));
         record[16..18].copy_from_slice(&640u16.to_le_bytes());
         assert!(super::horde_icons(&record).is_none());
+    }
+
+    #[test]
+    fn outgoing_cast_keeps_the_enemy_lane_clear_until_party_feedback() {
+        let mut b = super::Battle {
+            mode: 19,
+            actor: 3,
+            enemy_targets: 15,
+            ..Default::default()
+        };
+        let next = |mode, actor| {
+            let mut cast = super::Battle {
+                mode,
+                actor,
+                ..Default::default()
+            };
+            cast.party[3] = Some(super::Unit {
+                hp: 75,
+                ..Default::default()
+            });
+            cast
+        };
+        for mode in [28, 28, 29, 29, 29] {
+            let mut cast = next(mode, 3);
+            if mode == 29 {
+                cast.record_effect(3, 1, -19);
+                assert_eq!(cast.spent_mp, 19);
+            }
+            cast.follow_attack(&b);
+            assert_eq!(cast.enemy_targets, 15);
+            assert!(cast.rows.is_empty());
+            b = cast;
+        }
+        let mut reflected = next(29, 3);
+        reflected.record_effect(3, 0, -7);
+        assert_eq!(reflected.impacts[3], -7);
+        let mut blocked = next(29, 3);
+        blocked.callouts[3][0] = Some(super::Callout {
+            kind: super::HitKind::Block,
+            alpha: 255,
+            scale: 100,
+        });
+        let mut ally = next(29, 3);
+        ally.record_effect(1, 1, 12);
+        assert_eq!(ally.impacts[1], 12);
+        for mut other in [
+            reflected,
+            blocked,
+            ally,
+            next(29, 4),
+            next(16, 3),
+            next(19, 3),
+        ] {
+            other.follow_attack(&b);
+            assert_eq!(other.enemy_targets, 0);
+        }
     }
 
     #[test]

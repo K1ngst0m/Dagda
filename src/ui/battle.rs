@@ -489,6 +489,10 @@ impl Ui {
     // The camera pans toward the chosen enemy. A vertical column
     // can hide both the enemy and its weakness marker at the left edge.
     // Leave the bottom name plate and the action keys clear.
+    fn cast_flash(&mut self, u: &Unit, x: i32, y: i32, size: i32) {
+        let (color, alpha) = self.motion.cast_light(u.id);
+        self.shade(x, y, size, size, color, alpha);
+    }
     fn target_party(&mut self, b: &crate::battle::Battle) {
         let y = 432;
         let mut x = 24;
@@ -509,7 +513,10 @@ impl Ui {
                 self.partner_face(u.id, x + 3, y + 1, 37);
             } else {
                 self.battle_portrait(u, x + 3, y + 1, 37);
-                if let Some(rank) = b.order[i] {
+                if u.hp == 0 {
+                    self.shade(x + 2, y + 2, 38, 35, BG, 171);
+                    self.center(x + 2, y + 26, 38, 21., 0xff564f, crate::i18n::KO);
+                } else if let Some(rank) = b.order[i] {
                     self.turn_badge(x + 2, y - 14, rank);
                 }
             }
@@ -548,6 +555,9 @@ impl Ui {
             if active {
                 self.outline(x, y, 159, 80, 3, LIGHT);
                 self.outline(x + 3, y + 3, 153, 74, 1, AQUA);
+            }
+            if b.spent_mp > 0 && i == usize::from(b.actor) {
+                self.cast_flash(u, x + 3, y + 1, 37);
             }
             x += 163;
         }
@@ -649,7 +659,7 @@ impl Ui {
             }
             return;
         }
-        if matches!(b.mode, 19 | 28) && b.enemy_targets != 0 {
+        if matches!(b.mode, 19 | 28 | 29) && b.enemy_targets != 0 {
             self.target_party(b);
         } else if b.mode != 6 {
             let mut y = 26;
@@ -673,6 +683,9 @@ impl Ui {
                             self.turn_badge(25, y + 2, rank);
                         }
                         self.condition(u, 80, y + 2);
+                    }
+                    if b.spent_mp > 0 && i == usize::from(b.actor) {
+                        self.cast_flash(u, 25, y + 2, 90);
                     }
                     self.impact(u, y, b.impacts[i], i);
                     y += 98;

@@ -316,12 +316,8 @@ impl Game {
             next.page = Page::Battle;
             if saw(10) || saw(12) {
                 let mut battle = crate::battle::Battle::read(mem, self.command_ptr);
-                // The target diamonds outlive the selector during confirmation.
-                // Keep the party below them until the attack starts.
                 if let (Some(prev), Some(b)) = (&self.battle, &mut battle) {
-                    if b.mode == 28 && matches!(prev.mode, 19 | 28) && b.actor == prev.actor {
-                        b.enemy_targets = prev.enemy_targets;
-                    }
+                    b.follow_attack(prev);
                 }
                 changed |= self.battle != battle;
                 if self.battle.as_ref().map(|b| (b.actor, b.offset))
