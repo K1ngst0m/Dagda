@@ -51,9 +51,9 @@ pub fn analysis_tab(m: &Memory) -> Option<crate::inventory::List> {
     let field = m.plain_read32(state.checked_add(0x2014)?)? >> 24;
     let id = m.plain_read32(state.checked_add(0x1390)?)? as u16;
     if matches!(field, 14 | 16) || (field == 7 && !known_enemy(m, id).unwrap_or(false)) {
-        use crate::database::{grid, PROFILE, SKILLS};
+        use crate::database::{grid, profile, SKILLS};
         let mut list = if tab == 5 {
-            grid(PROFILE, "Profile", 0, 0, 0)
+            profile(m, key as u16, "Profile", 0, 0)
         } else {
             let total = m.plain_read32(status.checked_add(0x608)?)?.clamp(1, 8);
             let row = m.plain_read32(status.checked_add(0x60c)?)?.min(total - 1);

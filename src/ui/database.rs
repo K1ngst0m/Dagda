@@ -63,6 +63,9 @@ impl Ui {
             self.panel(693, 458, 464, 124);
             self.rect(693, 458, 464, 2, AQUA);
             self.label(711, 491, 23., AQUA, true, &list.heading, 422);
+            if let Some(label) = list.secondary.first() {
+                self.center(980, 491, 155, 22., LIGHT, label);
+            }
             self.metal_row(704, 504, 442, 62);
             if view.mode == SKILLS {
                 self.center(711, 543, 428, 25., LIGHT, "Its skills are unknown.");
@@ -72,7 +75,15 @@ impl Ui {
         } else if !reading {
             let height = h * list.entries.len() as i32;
             self.panel(x - 15, y - 55, w + 30, height + 71);
-            self.label(x + 8, y - 20, 25., AQUA, true, &list.heading, w - 99);
+            let reserved = if biography(view.mode) {
+                if let Some(label) = list.secondary.first() {
+                    self.center(x + w - 254, y - 20, 154, 22., LIGHT, label);
+                }
+                262
+            } else {
+                99
+            };
+            self.label(x + 8, y - 20, 25., AQUA, true, &list.heading, w - reserved);
             let first = list.start + 1;
             let indicator = if view.mode == LOG {
                 format!(

@@ -218,6 +218,27 @@ fn rotating_ids(buf: &[u8], selected: u16, row: usize, n: usize) -> Option<Vec<u
     let first = pos + ids.len() - row;
     Some((first..first + n).map(|i| ids[i % ids.len()]).collect())
 }
+fn alignment(value: u8) -> Option<&'static str> {
+    match value {
+        1 => Some("NEUTRAL"),
+        4 => Some("LAW"),
+        5 => Some("CHAOS"),
+        _ => None,
+    }
+}
+
+// Even the undiscovered profile shows the alignment in the title bar.
+// Read the active demon table so roster and battle variants agree.
+pub(super) fn profile(m: &Memory, id: u16, title: &str, count: u32, start: u32) -> List {
+    let mut list = grid(PROFILE, title, count, start, 0);
+    if let Some(label) = demon_record(m, id)
+        .and_then(|r| m.plain_read32(r + 8))
+        .and_then(|word| alignment((word >> 8) as u8))
+    {
+        list.secondary.push(label.to_owned());
+    }
+    list
+}
 pub fn status_tab(m: &Memory, status: u32, tab: u16) -> Option<List> {
     let id = m.plain_read32(status + 0x598)? as u16;
     if tab == 5 {
@@ -226,7 +247,7 @@ pub fn status_tab(m: &Memory, status: u32, tab: u16) -> Option<List> {
         if !(1..=80).contains(&count) || start >= count {
             return None;
         }
-        let mut list = grid(PROFILE, &demon_name(m, id)?, count, start, 0);
+        let mut list = profile(m, id, &demon_name(m, id)?, count, start);
         let lines =
             crate::menu::logical_lines(m, m.plain_read32(status + 0x23b8)?, count as usize)?;
         for name in lines.into_iter().skip(start as usize).take(10) {
@@ -299,6 +320,13 @@ pub fn read(m: &Memory, state: u32) -> Option<List> {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn profile_alignment_uses_the_demon_table_codes() {
+        assert_eq!(super::alignment(1), Some("NEUTRAL"));
+        assert_eq!(super::alignment(4), Some("LAW"));
+        assert_eq!(super::alignment(5), Some("CHAOS"));
+        assert_eq!(super::alignment(0), None);
+    }
     #[test]
     fn cache_follows_the_selected_demon_in_both_directions() {
         let slots = [
