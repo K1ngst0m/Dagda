@@ -127,7 +127,9 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
             let w = 92;
             (640 - w * i32::from(view.count) / 2, 445, w, 101)
         } else if view.mode == 6 {
-            (644, 136, 318, 36)
+            // Keep the enemy portrait and the stat table visible above
+            // the selector. The description ends above the tab buttons.
+            (702, 532 - i32::from(view.count) * 36, 446, 36)
         } else if view.mode == 19 {
             let count = i32::from(view.count.max(1));
             let width = 620 / count;
@@ -1139,6 +1141,41 @@ mod tests {
                 hit_test(view, (210., 579.)),
                 Some(Intent::Confirm)
             ));
+        }
+    }
+    #[test]
+    fn analysis_rows_stay_above_help_and_clear_the_enemy_face() {
+        let mut view = View {
+            page: Page::Battle,
+            mode: 6,
+            ready: true,
+            ..Default::default()
+        };
+        for count in 1..=12 {
+            view.count = count;
+            let (x, y, w, h) = geometry(view);
+            assert!(y >= 47 && x > 620 && x + w <= 1260);
+            assert_eq!(y + h * i32::from(count), 532);
+            assert!(matches!(hit_test(view,(800.,510.)),Some(Intent::Row(i)) if i==count-1));
+            assert!(hit_test(view, (800., 565.)).is_none());
+            if count <= 4 {
+                assert!(hit_test(view, (810., 150.)).is_none());
+            }
+        }
+        view.page = Page::List;
+        view.count = 0;
+        for mode in [crate::database::SKILLS, crate::database::PROFILE] {
+            view.mode = mode;
+            assert!(hit_test(view, (812., 510.)).is_none());
+            assert!(matches!(
+                hit_test(view, (460., 681.)),
+                Some(Intent::Shortcut(Pad::L))
+            ));
+            assert!(matches!(
+                hit_test(view, (638., 681.)),
+                Some(Intent::Shortcut(Pad::R))
+            ));
+            assert!(matches!(hit_test(view, (826., 681.)), Some(Intent::Back)));
         }
     }
     #[test]

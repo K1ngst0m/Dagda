@@ -589,7 +589,7 @@ impl Ui {
             );
         }
         if b.mode == 6 {
-            self.floating_help(641, t + h * b.rows.len() as i32 + 14, 410, &game.help);
+            self.floating_help(x - 9, t + h * b.rows.len() as i32 + 14, w + 18, &game.help);
         } else {
             self.help(&game.help);
             self.action_footer(game);

@@ -33,6 +33,17 @@ pub fn analysis_tab(m: &Memory) -> Option<crate::inventory::List> {
     let status = m.plain_read32(0x588fe8)?;
     let key = m.plain_read32(status.checked_add(0x598)?)?;
     let tab = (key >> 16) as u16;
+    // The controller uses tab 2 for the empty skill sheet. Tab 3
+    // owns the skill cursor and can still contain masked entries.
+    if tab == 2 {
+        return Some(crate::database::grid(
+            crate::database::SKILLS,
+            "Skills",
+            0,
+            0,
+            0,
+        ));
+    }
     if !matches!(tab, 3 | 5) {
         return None;
     }
@@ -42,7 +53,7 @@ pub fn analysis_tab(m: &Memory) -> Option<crate::inventory::List> {
     if matches!(field, 14 | 16) || (field == 7 && !known_enemy(m, id).unwrap_or(false)) {
         use crate::database::{grid, PROFILE, SKILLS};
         let mut list = if tab == 5 {
-            grid(PROFILE, "Profile", 1, 0, 0)
+            grid(PROFILE, "Profile", 0, 0, 0)
         } else {
             let total = m.plain_read32(status.checked_add(0x608)?)?.clamp(1, 8);
             let row = m.plain_read32(status.checked_add(0x60c)?)?.min(total - 1);

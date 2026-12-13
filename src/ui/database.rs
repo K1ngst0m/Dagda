@@ -59,6 +59,16 @@ impl Ui {
                 );
             }
             self.shade(0, 652, 1280, 68, BG, 244);
+        } else if list.entries.is_empty() && matches!(view.mode, SKILLS | PROFILE) {
+            self.panel(693, 458, 464, 124);
+            self.rect(693, 458, 464, 2, AQUA);
+            self.label(711, 491, 23., AQUA, true, &list.heading, 422);
+            self.metal_row(704, 504, 442, 62);
+            if view.mode == SKILLS {
+                self.center(711, 543, 428, 25., LIGHT, "Its skills are unknown.");
+            } else {
+                self.center(711, 549, 428, 42., PALE, "?");
+            }
         } else if !reading {
             let height = h * list.entries.len() as i32;
             self.panel(x - 15, y - 55, w + 30, height + 71);
