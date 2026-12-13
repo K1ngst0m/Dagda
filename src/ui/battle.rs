@@ -369,7 +369,14 @@ impl Ui {
                         .get(b.actor as usize)
                         .and_then(Option::as_ref)
                         .is_some_and(|u| cost > u32::from(u.mp)));
-            let right = x + w - if on { 104 } else { 93 };
+            let right = x + w
+                - if cost == 0 {
+                    7
+                } else if on {
+                    104
+                } else {
+                    93
+                };
             let tx = left + size + 19;
             self.label(
                 tx,
@@ -386,7 +393,9 @@ impl Ui {
                 name,
                 right - tx - 6,
             );
-            self.price_mp(right, center, cost, blocked, on);
+            if cost > 0 {
+                self.price_mp(right, center, cost, blocked, on);
+            }
         }
     }
     fn horde_target(&mut self, faces: [u16; 5], x: i32, y: i32) {
@@ -489,7 +498,7 @@ impl Ui {
             self.label(x + 5, t - 12, 22., CYAN, true, "TARGET", 100);
             if let Some(skill) = b.skill.as_deref() {
                 if let Some(icon) = b.skill_icon {
-                    self.affinity_icon(icon, x + 104, t - 38, 30, 0, true);
+                    self.affinity_icon(icon, x + 104, t - 38, 30, b.skill_rank, true);
                 }
                 self.label(
                     x + 148,
@@ -500,7 +509,9 @@ impl Ui {
                     skill,
                     if w < 150 { 155 } else { 353 },
                 );
-                self.price_mp(x + span - 90, t - 23, b.cost, false, false);
+                if b.cost > 0 {
+                    self.price_mp(x + span - 90, t - 23, b.cost, false, false);
+                }
             }
             if w < 150 {
                 self.label(

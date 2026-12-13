@@ -207,6 +207,7 @@ pub struct Battle {
     pub costs: Vec<u32>,
     pub skill: Option<String>,
     pub skill_icon: Option<u8>,
+    pub skill_rank: i8,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub targets: Vec<Option<u16>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -529,9 +530,12 @@ impl Battle {
                         b.skill_icon = match selected {
                             0 => Some(7),
                             1 if gun => Some(9),
-                            n => ids
-                                .get(n as usize - 1 - usize::from(gun))
-                                .and_then(|&id| crate::inventory::skill_icon(m, id)),
+                            n => ids.get(n as usize - 1 - usize::from(gun)).and_then(|&id| {
+                                let user = half(&slots, 2 * actor) as i16;
+                                b.skill_rank =
+                                    crate::inventory::skill_rank(m, user, id).unwrap_or_default();
+                                crate::inventory::skill_icon(m, id)
+                            }),
                         };
                     }
                     b.cost = pending_cost().unwrap_or(0);
