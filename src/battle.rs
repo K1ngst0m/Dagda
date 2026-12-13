@@ -229,7 +229,7 @@ fn holding(m: &Memory, root: u32) -> Option<crate::inventory::Entry> {
         ScoutResource::Macca => {}
     }
     Some(crate::inventory::Entry {
-        name: "Macca".into(),
+        name: crate::i18n::MACCA.into(),
         detail: m.plain_read32(root.checked_add(0x8c)?)?.to_string(),
         ..Default::default()
     })
