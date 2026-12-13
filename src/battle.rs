@@ -335,6 +335,8 @@ pub struct Battle {
     pub costs: Vec<u32>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub item_counts: Vec<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub item: Option<(crate::inventory::Entry, u16)>,
     pub skill: Option<String>,
     pub skill_icon: Option<u8>,
     pub skill_rank: i8,
@@ -345,7 +347,7 @@ pub struct Battle {
     pub offset: u16,
     pub total: u16,
 }
-// The battle controller retains pre-hit health separately from the save.
+// The battle controller retains pre-hit HP and MP separately from the save.
 // Its five effect slots include the partner. The displayed amount can
 // exceed remaining health on a lethal hit or the healing cap.
 fn impact(old: u16, new: u16, shown: u32) -> i32 {
@@ -356,6 +358,49 @@ fn impact(old: u16, new: u16, shown: u32) -> i32 {
         std::cmp::Ordering::Greater => -(shown as i32),
         std::cmp::Ordering::Less => shown as i32,
         std::cmp::Ordering::Equal => 0,
+    }
+}
+fn hit_amount(fx: &[u8], i: usize, u: &Unit) -> i32 {
+    // Each effect slot has separate HP and MP banks. MP also changes
+    // on normal casts, which must not generate a damage number.
+    match fx[0x4d + i] {
+        0 => impact(half(fx, 0x11a + i * 2), u.hp, word(fx, 12 + i * 4)),
+        1 => impact(half(fx, 0x124 + i * 2), u.mp, word(fx, 0x20 + i * 4)),
+        _ => 0,
+    }
+}
+
+struct ItemWindow {
+    start: u32,
+    visible: u32,
+    row: u32,
+    total: u32,
+}
+impl ItemWindow {
+    fn read(grid: &[u8]) -> Option<Self> {
+        let start = word(grid, 0x24);
+        let total = word(grid, 0x1c);
+        if total > 124 || start >= total {
+            return None;
+        }
+        let visible = word(grid, 0x18).min(10).min(total - start);
+        let row = word(grid, 0x20);
+        (row < visible).then_some(Self {
+            start,
+            visible,
+            row,
+            total,
+        })
+    }
+
+    // The grid survives the turn. Only the hero's Item command owns
+    // it during enemy, single-ally or group confirmation.
+    fn target(grid: &[u8], mode: u8, actor: usize, command: u32) -> Option<u32> {
+        if actor != 0 || command != 1 || !matches!(mode, 19 | 34 | 35) {
+            return None;
+        }
+        let win = Self::read(grid)?;
+        Some(win.start + win.row)
     }
 }
 fn partner(m: &Memory, save: u32, id: u16) -> Option<Unit> {
@@ -471,7 +516,7 @@ impl Battle {
             .enumerate()
         {
             if let Some(u) = unit.as_ref().filter(|_| fx[i] != 0) {
-                self.impacts[i] = impact(half(&fx, 0x11a + i * 2), u.hp, word(&fx, 12 + i * 4));
+                self.impacts[i] = hit_amount(&fx, i, u);
             }
         }
         Some(())
@@ -518,6 +563,13 @@ impl Battle {
             let delta = m.plain_read32(ptr.checked_add(0x3c98 + 4 * actor as u32)?)? as i32;
             (-9999..0).contains(&delta).then_some(delta.unsigned_abs())
         };
+        let items = &cmd[0x314..];
+        let item_at = |i: u32| {
+            let addr = ptr.checked_add(0x3ca8 + i * 2)?;
+            let id = half(&words::<4>(m, addr & !3)?, (addr & 2) as usize);
+            crate::inventory::read_item(m, id, None)
+        };
+        b.item = ItemWindow::target(items, mode, actor, word(list, 0x48)).and_then(item_at);
         let skills = || {
             let raw = words::<16>(m, ptr.checked_add(0x3c44 + 16 * actor as u32)?)?;
             let (gun, ids) = command_skills(&raw, skill_count, actor == 0)?;
@@ -597,24 +649,12 @@ impl Battle {
                 }
             }
             10 => {
-                let g = &cmd[0x314..];
-                let start = word(g, 0x24);
-                let total = word(g, 0x1c);
-                if total > 124 || start >= total {
-                    return None;
-                }
-                let visible = word(g, 0x18).min(10).min(total - start);
-                let row = word(g, 0x20);
-                if row >= visible {
-                    return None;
-                }
-                b.row = row as u8;
-                b.offset = start as u16;
-                b.total = total as u16;
-                for i in start..start + visible {
-                    let addr = ptr.checked_add(0x3ca8 + i * 2)?;
-                    let id = half(&words::<4>(m, addr & !3)?, (addr & 2) as usize);
-                    let (item, count) = crate::inventory::read_item(m, id, None)?;
+                let win = ItemWindow::read(items)?;
+                b.row = win.row as u8;
+                b.offset = win.start as u16;
+                b.total = win.total as u16;
+                for i in win.start..win.start + win.visible {
+                    let (item, count) = item_at(i)?;
                     b.icons.push(item.icon);
                     b.item_counts.push(count);
                     b.rows.push(item.name);
@@ -883,6 +923,39 @@ mod tests {
         assert_eq!(super::turn_order([u16::MAX; 4]), [None; 4]);
         assert_eq!(super::turn_order([0; 4]), [None; 4]);
         assert_eq!(super::turn_order([0, 1, 2, 4]), [None; 4]);
+    }
+    #[test]
+    fn item_confirmation_uses_absolute_row_only_for_the_active_item_command() {
+        use super::ItemWindow;
+        let mut grid = [0; 0x28];
+        grid[0x18] = 6;
+        grid[0x1c] = 27;
+        grid[0x20] = 5;
+        grid[0x24] = 21;
+        for mode in [19, 34, 35] {
+            assert_eq!(ItemWindow::target(&grid, mode, 0, 1), Some(26));
+            assert_eq!(ItemWindow::target(&grid, mode, 1, 1), None);
+            assert_eq!(ItemWindow::target(&grid, mode, 0, 0), None);
+        }
+        assert_eq!(ItemWindow::target(&grid, 22, 0, 1), None);
+        grid[0x24] += 1;
+        assert!(ItemWindow::read(&grid).is_none());
+        grid[0x1c] = 125;
+        assert!(ItemWindow::read(&grid).is_none());
+    }
+    #[test]
+    fn chakra_uses_the_displayed_mp_amount_even_at_the_cap() {
+        let mut fx = [0; 0x158];
+        let u = super::Unit {
+            hp: 364,
+            mp: 155,
+            ..Default::default()
+        };
+        fx[0x124] = 17;
+        fx[0x20] = 150;
+        assert_eq!(super::hit_amount(&fx, 0, &u), 0);
+        fx[0x4d] = 1;
+        assert_eq!(super::hit_amount(&fx, 0, &u), 150);
     }
     #[test]
     fn signed_display_values_include_overkill_and_overheal() {

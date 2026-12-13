@@ -589,6 +589,30 @@ impl Ui {
         );
     }
 
+    fn item_preview(
+        &mut self,
+        (item, count): &(crate::inventory::Entry, u16),
+        [x, y, w, size]: [i32; 4],
+    ) {
+        let mut left = x;
+        if let Some(icon) = item.icon {
+            self.affinity_icon(icon, x, y, size, 0, true);
+            left += size + 7;
+        }
+        let baseline = y + size * 4 / 5;
+        let font = (size - 5).min(27) as f32;
+        self.label(
+            left,
+            baseline,
+            font,
+            LIGHT,
+            true,
+            &item.name,
+            x + w - left - 63,
+        );
+        self.center(x + w - 60, baseline, 60, font, AQUA, &format!("×{count}"));
+    }
+
     pub(super) fn battle(&mut self, game: &Game, hover: Option<u8>) {
         let Some(b) = game.battle.as_ref() else {
             return;
@@ -676,8 +700,12 @@ impl Ui {
         }
         if b.mode == 35 {
             // All-ally actions have Back and OK but no selectable rows.
-            if let Some(skill) = b.skill.as_deref() {
+            if b.item.is_some() || b.skill.is_some() {
                 self.metal_row(868, 548, 366, 53);
+            }
+            if let Some(item) = &b.item {
+                self.item_preview(item, [876, 555, 350, 38]);
+            } else if let Some(skill) = b.skill.as_deref() {
                 if let Some(icon) = b.skill_icon {
                     self.affinity_icon(icon, 876, 555, 38, b.skill_rank, true);
                 }
@@ -715,7 +743,12 @@ impl Ui {
             let span = w * b.rows.len() as i32;
             self.panel(x - 5, t - 43, span + 10, h + 51);
             self.label(x + 5, t - 12, 22., CYAN, true, crate::i18n::TARGET, 100);
-            if let Some(skill) = b.skill.as_deref() {
+            if let Some(item) = &b.item {
+                self.item_preview(
+                    item,
+                    [x + 104, t - 38, if w < 150 { 294 } else { span - 110 }, 30],
+                );
+            } else if let Some(skill) = b.skill.as_deref() {
                 if let Some(icon) = b.skill_icon {
                     self.affinity_icon(icon, x + 104, t - 38, 30, b.skill_rank, true);
                 }
@@ -733,14 +766,19 @@ impl Ui {
                 }
             }
             if w < 150 {
+                let (left, right) = if b.item.is_some() {
+                    (402, 5)
+                } else {
+                    (307, 97)
+                };
                 self.label(
-                    x + 307,
+                    x + left,
                     t - 9,
                     22.,
                     LIGHT,
                     true,
                     &b.rows[b.row as usize],
-                    span - 404,
+                    span - left - right,
                 );
             }
             for (i, name) in b.rows.iter().enumerate() {
@@ -830,7 +868,15 @@ impl Ui {
                 usize::from(b.total),
             );
         }
-        self.label(x + 10, t - 12, 19., CYAN, true, heading, 115);
+        self.label(
+            x + 10,
+            t - 12,
+            19.,
+            CYAN,
+            true,
+            heading,
+            if b.item.is_some() { 66 } else { 115 },
+        );
         if b.mode == 10 {
             if let Some(Some(unit)) = b.party.get(b.actor as usize) {
                 self.label(x + 120, t - 12, 21., LIGHT, true, &unit.name, w - 219);
@@ -854,6 +900,8 @@ impl Ui {
                 &format!("{} / {}", b.row + 1, b.rows.len()),
                 130,
             );
+        } else if let Some(item) = &b.item {
+            self.item_preview(item, [x + 80, t - 37, w - 80, 28]);
         } else if b.targets_party() {
             if let Some(skill) = b.skill.as_deref() {
                 self.label(x + 124, t - 12, 21., LIGHT, true, skill, w - 134);
@@ -894,15 +942,33 @@ impl Ui {
             if b.targets_party() {
                 if let Some(Some(unit)) = b.party.get(i) {
                     right -= 130;
-                    let hp = format!("{} / {}", unit.hp, unit.max_hp);
-                    self.center(
-                        right + 4,
-                        y + h / 2 + 8,
-                        126,
-                        21.,
-                        if unit.hp == 0 { 0xff927b } else { LIGHT },
-                        &hp,
-                    );
+                    let hp_color = if unit.hp == 0 { 0xff927b } else { LIGHT };
+                    if b.mode == 34 {
+                        // Both healing and MP items share this ally selector.
+                        for (tag, value, max, color, baseline) in [
+                            ("HP", unit.hp, unit.max_hp, hp_color, y + 19),
+                            ("MP", unit.mp, unit.max_mp, AQUA, y + 38),
+                        ] {
+                            self.label(right + 3, baseline, 17., color, true, tag, 30);
+                            self.center(
+                                right + 34,
+                                baseline,
+                                96,
+                                19.,
+                                color,
+                                &format!("{value}/{max}"),
+                            );
+                        }
+                    } else {
+                        self.center(
+                            right + 4,
+                            y + h / 2 + 8,
+                            126,
+                            21.,
+                            hp_color,
+                            &format!("{} / {}", unit.hp, unit.max_hp),
+                        );
+                    }
                 }
             }
             self.label(
