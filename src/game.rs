@@ -515,6 +515,16 @@ impl Game {
             .as_ref()
             .filter(|_| next.page == Page::Camp)
             .and_then(|c| Some((c.group, c.state, c.entries.get(c.row as usize)?.id)));
+        // Cathedral notices, Mido's introduction and missing components
+        // all keep the command/list controller alive behind the message.
+        let cathedral_line = match next.page {
+            Page::Camp if matches!(next.mode, 8 | 10 | 11) => next.shortcuts,
+            Page::List if matches!(next.mode, 102..=105 | 108..=110 | crate::fusion::RECIPE | crate::fusion::COMPACT) => {
+                crate::actions::read(mem).unwrap_or_default()
+            }
+            _ => 0,
+        } & crate::actions::NEXT
+            != 0;
         let dds = command == Some((9, 70, 51));
         let talk = command == Some((4, 74, 17));
         if talk {
@@ -542,6 +552,7 @@ impl Game {
             || field_message
             || difficulty_message
             || file_message
+            || cathedral_line
             || dds)
             && !choices.as_ref().is_some_and(|choice| choice.interactive)
         {
@@ -592,6 +603,7 @@ impl Game {
         let results = (next.page == Page::Dialogue
             && !dds
             && !talk
+            && !cathedral_line
             && !field_message
             && !difficulty_message
             && !file_message

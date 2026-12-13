@@ -19,11 +19,10 @@ impl Ui {
                 }
             }
         }
-        if let Some(l) = game
-            .list
-            .as_ref()
-            .filter(|l| game.view.page == Page::List && l.mode == 108)
-        {
+        if let Some(l) = game.list.as_ref().filter(|l| {
+            game.view.page == Page::List
+                && matches!(l.mode, 108 | crate::fusion::RECIPE | crate::fusion::COMPACT)
+        }) {
             for e in &l.entries {
                 if e.id != 0 {
                     self.art.portrait(title, e.id);

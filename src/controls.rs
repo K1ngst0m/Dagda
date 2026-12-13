@@ -130,7 +130,11 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
     } else if view.page == Page::List && view.mode == crate::journal::MODE {
         (36, 619, 420, 40)
     } else if view.page == Page::List && view.mode == 108 {
-        (100, 167, 270, 297)
+        (if view.count <= 2 { 45 } else { 100 }, 134, 270, 297)
+    } else if view.page == Page::List && view.mode == crate::fusion::COMPACT {
+        (39, 96, 620, 40)
+    } else if view.page == Page::List && view.mode == crate::fusion::RECIPE {
+        (669, 195, 570, 65)
     } else if view.page == Page::Camp {
         let count = (view.count as i32).max(1);
         let w = (1192 / count).min(174);
@@ -408,6 +412,14 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
         if view.mode == crate::database::LOG || crate::database::biography(view.mode) || y >= 630. {
             return None;
         }
+    }
+    // The components are a read-only recipe, not a cursor.
+    if view.page == Page::List && view.choice.is_none() && view.mode == crate::fusion::RECIPE {
+        return match (x, y) {
+            (875.0..1050.0, 635.0..705.0) => Some(Intent::Back),
+            (1050.0..1250.0, 635.0..705.0) => Some(Intent::Confirm),
+            _ => None,
+        };
     }
     // The active strip covers several pixels of its neighbours.
     // Route those clicks to the topmost row before ordinary row division.
@@ -1168,6 +1180,43 @@ mod tests {
             Some(Intent::Shortcut(Pad::R))
         ));
         assert!(matches!(hit_test(v, (1050., 460.)), Some(Intent::Row(1))));
+    }
+    #[test]
+    fn fusion_result_layout_switches_and_materials_are_read_only() {
+        use crate::fusion::{COMPACT, RECIPE};
+        let mut v = View {
+            page: Page::List,
+            mode: 108,
+            count: 2,
+            ready: true,
+            ..Default::default()
+        };
+        assert!(matches!(hit_test(v, (398., 225.)), Some(Intent::Row(1))));
+        assert!(matches!(
+            hit_test(v, (307., 670.)),
+            Some(Intent::Shortcut(Pad::Y))
+        ));
+        v.mode = COMPACT;
+        v.count = 10;
+        assert!(matches!(hit_test(v, (210., 480.)), Some(Intent::Row(9))));
+        assert!(matches!(
+            hit_test(v, (431., 670.)),
+            Some(Intent::Shortcut(Pad::X))
+        ));
+        v.mode = RECIPE;
+        v.count = 4;
+        assert!(hit_test(v, (767., 291.)).is_none());
+        assert!(matches!(
+            hit_test(v, (130., 675.)),
+            Some(Intent::Shortcut(Pad::L))
+        ));
+        assert!(matches!(
+            hit_test(v, (283., 675.)),
+            Some(Intent::Shortcut(Pad::R))
+        ));
+        assert!(matches!(hit_test(v, (1123., 670.)), Some(Intent::Confirm)));
+        v.ready = false;
+        assert!(hit_test(v, (1123., 670.)).is_none());
     }
     #[test]
     fn skill_controls_follow_the_context_of_the_open_tab() {

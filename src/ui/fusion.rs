@@ -1,6 +1,125 @@
 use super::*;
 
 impl Ui {
+    pub(super) fn fusion_results(
+        &mut self,
+        game: &Game,
+        list: &crate::inventory::List,
+        hover: Option<u8>,
+    ) {
+        let (x, y, w, h) = crate::controls::geometry(game.view);
+        let compact = list.mode == crate::fusion::COMPACT;
+        let recipe = list.mode == crate::fusion::RECIPE;
+        let width = if compact || recipe {
+            w
+        } else {
+            i32::from(game.view.count.max(2)) * w
+        };
+        let height = if compact || recipe {
+            h * list.entries.len() as i32
+        } else {
+            h
+        };
+        self.panel(x - 11, y - 69, width + 22, height + 83);
+        self.label(
+            x + 11,
+            y - 25,
+            27.,
+            AQUA,
+            true,
+            &list.heading,
+            width - if recipe { 20 } else { 160 },
+        );
+        if !recipe {
+            self.center(
+                x + width - 148,
+                y - 25,
+                133,
+                24.,
+                LIGHT,
+                &format!("{} / {}", list.start + u16::from(list.row) + 1, list.total),
+            );
+        }
+        for (i, entry) in list.entries.iter().enumerate() {
+            let left = if compact || recipe {
+                x
+            } else {
+                x + i as i32 * w
+            };
+            let top = if compact || recipe {
+                y + i as i32 * h
+            } else {
+                y
+            };
+            let active = !recipe && list.row as usize == i;
+            let size = if compact || recipe { h - 6 } else { 211 };
+            let mid = if compact || recipe {
+                left + size / 2 + 13
+            } else {
+                left + w / 2
+            };
+            if active {
+                self.cursor(left, top, w - 4, h - 1);
+            } else {
+                self.metal_row(left, top, w - 4, h - 1);
+            }
+            if !recipe && hover == Some(i as u8) {
+                self.rect(left, top + h - 4, w - 4, 3, LIGHT);
+            }
+            if entry.id != 0 {
+                self.face(entry.id, mid - size / 2, top + 3, size);
+            } else {
+                self.center(
+                    mid - size / 2,
+                    top + size * 2 / 3,
+                    size,
+                    if recipe { 35. } else { 52. },
+                    MUTED,
+                    "?",
+                );
+            }
+            if compact || recipe {
+                self.label(
+                    left + size + 24,
+                    top + h / 2 + 9,
+                    26.,
+                    LIGHT,
+                    true,
+                    &entry.name,
+                    w / 2 - size - 35,
+                );
+                self.label(
+                    left + w / 2,
+                    top + h / 2 + 8,
+                    22.,
+                    AQUA,
+                    true,
+                    &entry.detail,
+                    w / 2 - if recipe { 14 } else { 88 },
+                );
+            } else {
+                self.center(left, top + 243, w, 29., LIGHT, &entry.name);
+                self.center(left, top + 278, w, 24., AQUA, &entry.detail);
+            }
+            if let Some(label) = list.secondary.get(i).filter(|s| !s.is_empty()) {
+                let l = left + w - 80;
+                let t = top + 10;
+                self.rect(l, t, 65, 26, 0x101710);
+                self.outline(l, t, 65, 26, 2, 0xc3eb37);
+                self.center(l, t + 20, 65, 19., 0xeeff64, label);
+            }
+        }
+        if recipe {
+            self.floating_help(664, 478, 586, &list.help);
+        } else if compact || game.view.count <= 2 {
+            self.floating_help(707, 385, 544, &list.help);
+        } else {
+            self.floating_help(30, 452, 770, &list.help);
+        }
+        self.camp_keys(game.view);
+        self.footer(true, true);
+    }
+
     pub(super) fn fusion(&mut self, game: &Game, hover: Option<u8>) {
         let Some(s) = game.camp.as_ref().and_then(|c| c.fusion.as_ref()) else {
             return;

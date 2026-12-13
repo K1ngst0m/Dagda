@@ -48,7 +48,7 @@ fn kind(index: usize, affinity: bool) -> Option<String> {
     TYPES.get(i).map(|s| s.to_string())
 }
 
-fn race(m: &Memory, id: u16) -> Option<String> {
+pub(super) fn race(m: &Memory, id: u16) -> Option<String> {
     let t = table(m, 1, 0)?;
     if t.stride != 48 || u32::from(id) >= t.count {
         return None;
@@ -188,7 +188,7 @@ pub(super) fn read(m: &Memory, ptr: u32, state: u32) -> Option<List> {
                 ..Default::default()
             });
         }
-        format!("Fusion search    Lv. {}", m.plain_read32(ptr + 0x90a4)?)
+        format!("Fusion search    Lv. {}", limit(m)?)
     };
     Some(List {
         mode: if drop { OPTIONS } else { SEARCH },

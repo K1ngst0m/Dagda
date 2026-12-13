@@ -80,6 +80,8 @@ fn gear_tabs_come_from_the_live_button_bar() {
 
 pub fn camp_keys(v: View) -> impl Iterator<Item = (i32, i32, i32, Pad, &'static str)> {
     let camp = v.page == Page::Camp && !matches!(v.mode, 8 | 10 | 11);
+    let results = v.page == Page::List && matches!(v.mode, 108 | crate::fusion::COMPACT);
+    let combine = v.page == Page::List && matches!(v.mode, 109 | crate::fusion::RECIPE);
     let cast = v.page == Page::List && v.mode == 2;
     let gear = v.page == Page::List && crate::inventory::gear_page(v.mode);
     let tab =
@@ -115,6 +117,12 @@ pub fn camp_keys(v: View) -> impl Iterator<Item = (i32, i32, i32, Pad, &'static 
         ),
         (camp && enabled(v, Pad::Y), 860, 602, 183, Pad::Y, "Zoom"),
         (camp && enabled(v, Pad::X), 1047, 602, 187, Pad::X, "Sort"),
+        (results, 36, 653, 201, Pad::R, "Hide text"),
+        (results, 241, 653, 176, Pad::Y, "Switch"),
+        (results, 421, 653, 152, Pad::X, "Sort"),
+        (combine, 36, 653, 173, Pad::L, "Profile"),
+        (combine, 212, 653, 160, Pad::R, "Skill"),
+        (combine && v.mode == 109, 376, 653, 153, Pad::X, "Sort"),
         (cast, 675, 595, 128, Pad::L, "User"),
         (cast, 805, 595, 128, Pad::R, "User"),
         (cast && enabled(v, Pad::X), 935, 595, 128, Pad::X, "Sort"),

@@ -10,6 +10,7 @@ use zakuro_core::memory::Memory;
 pub struct Pair {
     pub portraits: [u16; 3],
     pub result: String,
+    pub level: u16,
     pub parents: String,
 }
 fn pair(m: &Memory, p: u32) -> Option<Pair> {
@@ -30,6 +31,7 @@ fn pair(m: &Memory, p: u32) -> Option<Pair> {
     });
     Some(Pair {
         portraits,
+        level: (m.plain_read32(crate::battle::demon_record(m, result)? + 4)? >> 16) as u16,
         result: demon_name(m, result)?,
         parents: format!("{}  +  {}", demon_name(m, left)?, demon_name(m, right)?),
     })
@@ -102,54 +104,225 @@ pub fn search_page(mode: u8) -> bool {
     matches!(mode, SEARCH | OPTIONS)
 }
 
+pub const COMPACT: u8 = 160;
+pub const RECIPE: u8 = 159;
 pub const PREVIEW: u8 = 102;
+
+// USA v2, 0x2c277c. App bonuses replace one another. The value at
+// Unite+0x90a4 is derived from registered demons, not the player's cap.
+fn level_limit(level: u16, extended: bool, app: impl Fn(u16) -> bool) -> u16 {
+    if app(0x29) {
+        return 999;
+    }
+    let bonus = [
+        (3, 15),
+        (2, 12),
+        (1, 9),
+        (0x28, 6),
+        (0x27, 4),
+        (0x26, 2),
+        (0x25, 1),
+    ]
+    .into_iter()
+    .find_map(|(id, n)| app(id).then_some(n))
+    .unwrap_or(0);
+    level
+        .saturating_add(bonus)
+        .min(if extended { 999 } else { 99 })
+}
+fn limit(m: &Memory) -> Option<u16> {
+    let save = m.plain_read32(0x57f69c)?;
+    let apps = save.checked_add(0x2d68)?;
+    let extended = crate::menu::bit(m, save.checked_add(0x5558)?, 0x534);
+    let level = (m.plain_read32(save.checked_add(0xf0)?)? >> 16) as u16;
+    Some(level_limit(level, extended, |id| {
+        crate::menu::bit(m, apps, id)
+    }))
+}
+#[test]
+fn cathedral_limit_follows_installed_apps_and_story_cap() {
+    assert_eq!(level_limit(28, false, |_| false), 28);
+    assert_eq!(level_limit(28, false, |i| (0x25..=0x27).contains(&i)), 32);
+    assert_eq!(level_limit(97, false, |i| i == 3), 99);
+    assert_eq!(level_limit(97, true, |i| i == 3), 112);
+    assert_eq!(level_limit(28, false, |i| i == 0x29), 999);
+}
+
 pub const BIO: u8 = 158;
+// The status screen can use the "seen" bit. Special fusion instead
+// requires the material to be in stock or registered in the compendium.
+fn registered(m: &Memory, id: u16) -> Option<bool> {
+    if !(1..=0x500).contains(&id) {
+        return None;
+    }
+    let save = m.plain_read32(0x57f69c)?;
+    Some(m.plain_read32(save.checked_add(0x5f40 + 80 * u32::from(id))?)? & 0x20000 != 0)
+}
+
+fn recipe(m: &Memory, result: u16) -> Option<Vec<u16>> {
+    let t = crate::data::table(m, 5, 4)?;
+    if t.stride != 28 || t.count > 512 {
+        return None;
+    }
+    for i in 0..t.count {
+        let p = t.base + i * t.stride;
+        if (m.plain_read32(p + 24)? >> 16) as u16 == result {
+            let data = words::<28>(m, p)?;
+            return Some(
+                (1..13)
+                    .map(|n| half(&data, n * 2))
+                    .take_while(|&id| id != 0)
+                    .collect(),
+            );
+        }
+    }
+    None
+}
+
+fn missing_material(
+    m: &Memory,
+    result: u16,
+    stock: &[Option<crate::battle::Unit>],
+) -> Option<bool> {
+    Some(
+        recipe(m, result)?.iter().any(|id| {
+            !stock.iter().flatten().any(|u| u.id == *id) && registered(m, *id) != Some(true)
+        }),
+    )
+}
+fn card(m: &Memory, id: u16, level: Option<u16>, hidden: bool) -> Option<Entry> {
+    let p = crate::battle::demon_record(m, id)?;
+    let race = search::race(m, (m.plain_read32(p)? >> 16) as u16)?;
+    let level = level.unwrap_or((m.plain_read32(p + 4)? >> 16) as u16);
+    Some(Entry {
+        id: if hidden {
+            0
+        } else {
+            demon_model(m, id)?.checked_add(1)?
+        },
+        name: if hidden {
+            "???".into()
+        } else {
+            demon_name(m, id)?
+        },
+        detail: format!("Lv. {level}   {race}"),
+        icon: None,
+    })
+}
+fn material(m: &Memory, stock: &[Option<crate::battle::Unit>], id: u16) -> Option<Entry> {
+    let level = stock.iter().flatten().find(|u| u.id == id).map(|u| u.level);
+    let missing = level.is_none() && !registered(m, id)?;
+    let mut e = card(m, id, level, missing)?;
+    if !missing && level.is_none() {
+        e.detail.push_str("   /   Book");
+    }
+    Some(e)
+}
+
+fn components(m: &Memory, ptr: u32) -> Option<List> {
+    let data = words::<28>(m, ptr + 0x5238)?;
+    let result = half(&data, 0);
+    let stock = crate::menu::roster(m);
+    let entries = (1..13)
+        .map(|i| half(&data, i * 2))
+        .take_while(|&id| id != 0)
+        .map(|id| material(m, &stock, id))
+        .collect::<Option<Vec<_>>>()?;
+    if entries.is_empty() {
+        return None;
+    }
+    let hidden = entries.iter().any(|e| e.id == 0) && !registered(m, result)?;
+    let title = card(m, result, None, hidden)?;
+    Some(List {
+        mode: RECIPE,
+        heading: format!("{}   {}", title.detail, title.name),
+        total: entries.len() as u16,
+        entries,
+        help: crate::menu::help(m),
+        ready: true,
+        ..Default::default()
+    })
+}
+// When opened from the pair / component screen the status controller
+// uses tab 4 or 5 for the result. Its visible sheet is at +0x518.
+// Hidden recipes still have real skill and biography records in memory.
+fn inspect(m: &Memory, special: bool) -> Option<List> {
+    let status = m
+        .plain_read32(0x588fe8)
+        .filter(|p| (0x100000..0x40000000).contains(p))?;
+    let key = m.plain_read32(status.checked_add(0x598)?)?;
+    let id = key as u16;
+    let masked =
+        special && !registered(m, id)? && missing_material(m, id, &crate::menu::roster(m))?;
+    match m.plain_read32(status + 0x518)? {
+        0x18 if masked => Some(crate::database::profile(m, id, "Profile", 0, 0)),
+        0x18 => crate::database::status_tab(m, status, 5),
+        3 => {
+            let mut l = crate::database::status_tab(m, status, 3)?;
+            if masked {
+                for e in &mut l.entries {
+                    e.id = 0;
+                    e.name = "???".into();
+                }
+                l.skills.clear();
+                l.help = vec!["???".into()];
+            }
+            l.learnable = crate::inventory::learnable(m, status)?;
+            Some(l)
+        }
+        _ => None,
+    }
+}
 pub fn list(m: &Memory) -> Option<List> {
     let ptr = m
         .plain_read32(0x57f290)
         .filter(|v| (0x100000..0x40000000).contains(v))?;
     let state = m.plain_read32(ptr + 0x400)?;
     match state {
+        35 => inspect(m, m.plain_read32(ptr + 0x404)? == 27),
+        28 => components(m, ptr),
         11 | 27 => {
             let special = state == 27;
             let cursor = words::<12>(m, ptr + if special { 0x8ecc } else { 0x61f4 })?;
             let n = word(&cursor, 0) as usize;
-            let pos = (word(&cursor, 4) + word(&cursor, 8)) as usize;
+            let pos = word(&cursor, 4).checked_add(word(&cursor, 8))? as usize;
             if n > 508 || pos >= n {
                 return None;
             }
-            let start = (pos / 4) * 4;
-            let ids = words::<1016>(m, ptr + 0x62a0)?;
-            let limit = m.plain_read32(ptr + 0x90a4)?;
-            let mut entries = vec![];
-            for i in start..n.min(start + 4) {
-                let id = half(&ids, i * 2);
-                let record = crate::battle::demon_record(m, id)?;
-                let level = m.plain_read32(record + 4)? >> 16;
-                let hidden = special && level > limit;
-                let name = if hidden {
-                    "???".into()
-                } else {
-                    demon_name(m, id)?
-                };
-                entries.push(Entry {
-                    id: if hidden {
-                        0
-                    } else {
-                        demon_model(m, id)?.checked_add(1)?
-                    },
-                    name,
-                    detail: format!("Lv. {level}"),
-                    icon: None,
-                });
+            let compact = m.plain_read32(ptr + if special { 0x8eb0 } else { 0x61d8 })? == 7;
+            let cols = if compact { 10 } else { 4 };
+            let start = if compact {
+                word(&cursor, 8) as usize
+            } else {
+                (pos / cols) * cols
+            };
+            if pos - start >= cols {
+                return None;
             }
+            let ids = words::<1016>(m, ptr + 0x62a0)?;
+            let stock = if special {
+                crate::menu::roster(m)
+            } else {
+                vec![]
+            };
+            let mut entries = vec![];
+            let mut labels = vec![];
+            for i in start..n.min(start + cols) {
+                let id = half(&ids, i * 2);
+                let new = !registered(m, id)?;
+                let hidden = special && new && missing_material(m, id, &stock)?;
+                entries.push(card(m, id, None, hidden)?);
+                labels.push(if new { "NEW".into() } else { String::new() });
+            }
+            let name = if special { "Special fusion" } else { "Results" };
             Some(List {
-                mode: 108,
-                heading: if special { "Special fusion" } else { "Results" }.into(),
+                mode: if compact { COMPACT } else { 108 },
+                heading: format!("{name}     Fusion limit    Lv. {}", limit(m)?),
                 row: (pos - start) as u8,
                 start: start as u16,
                 total: n as u16,
                 entries,
+                secondary: labels,
                 help: crate::menu::help(m),
                 ready: true,
                 ..Default::default()

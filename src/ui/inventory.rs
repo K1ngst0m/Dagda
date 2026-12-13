@@ -164,7 +164,16 @@ impl Ui {
                 }
                 self.label(112, y + 50, 22., LIGHT, true, "+", 19);
                 self.label(182, y + 50, 22., LIGHT, true, "=", 19);
-                self.label(268, y + 36, 27., AQUA, true, &pair.result, 267);
+                self.label(
+                    268,
+                    y + 36,
+                    22.,
+                    LIGHT,
+                    true,
+                    &format!("Lv. {}", pair.level),
+                    72,
+                );
+                self.label(349, y + 36, 27., AQUA, true, &pair.result, 196);
                 self.label(268, y + 68, 21., LIGHT, true, &pair.parents, 277);
             }
             true
@@ -315,35 +324,11 @@ impl Ui {
             );
             return;
         }
-        if list.mode == 108 {
-            self.panel(x - 11, y - 69, w * 4 + 20, h + 83);
-            self.label(x + 11, y - 25, 29., AQUA, true, &list.heading, 790);
-            self.center(
-                958,
-                y - 25,
-                198,
-                24.,
-                LIGHT,
-                &format!("{} / {}", list.start + u16::from(list.row) + 1, list.total),
-            );
-            for (i, entry) in list.entries.iter().enumerate() {
-                let left = x + i as i32 * w;
-                if list.row as usize == i {
-                    self.cursor(left, y, w - 4, h);
-                }
-                if hover == Some(i as u8) {
-                    self.rect(left, y + h - 4, w - 4, 3, LIGHT);
-                }
-                if entry.id != 0 {
-                    self.face(entry.id, left + 29, y + 5, 211);
-                } else {
-                    self.center(left, y + 130, w, 60., MUTED, "?");
-                }
-                self.center(left, y + 243, w, 29., LIGHT, &entry.name);
-                self.center(left, y + 278, w, 24., AQUA, &entry.detail);
-            }
-            self.help(&list.help);
-            self.footer(true, true);
+        if matches!(
+            list.mode,
+            108 | crate::fusion::COMPACT | crate::fusion::RECIPE
+        ) {
+            self.fusion_results(game, list, hover);
             return;
         }
         if list.mode == crate::journal::MODE {
@@ -525,7 +510,9 @@ impl Ui {
             self.center(x, y + 72, w, 28., MUTED, "No Data");
         }
         if !search {
-            if crate::inventory::gear_page(list.mode) || list.mode == 106 {
+            if list.mode == 109 {
+                self.floating_help(30, 516, 592, &list.help);
+            } else if crate::inventory::gear_page(list.mode) || list.mode == 106 {
                 self.panel(26, 646, 785, 70);
                 for (i, line) in list.help.iter().take(2).enumerate() {
                     self.label(45, 674 + 27 * i as i32, 23., LIGHT, false, line, 747);
