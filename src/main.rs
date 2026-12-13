@@ -295,12 +295,12 @@ fn save_ppm(path: &Path, rgba: &[u8], w: u32, h: u32) -> Result<()> {
 }
 fn run() -> Result<()> {
     let options = Options::parse()?;
-    run_with(options, |_, _, _| Ok(()))
+    run_with(options, |_, _, _, _| Ok(()))
 }
 
 fn run_with(
     mut options: Options,
-    mut before_poll: impl FnMut(u64, &mut desktop::Desktop, &Options) -> Result<()>,
+    mut before_poll: impl FnMut(u64, &mut desktop::Desktop, &Options, &ui::Ui) -> Result<()>,
 ) -> Result<()> {
     let _session = (!options.verify)
         .then(|| saves::Session::acquire(&options.data))
@@ -329,7 +329,7 @@ fn run_with(
 
 fn play(
     options: &mut Options,
-    before_poll: &mut impl FnMut(u64, &mut desktop::Desktop, &Options) -> Result<()>,
+    before_poll: &mut impl FnMut(u64, &mut desktop::Desktop, &Options, &ui::Ui) -> Result<()>,
 ) -> Result<Option<(preferences::Restart, preferences::Preferences)>> {
     let mut active = mods::Active::load(options)?;
     if options.verify {
@@ -417,7 +417,7 @@ fn play(
                 );
                 host.menu.replaying = replay.is_some();
                 host.menu.busy = observer.file_busy;
-                before_poll(frame, host, options)?;
+                before_poll(frame, host, options, ui.as_ref().unwrap())?;
                 if !host.poll(system.keyboard_request())? {
                     if let Some(restart) = host.menu.restart.take() {
                         if replay.is_none() {
@@ -452,6 +452,11 @@ fn play(
                             );
                             return Ok(Some((restart, host.menu.prefs.clone())));
                         }
+                    }
+                    // Closing the recovery window before the first guest tick
+                    // is an intentional cancellation, not an execution failure.
+                    if completed == 0 && host.menu.mods.failure().is_some() {
+                        return Ok(None);
                     }
                     break 'play;
                 }

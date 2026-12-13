@@ -1187,24 +1187,24 @@ fn virtual_pad_round_trip(host: &mut Desktop) -> crate::Result<()> {
     Ok(())
 }
 
-/// Real SDL events, guest playback and in-process reboots. Run explicitly with
-/// SMT4A_TEST_GAME, SMT4A_TEST_DONOR and SMT4A_TEST_G2_USER. Never open a live user profile.
-#[test]
-#[ignore = "requires both original games and SDL video"]
-fn language_restart_cycle() -> crate::Result<()> {
-    use crate::preferences::{Page, Preferences};
-    let dir = tempfile::tempdir()?;
-    let seed = std::path::PathBuf::from(std::env::var("SMT4A_TEST_G2_USER")?);
+#[cfg(test)]
+const TEST_USER_FILES: [&str; 6] = [
+    "savedata/000400000019A200/sdds4game1.sav",
+    "savedata/000400000019A200/sdds4game98.sav",
+    "savedata/000400000019A200.format",
+    "extdata/00000000000019A2.format",
+    "extdata/shared/00000000F000000B/gamecoin.dat",
+    "extdata/shared/00000000F000000B.format",
+];
+
+#[cfg(test)]
+fn guest_test_options(
+    dir: &tempfile::TempDir,
+    seed: &std::path::Path,
+) -> crate::Result<crate::Options> {
+    use crate::preferences::Preferences;
     std::fs::create_dir_all(dir.path().join("user/extdata/00000000000019A2"))?;
-    let paths = [
-        "savedata/000400000019A200/sdds4game1.sav",
-        "savedata/000400000019A200/sdds4game98.sav",
-        "savedata/000400000019A200.format",
-        "extdata/00000000000019A2.format",
-        "extdata/shared/00000000F000000B/gamecoin.dat",
-        "extdata/shared/00000000F000000B.format",
-    ];
-    for path in paths {
+    for path in TEST_USER_FILES {
         let dest = dir.path().join("user").join(&path);
         std::fs::create_dir_all(dest.parent().unwrap())?;
         std::fs::copy(seed.join(&path), dest)?;
@@ -1233,11 +1233,23 @@ fn language_restart_cycle() -> crate::Result<()> {
         trace: true,
         prefs,
     };
+    Ok(options)
+}
+
+/// Real SDL events, guest playback and in-process reboots. Run explicitly with
+/// SMT4A_TEST_GAME, SMT4A_TEST_DONOR and SMT4A_TEST_G2_USER. Never open a live user profile.
+#[test]
+#[ignore = "requires both original games and SDL video"]
+fn language_restart_cycle() -> crate::Result<()> {
+    use crate::preferences::{Page, Preferences};
+    let dir = tempfile::tempdir()?;
+    let seed = std::path::PathBuf::from(std::env::var("SMT4A_TEST_G2_USER")?);
+    let options = guest_test_options(&dir, &seed)?;
     let mut pass = 0;
     let mut step = 0;
     let mut clips = Vec::new();
     let read = || std::fs::read_to_string(dir.path().join("audio.tsv"));
-    crate::run_with(options, |frame, host, options| {
+    crate::run_with(options, |frame, host, options, _| {
         if frame == 1 {
             assert_eq!(options.prefs.voice_locale, ["en", "ja", "en"][pass]);
         }
@@ -1343,10 +1355,111 @@ fn language_restart_cycle() -> crate::Result<()> {
     }
     assert_eq!(delta, 0);
     assert!(changed > 0);
-    for path in paths {
+    for path in TEST_USER_FILES {
         assert!(
             std::fs::read(seed.join(path))? == std::fs::read(dir.path().join("user").join(path))?,
             "save changed: {path}"
+        );
+    }
+    Ok(())
+}
+
+/// Capture menus from the active title and its loaded tables, including
+/// failure before the first guest instruction. No live profile is touched.
+#[test]
+#[ignore = "requires original games, G2 seed, SDL video and a capture directory"]
+fn localized_guest_menus() -> crate::Result<()> {
+    use crate::preferences::{Direction::*, Page};
+    let env_path = |key| std::env::var_os(key).map(std::path::PathBuf::from);
+    let dir = tempfile::tempdir()?;
+    let seed = env_path("SMT4A_TEST_G2_USER").ok_or("Missing test seed")?;
+    let out = env_path("SMT4A_TEST_CAPTURES").ok_or("Missing output path")?;
+    let mut options = guest_test_options(&dir, &seed)?;
+    let locale = std::env::var("SMT4A_TEST_LOCALE")?;
+    options.prefs.ui_locale = locale.clone();
+    options.prefs.text_locale = locale.clone();
+    if locale == "ja" {
+        options.prefs.voice_locale = locale;
+    } else {
+        options.profile = env_path("SMT4A_TEST_PROFILE");
+    }
+    let broken = std::env::var_os("SMT4A_TEST_BROKEN").is_some();
+    if broken {
+        let invalid = dir.path().join("broken.cia");
+        std::fs::write(&invalid, [0; 512])?;
+        options.prefs.jp_donor = Some(invalid);
+        options.prefs.voice_locale = "ja".into();
+        options.frames = None;
+    } else {
+        options.frames = Some(801);
+    }
+    let mut stage = 0;
+    crate::run_with(options, |frame, host, _, ui| {
+        if !broken && frame == 396 {
+            host._sdl.event()?.push_event(Event::KeyDown {
+                timestamp: 0,
+                window_id: 0,
+                keycode: Some(sdl3::keyboard::Keycode::Escape),
+                scancode: Some(Key::Escape),
+                keymod: sdl3::keyboard::Mod::empty(),
+                repeat: false,
+                which: 0,
+                raw: 0,
+            })?;
+        }
+        if !broken && frame != 800 {
+            return Ok(());
+        }
+        let m = &mut host.menu;
+        if broken {
+            assert_eq!(frame, 1);
+            match stage {
+                0 => assert_eq!(m.page, Page::ModFailure),
+                1 => {
+                    ui.canvas.save_png(out.join("recovery.png"))?;
+                    m.action(Down);
+                    m.action(Down);
+                    m.action(Accept);
+                    assert_eq!(m.page, Page::Languages);
+                }
+                2 => {
+                    host._sdl
+                        .event()?
+                        .push_event(Event::Quit { timestamp: 0 })?;
+                }
+                _ => unreachable!(),
+            }
+        } else {
+            match stage {
+                0 => {
+                    m.toggle();
+                    m.action(Up);
+                    m.action(Accept);
+                    assert_eq!(m.page, Page::Languages);
+                }
+                1 => {
+                    ui.canvas.save_png(out.join("active-languages.png"))?;
+                    m.action(Back);
+                    m.row = 10;
+                    m.action(Accept);
+                    m.action(Down);
+                    m.action(Accept);
+                    assert_eq!(m.page, Page::Restore);
+                }
+                2 => {
+                    ui.canvas.save_png(out.join("active-preview.png"))?;
+                    m.toggle();
+                }
+                _ => unreachable!(),
+            }
+        }
+        stage += 1;
+        Ok(())
+    })?;
+    assert_eq!(stage, 3);
+    for name in TEST_USER_FILES {
+        assert!(
+            std::fs::read(seed.join(name))? == std::fs::read(dir.path().join("user").join(name))?
         );
     }
     Ok(())
