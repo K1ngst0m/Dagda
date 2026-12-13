@@ -313,7 +313,7 @@ impl Ui {
             }
             let r = match marker.kind {
                 7108 => 6,
-                7104 => 4,
+                7104 | 7185 => 4,
                 7018 => radius + 1,
                 _ => radius,
             };
@@ -331,7 +331,12 @@ impl Ui {
                         7001..=7005 => 0x39baff,
                         7012 => 0x38e292,
                         7013 => 0xff2336,
-                        7015 | 7108 => 0x54e294,
+                        7015 => 0x54e294,
+                        // World glyphs in automap_icon3 are monochrome. Both
+                        // directions of a traversable crossing share a tint.
+                        7108 => 0x00be73,
+                        7131 | 7182 => 0x10aaff,
+                        7185 => 0xe7cb21,
                         7006..=7018 => 0xffce2a,
                         7130 => 0xe9344f,
                         _ => 0xffffff,
