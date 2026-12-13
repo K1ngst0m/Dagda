@@ -239,7 +239,9 @@ impl Active {
                 return Err("Invalid package identifier".into());
             }
             if !root.join(id).symlink_metadata().is_ok_and(|m| m.is_dir()) {
-                return Err(format!("Cannot open package {id} (expected a local directory)").into());
+                return Err(
+                    format!("Cannot open package {id} (expected a local directory)").into(),
+                );
             }
             let dir = root
                 .join(id)
