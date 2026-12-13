@@ -86,8 +86,18 @@ pub fn camp_keys(v: View) -> impl Iterator<Item = (i32, i32, i32, Pad, &'static 
     let combine = v.page == Page::List && matches!(v.mode, 109 | crate::fusion::RECIPE);
     let cast = v.page == Page::List && v.mode == 2;
     let gear = v.page == Page::List && crate::inventory::gear_page(v.mode);
-    let tab =
-        |id: u16| ["", "Sword", "Gun", "Bullet", "Head", "Body", "Legs", "Acc."][(id & 7) as usize];
+    let tab = |id: u16| {
+        [
+            "",
+            crate::i18n::GEAR_SWORD,
+            crate::i18n::GUN,
+            crate::i18n::GEAR_BULLET,
+            crate::i18n::GEAR_HEAD,
+            crate::i18n::GEAR_BODY,
+            crate::i18n::LEGS,
+            crate::i18n::GEAR_ACCESSORY,
+        ][(id & 7) as usize]
+    };
     let left = tab(v.shortcuts);
     let right = tab(v.shortcuts >> 4);
     [

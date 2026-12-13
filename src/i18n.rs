@@ -77,6 +77,12 @@ impl Catalog {
 }
 
 catalog! {
+    GEAR_SWORD => "Sword", "剣", "剑";
+    GEAR_BULLET => "Bullet", "弾丸", "子弹";
+    GEAR_HEAD => "Head", "頭", "头部";
+    GEAR_BODY => "Body", "上半身", "身体";
+    GEAR_ACCESSORY => "Acc.", "装飾", "饰品";
+    FIRST_SLOT => "1st", "先頭", "首位";
     FUSION_LIMIT => "Fusion limit", "合体上限", "合体等级上限";
     FOLLOW_VOICE => "Match voice", "ボイスに合わせる", "跟随语音";
     LANGUAGE_EN => "English", "英語", "英语";

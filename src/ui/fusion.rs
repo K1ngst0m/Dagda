@@ -324,7 +324,11 @@ impl Ui {
                         17.,
                         if pinned { 0xffd044 } else { PALE },
                         true,
-                        if pinned { "1st" } else { crate::i18n::PARTY },
+                        if pinned {
+                            crate::i18n::FIRST_SLOT
+                        } else {
+                            crate::i18n::PARTY
+                        },
                         58,
                     );
                 }

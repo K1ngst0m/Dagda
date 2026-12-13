@@ -109,10 +109,16 @@ pub fn shortcuts(m: &Memory) -> Option<u16> {
 }
 
 pub fn buttons(mask: u16) -> impl Iterator<Item = (i32, i32, i32, Pad, &'static str)> {
-    let label = ["", "Brief", "Info", "Thanks", "Note"]
-        .get(usize::from(mask & 7))
-        .copied()
-        .unwrap_or("");
+    let label = [
+        "",
+        crate::i18n::BRIEF,
+        crate::i18n::INFO,
+        crate::i18n::THANKS,
+        crate::i18n::NOTE,
+    ]
+    .get(usize::from(mask & 7))
+    .copied()
+    .unwrap_or("");
     [
         (!label.is_empty()).then_some((925, 665, 140, Pad::L, label)),
         (!label.is_empty()).then_some((1090, 665, 140, Pad::R, label)),
