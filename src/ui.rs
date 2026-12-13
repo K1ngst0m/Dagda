@@ -984,7 +984,7 @@ impl Ui {
     fn prompt(&mut self, game: &Game, hover: Option<u8>) {
         let c = game.choices.as_ref().unwrap();
         let (l, t, w, h) = crate::controls::geometry(game.view);
-        if matches!(game.view.page, Page::Hidden | Page::Stats) {
+        if game.view.prompt_controls() {
             for (x, y, key, label) in crate::controls::prompt_keys(game.view) {
                 self.shade(x, y, 129, 46, BG, 230);
                 self.hint(x + 3, y + 30, 124, key, label, true);

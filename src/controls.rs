@@ -197,16 +197,32 @@ pub fn difficulty_buttons(view: View) -> [(i32, i32, Intent, Pad, &'static str);
 pub fn prompt_keys(view: View) -> impl Iterator<Item = (i32, i32, Pad, &'static str)> {
     let (l, t, w, h) = geometry(view);
     let keys = crate::actions::choice_buttons(view);
-    let (right, y) = if view.page == Page::Stats {
-        (l + w, t + h * i32::from(view.count) + 21)
+    let across = partner_prompt(view);
+    let below = t + h * i32::from(view.count) + 21;
+    let (right, y) = if !across && view.page != Page::Hidden && below + 46 <= 540 {
+        // Leave the character's face visible above transaction prompts.
+        (l + w, below)
+    } else if across {
+        // Keep the question above both answers and the Choose tag on the right clear.
+        (l - 22, t + (h - 46) / 2)
     } else if story_reply(view) {
         (l - 22, 456)
     } else {
         (l + w, t - 66)
     };
-    let start = right - 130 * (keys.clone().count() as i32);
-    keys.enumerate()
-        .map(move |(i, (key, label))| (start + i as i32 * 130, y, key, label))
+    let left = keys
+        .clone()
+        .filter(|(k, _)| !across || *k != Pad::A)
+        .count();
+    let start = right - 130 * left as i32;
+    keys.enumerate().map(move |(i, (key, label))| {
+        let x = if across && key == Pad::A {
+            l + 2 * w + 22
+        } else {
+            start + i as i32 * 130
+        };
+        (x, y, key, label)
+    })
 }
 pub fn replacement_keys(view: View) -> impl Iterator<Item = (i32, i32, Pad, &'static str)> {
     let keys = crate::actions::choice_buttons(view);
@@ -254,7 +270,7 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
             return Some(Intent::Shortcut(key));
         }
     }
-    if matches!(view.page, Page::Hidden | Page::Stats) && view.choice.is_some() {
+    if view.prompt_controls() {
         for (l, t, key, _) in prompt_keys(view) {
             if (l as f32..(l + 130) as f32).contains(&x) && (t as f32..(t + 46) as f32).contains(&y)
             {
@@ -942,6 +958,59 @@ mod tests {
             assert!(
                 matches!(hit_test(v,(px as f32,(y+18) as f32)),Some(Intent::Row(n)) if i==i32::from(n))
             );
+        }
+    }
+
+    #[test]
+    fn partner_and_transaction_prompts_route_live_buttons_around_the_answers() {
+        for (page, mode) in [
+            (Page::List, crate::camp::PARTNER),
+            (Page::Save, 11),
+            (Page::List, crate::shop::APPRAISE + 2),
+        ] {
+            let mut g = Game::default();
+            g.view = View {
+                page,
+                mode,
+                ready: true,
+                count: 2,
+                choice: Some(0),
+                shortcuts: 0x4a00,
+                ..View::default()
+            };
+            let v = g.view;
+            assert!(v.prompt_controls());
+            let (l, t, w, h) = geometry(v);
+            let keys: Vec<_> = prompt_keys(v).collect();
+            assert_eq!(keys.len(), 3);
+            for ((x, y, key, _), expected) in keys.into_iter().zip([Pad::R, Pad::B, Pad::A]) {
+                assert_eq!(key, expected);
+                if partner_prompt(v) {
+                    assert!(x >= 0 && (x + 130 < l || x > l + 2 * w) && x + 130 < 1120);
+                    assert!(y >= t && y + 46 <= t + h);
+                } else {
+                    assert!(y > t + 2 * h && y + 46 <= 510);
+                }
+                for (dx, dy) in [(0, 0), (129, 45)] {
+                    let intent = hit_test(v, ((x + dx) as f32, (y + dy) as f32)).unwrap();
+                    let mut nav = Navigation::default();
+                    assert!(nav.command(&g, v, intent, 10));
+                    let mut input = InputState::default();
+                    nav.apply(&g, &mut input, 10);
+                    assert_eq!(input.buttons, expected);
+                }
+            }
+            if partner_prompt(v) {
+                for i in 0..2 {
+                    let hit = hit_test(v, ((l + i * w + w / 2) as f32, (t + h / 2) as f32));
+                    assert!(matches!(hit, Some(Intent::Row(r)) if i == i32::from(r)));
+                }
+                assert!(hit_test(v, (1160., 680.)).is_none());
+            }
+            g.view.shortcuts = 0;
+            assert!(prompt_keys(g.view).next().is_none());
+            g.view.choice = None;
+            assert!(!g.view.prompt_controls());
         }
     }
 

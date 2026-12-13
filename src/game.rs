@@ -83,6 +83,16 @@ pub struct View {
     pub epoch: u64,
     pub revision: u64,
 }
+impl View {
+    pub fn prompt_controls(self) -> bool {
+        // Replacement skills and battle choices keep their own action bars.
+        self.choice.is_some()
+            && (matches!(
+                self.page,
+                Page::Hidden | Page::Stats | Page::Load | Page::Save
+            ) || self.page == Page::List && self.mode != crate::results::REPLACE)
+    }
+}
 #[derive(Default)]
 pub struct Game {
     pub title_notice: Option<u8>,
@@ -607,7 +617,10 @@ impl Game {
                 next.page = Page::Hidden;
                 next.mode = 0;
             }
-            if matches!(next.page, Page::Hidden | Page::Stats) {
+            next.ready = dialog.interactive;
+            next.count = dialog.lines.len() as u8;
+            next.choice = Some(dialog.row);
+            if next.prompt_controls() {
                 next.shortcuts = crate::actions::read(mem).unwrap_or_default();
             }
             if next.page == Page::Hidden {
@@ -619,9 +632,6 @@ impl Game {
                 changed |= help != self.help;
                 self.help = help;
             }
-            next.ready = dialog.interactive;
-            next.count = dialog.lines.len() as u8;
-            next.choice = Some(dialog.row);
         }
         changed |= self.dds_message != dds;
         self.dds_message = dds;
