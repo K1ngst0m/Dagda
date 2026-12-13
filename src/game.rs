@@ -125,6 +125,7 @@ pub struct Game {
     pub title_notice: Option<u8>,
     pub dds_message: bool,
     pub skill_change: Option<crate::inventory::List>,
+    pub partner_offer: Option<crate::inventory::List>,
     pub file_busy: bool,
     pub name: Option<crate::name::Form>,
     pub(crate) save_ptr: u32,
@@ -725,6 +726,16 @@ impl Game {
                 self.help = help;
             }
         }
+        let offer = (next.page == Page::Hidden
+            && next.choice.is_some()
+            && next.count == 2
+            && !next.speakers
+            && !next.field_prompt
+            && !next.skill_change)
+            .then(|| crate::database::partner_offer(mem))
+            .flatten();
+        changed |= self.partner_offer != offer;
+        self.partner_offer = offer;
         changed |= self.dds_message != dds;
         self.dds_message = dds;
         let results = (next.page == Page::Dialogue
@@ -808,7 +819,7 @@ impl Game {
             writeln!(
                 out,
                 "{}",
-                json!({"f":frame,"skill_change":changed.then_some(&self.skill_change),"whisper":changed.then_some(&self.whisper),"stats":changed.then_some(&self.stats),"results":changed.then_some(&self.results),"name":(changed&&next.page==Page::Name).then_some(&self.name),"samples":samples,"view":self.view,"map":(next.page==Page::Field&&changed).then_some(&self.map),"location":self.area,"prompt":self.choices,"unit_source":self.unit_source,"list":(changed&&next.page==Page::List).then_some(&self.list),"help":(changed&&matches!(next.page,Page::Units|Page::Battle)).then_some(&self.help),"settings":(old!=next).then_some(&self.settings),"roster":(changed&&next.page==Page::Camp).then_some(&self.roster),"battle":(next.page==Page::Battle && changed).then_some(&self.battle),"player":(old!=next).then_some(&self.player),"camp":(old!=next&&next.page==Page::Camp).then_some(&self.camp),"slots":(old!=next&&save.is_some()).then_some(&self.slots),"between":sys.shows_between(),"file_busy":self.file_busy,"flags":save.map(|x|x[..24].to_vec()),
+                json!({"f":frame,"skill_change":changed.then_some(&self.skill_change),"partner_offer":changed.then_some(&self.partner_offer),"whisper":changed.then_some(&self.whisper),"stats":changed.then_some(&self.stats),"results":changed.then_some(&self.results),"name":(changed&&next.page==Page::Name).then_some(&self.name),"samples":samples,"view":self.view,"map":(next.page==Page::Field&&changed).then_some(&self.map),"location":self.area,"prompt":self.choices,"unit_source":self.unit_source,"list":(changed&&next.page==Page::List).then_some(&self.list),"help":(changed&&matches!(next.page,Page::Units|Page::Battle)).then_some(&self.help),"settings":(old!=next).then_some(&self.settings),"roster":(changed&&next.page==Page::Camp).then_some(&self.roster),"battle":(next.page==Page::Battle && changed).then_some(&self.battle),"player":(old!=next).then_some(&self.player),"camp":(old!=next&&next.page==Page::Camp).then_some(&self.camp),"slots":(old!=next&&save.is_some()).then_some(&self.slots),"between":sys.shows_between(),"file_busy":self.file_busy,"flags":save.map(|x|x[..24].to_vec()),
                    "title_bytes":title.map(|x|x[0x60..0x78].to_vec()),
                    "title":title.map(|x|json!([format!("{title_ptr:08x}"),word(&x,8),x[0x10],x[0x60],x[0x61],x[0x62],f32::from_bits(word(&x,0x6c))])),
                    "save":save.map(|x|json!([format!("{:08x}",self.save_ptr),x[4],x[7],x[8],x[0x12],x[0x14],x[0x15],x[0x5c],x[0x68],&x[0x2ec..0x2f1],word(&x,0x2f4),word(&x,0x2f8),x[0x30c],word(&x,0x448)])),

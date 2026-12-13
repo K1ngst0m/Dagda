@@ -315,6 +315,22 @@ impl Ui {
 }
 
 impl Ui {
+    pub(super) fn partner_offer(&mut self, list: &List) {
+        // The guest draws the level and HP above this panel, and the
+        // partner portrait and answers occupy the right side.
+        let (x, y, w) = (51, 225, 460);
+        let n = list.entries.len() as i32;
+        let h = (249 / n.max(1)).min(41);
+        self.panel(x - 11, y - 43, w + 22, n * h + 93);
+        self.label(x + 10, y - 13, 24., AQUA, true, crate::i18n::SKILLS, w - 20);
+        for (i, (entry, info)) in list.entries.iter().zip(&list.skills).enumerate() {
+            let t = y + i as i32 * h;
+            self.metal_row(x, t, w, h - 1);
+            self.skill_strip((x, t + h / 2, w, h), entry, info, false);
+        }
+        self.learnable(x, y + n * h, w, &list.learnable);
+    }
+
     pub(super) fn skill_change(&mut self, list: &crate::inventory::List, confirming: bool) {
         let (x, w) = (57, 424);
         let last = list.entries.len() - 1;

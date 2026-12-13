@@ -1197,6 +1197,9 @@ impl Ui {
             }
             _ => self.active = false,
         }
+        if let Some(offer) = &game.partner_offer {
+            self.partner_offer(offer);
+        }
         if let Some(change) = &game.skill_change {
             self.skill_change(change, game.choices.is_some());
             self.active = true;

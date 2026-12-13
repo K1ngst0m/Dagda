@@ -268,6 +268,40 @@ pub(super) fn profile(m: &Memory, id: u16, title: &str, count: u32, start: u32) 
     }
     list
 }
+// A new story partner publishes the skill sheet without opening Camp.
+// The status cursor underneath the Yes/No window does not own input.
+fn offer_sheet(task: u32, key: u32) -> bool {
+    task == 3 && key == 6 << 16
+}
+
+#[test]
+fn story_partner_sheet_excludes_demon_growth_and_camp_tabs() {
+    assert!(offer_sheet(3, 6 << 16));
+    assert!(!offer_sheet(3, (6 << 16) | 155));
+    assert!(!offer_sheet(3, 4 << 16));
+    assert!(!offer_sheet(14, 6 << 16));
+}
+
+pub fn partner_offer(m: &Memory) -> Option<List> {
+    let status = root(m, 0x588fe8)?;
+    if !offer_sheet(
+        m.plain_read32(status + 0x518)?,
+        m.plain_read32(status + 0x598)?,
+    ) {
+        return None;
+    }
+    let mut list = status_tab(m, status, 3)?;
+    list.learnable = crate::inventory::learnable(m, status)?;
+    list.ready = false;
+    list.help.clear();
+    for (entry, info) in list.entries.iter().zip(&mut list.skills) {
+        if entry.id >= 401 {
+            info.cost = None;
+        }
+    }
+    Some(list)
+}
+
 pub fn status_tab(m: &Memory, status: u32, tab: u16) -> Option<List> {
     let id = m.plain_read32(status + 0x598)? as u16;
     if tab == 5 {
