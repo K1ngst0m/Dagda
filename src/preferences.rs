@@ -220,6 +220,8 @@ pub struct Menu {
     pub restart: Option<Restart>,
     pub busy: bool,
     pub replaying: bool,
+    pub legends: crate::pad::Legends,
+    pub pad_prompts: bool,
     pub mods: crate::mods::Selection,
     recovering: bool,
     backups: Vec<String>,
@@ -270,6 +272,8 @@ impl Menu {
             restart: None,
             busy: false,
             replaying: false,
+            legends: Default::default(),
+            pad_prompts: false,
             mods: Default::default(),
             recovering: false,
             backups: vec![],
@@ -366,7 +370,7 @@ impl Menu {
                         } else if self.page == Page::Keys {
                             self.keys[i].name().to_owned()
                         } else {
-                            self.buttons[i].string()
+                            self.legends.name(self.buttons[i])
                         },
                     )
                 })

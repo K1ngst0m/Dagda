@@ -17,6 +17,7 @@ mod mapper;
 mod menu;
 mod mods;
 mod name;
+mod pad;
 mod preferences;
 mod projection;
 mod region;
@@ -498,7 +499,7 @@ fn play(options: &mut Options) -> Result<Option<(preferences::Restart, preferenc
                 .keyboard_request()
                 .zip(desktop.as_ref().and_then(|d| d.text.as_deref()));
             if let Some(host) = &desktop {
-                ui.input_source(&host.menu, host.pad_prompts);
+                ui.input_source(&host.menu);
             }
             ui.prepare(&observer, system.title.as_ref().unwrap());
             ui.compose(&observer, pointer, keyboard);

@@ -97,7 +97,6 @@ pub struct Desktop {
     turning: bool,
     turn: f32,
     drag: (f32, f32),
-    pub pad_prompts: bool,
     pub text: Option<String>,
     pub confirm_text: Option<usize>,
     pub muted: bool,
@@ -170,7 +169,6 @@ impl Desktop {
             turning: false,
             turn: 0.,
             drag: (0., 0.),
-            pad_prompts: false,
             text: None,
             confirm_text: None,
             muted: prefs.mute,
@@ -200,13 +198,22 @@ impl Desktop {
         if self.pad.as_ref().is_some_and(Gamepad::connected) {
             return;
         }
-        self.pad_prompts = false;
+        self.menu.pad_prompts = false;
         self.pad = self.controllers.as_ref().and_then(|c| {
             c.gamepads()
                 .ok()?
                 .into_iter()
                 .find_map(|id| c.open(id).ok())
         });
+        self.refresh_legends();
+    }
+    fn refresh_legends(&mut self) {
+        self.menu.legends = self
+            .pad
+            .as_ref()
+            .map(crate::pad::Legends::read)
+            .unwrap_or_default();
+        self.menu.touch();
     }
     pub fn turn_delta(&mut self) -> f32 {
         std::mem::take(&mut self.turn)
@@ -456,6 +463,7 @@ impl Desktop {
         let mut taps = Taps::default();
         loop {
             while let Some(event) = self.events.poll_event() {
+                let previous_source = self.menu.pad_prompts;
                 match event {
                     // Polling and event-driven shortcuts must belong to the
                     // same device, even when two controllers are attached.
@@ -465,14 +473,17 @@ impl Desktop {
                     {
                         continue
                     }
-                    Event::GamepadButtonDown { .. } => self.pad_prompts = true,
+                    Event::GamepadButtonDown { .. } => self.menu.pad_prompts = true,
                     Event::GamepadAxisMotion { value, .. } if value.unsigned_abs() > 8192 => {
-                        self.pad_prompts = true
+                        self.menu.pad_prompts = true
                     }
                     Event::KeyDown { .. } | Event::MouseButtonDown { .. } => {
-                        self.pad_prompts = false
+                        self.menu.pad_prompts = false
                     }
                     _ => (),
+                }
+                if self.menu.open && self.menu.pad_prompts != previous_source {
+                    self.menu.touch();
                 }
                 let toggle = matches!(
                     event,
@@ -571,6 +582,11 @@ impl Desktop {
                         win_event: WindowEvent::FocusGained,
                         ..
                     } => self.focus = true,
+                    Event::GamepadRemapped { which, .. }
+                        if self.pad.as_ref().and_then(|p| p.id().ok()) == Some(which) =>
+                    {
+                        self.refresh_legends()
+                    }
                     Event::GamepadAdded { .. } | Event::GamepadRemoved { .. } => {
                         if !self.pad.as_ref().is_some_and(Gamepad::connected) {
                             taps.controller = Pad::empty();
@@ -1003,6 +1019,16 @@ fn desktop_options_round_trip() -> crate::Result<()> {
         assert!(host.poll(None)?);
     }
     if host.pad.is_none() {
+        let mut menu = Menu::new(Default::default(), data.path().to_owned());
+        menu.toggle();
+        menu.page = crate::preferences::Page::Buttons;
+        menu.pad_prompts = true;
+        crate::pad::check_labels(
+            host.controllers.as_ref().unwrap(),
+            &mut menu,
+            &mut ui,
+            &memory,
+        )?;
         virtual_pad_round_trip(&mut host)?;
     }
     host.menu.busy = true;
@@ -1044,7 +1070,7 @@ fn virtual_pad_round_trip(host: &mut Desktop) -> crate::Result<()> {
     stick.set_virtual_axis(0, 26000)?;
     assert!(host.poll(None)?);
     assert!(host.input.circle_x > 0.65, "axis={}", host.input.circle_x);
-    assert!(host.pad_prompts);
+    assert!(host.menu.pad_prompts);
     stick.set_virtual_button(0, true)?;
     assert!(host.poll(None)?);
     assert!(host.input.buttons.contains(Pad::A));
@@ -1071,6 +1097,6 @@ fn virtual_pad_round_trip(host: &mut Desktop) -> crate::Result<()> {
     drop(spare);
     drop(second);
     assert!(host.poll(None)?);
-    assert!(host.input.buttons.is_empty() && host.pad.is_none() && !host.pad_prompts);
+    assert!(host.input.buttons.is_empty() && host.pad.is_none() && !host.menu.pad_prompts);
     Ok(())
 }

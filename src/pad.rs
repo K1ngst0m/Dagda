@@ -1,0 +1,106 @@
+//! Keep SDL's positional button names in preferences. Only the displayed
+//! legends follow the active controller's mapping and physical labels.
+use sdl3::gamepad::{Button, ButtonLabel as Label, Gamepad, GamepadType as Type};
+
+const FACE: [Button; 4] = [Button::South, Button::East, Button::West, Button::North];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Legends([Label; 4], Type);
+
+impl Default for Legends {
+    fn default() -> Self {
+        Self([Label::A, Label::B, Label::X, Label::Y], Type::Unknown)
+    }
+}
+
+impl Legends {
+    pub fn read(pad: &Gamepad) -> Self {
+        Self::from_labels(pad.r#type(), |button| {
+            pad.button_label_for_gamepad_type(button)
+        })
+    }
+
+    fn from_labels(ty: Type, label: impl Fn(Button) -> Label) -> Self {
+        let mut result = Self(Self::default().0, ty);
+        for (slot, button) in result.0.iter_mut().zip(FACE) {
+            let physical = label(button);
+            if physical != Label::Unknown {
+                *slot = physical;
+            }
+        }
+        result
+    }
+
+    pub fn name(self, button: Button) -> String {
+        let sony =
+            matches!(self.1, Type::PS3 | Type::PS4 | Type::PS5) || self.0.contains(&Label::Cross);
+        let nintendo = matches!(
+            self.1,
+            Type::NintendoSwitchPro
+                | Type::NintendoSwitchJoyconPair
+                | Type::NintendoSwitchJoyconLeft
+                | Type::NintendoSwitchJoyconRight
+        );
+        if let Some(i) = FACE.iter().position(|b| *b == button) {
+            return format!("{:?}", self.0[i]);
+        }
+        match button {
+            Button::LeftStick if sony => "L3",
+            Button::RightStick if sony => "R3",
+            Button::LeftStick => "LS",
+            Button::RightStick => "RS",
+            Button::LeftShoulder if sony => "L1",
+            Button::RightShoulder if sony => "R1",
+            Button::LeftShoulder if nintendo => "L",
+            Button::RightShoulder if nintendo => "R",
+            Button::LeftShoulder => "LB",
+            Button::RightShoulder => "RB",
+            Button::Start if matches!(self.1, Type::PS4 | Type::PS5) => "Options",
+            Button::Back if self.1 == Type::PS5 => "Create",
+            Button::Back if self.1 == Type::PS4 => "Share",
+            Button::Back if self.1 == Type::PS3 => "Select",
+            Button::Start if self.1 == Type::XboxOne => "Menu",
+            Button::Back if self.1 == Type::XboxOne => "View",
+            Button::Start if nintendo => "+",
+            Button::Back if nintendo => "−",
+            Button::Start => "Start",
+            Button::Back => "Back",
+            Button::DPadUp => "Up",
+            Button::DPadDown => "Down",
+            Button::DPadLeft => "Left",
+            Button::DPadRight => "Right",
+            _ => return button.string(),
+        }
+        .to_owned()
+    }
+}
+
+#[cfg(test)]
+pub fn check_labels(
+    hub: &sdl3::GamepadSubsystem,
+    menu: &mut crate::preferences::Menu,
+    ui: &mut crate::ui::Ui,
+    memory: &zakuro_core::memory::Memory,
+) -> crate::Result<()> {
+    for (ty, faces, shoulder) in [
+        (Type::XboxOne, ["A", "B", "X", "Y"], "LB"),
+        (Type::PS5, ["Cross", "Circle", "Square", "Triangle"], "L1"),
+        (Type::NintendoSwitchPro, ["B", "A", "Y", "X"], "L"),
+    ] {
+        let legends = Legends::from_labels(ty, |b| hub.button_label_for_gamepad_type(ty, b));
+        assert_eq!(FACE.map(|b| legends.name(b)), faces);
+        assert_eq!(legends.name(Button::LeftShoulder), shoulder);
+        menu.legends = legends;
+        menu.touch();
+        ui.options(menu, memory);
+        if let Some(out) = std::env::var_os("SMT4A_TEST_CAPTURES") {
+            ui.canvas
+                .save_png(std::path::Path::new(&out).join(format!("pad-{ty:?}.png")))?;
+        }
+    }
+    assert_eq!(
+        Legends::from_labels(Type::Unknown, |_| Label::Unknown).name(Button::East),
+        "B"
+    );
+    Ok(())
+}

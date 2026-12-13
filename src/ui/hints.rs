@@ -1,6 +1,6 @@
 use super::*;
 use crate::preferences::{Menu, ACTIONS};
-use sdl3::{gamepad::Button, keyboard::Scancode as Key};
+use sdl3::keyboard::Scancode as Key;
 use zakuro_core::services::hid::PadState as Pad;
 
 #[derive(Default)]
@@ -23,7 +23,8 @@ impl Ui {
             self.hint(x + 4, y + 32, w - 9, key, label, true);
         }
     }
-    pub fn input_source(&mut self, menu: &Menu, pad: bool) {
+    pub fn input_source(&mut self, menu: &Menu) {
+        let pad = menu.pad_prompts;
         let stamp = Some((menu.revision, pad));
         if self.hints.stamp == stamp {
             return;
@@ -31,17 +32,7 @@ impl Ui {
         self.hints.stamp = stamp;
         self.hints.labels = std::array::from_fn(|i| {
             if pad {
-                match menu.buttons[i] {
-                    Button::RightStick => "RS",
-                    Button::South => "A",
-                    Button::North => "Y",
-                    Button::East => "B",
-                    Button::West => "X",
-                    Button::LeftShoulder => "LB",
-                    Button::RightShoulder => "RB",
-                    other => return other.string().to_owned(),
-                }
-                .to_owned()
+                menu.legends.name(menu.buttons[i])
             } else {
                 key_name(menu.keys[i]).to_owned()
             }

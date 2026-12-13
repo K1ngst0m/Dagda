@@ -184,6 +184,40 @@ impl Ui {
         if split {
             self.rect(layout.x + w - 2, y, 2, height, RULE);
         }
+        if m.pad_prompts && m.notice.is_empty() {
+            // The host menu has fixed confirm/back controls even when
+            // those gameplay actions have been rebound to other buttons.
+            use sdl3::gamepad::Button::{East, LeftStick, South};
+            let controls: &[(sdl3::gamepad::Button, &str)] = match m.page {
+                _ if m.listening => &[(LeftStick, "Cancel")],
+                Tab::Main if m.row == 2 => &[(South, "Mute"), (East, "Back")],
+                Tab::Main if (3..=5).contains(&m.row) => &[],
+                Tab::Main | Tab::Keys | Tab::Buttons => {
+                    &[(South, "Select"), (East, "Back"), (LeftStick, "Resume")]
+                }
+                Tab::Mods if m.mods.editable() => &[(South, "Select"), (East, "Discard changes")],
+                _ => &[],
+            };
+            if !controls.is_empty() {
+                let slot = w / controls.len() as i32;
+                for (i, &(button, caption)) in controls.iter().enumerate() {
+                    let key = m.legends.name(button);
+                    let x = layout.x + slot * i as i32;
+                    let baseline = y + height + 49;
+                    let key_width = (key.len() as i32 * 13 + 25).clamp(62, slot / 2);
+                    self.center(x, baseline, key_width, 21., AQUA, &key);
+                    self.center(
+                        x + key_width,
+                        baseline,
+                        slot - key_width - 10,
+                        22.,
+                        PALE,
+                        caption,
+                    );
+                }
+                return;
+            }
+        }
         let hint = if !m.notice.is_empty() {
             &m.notice
         } else if m.listening {
