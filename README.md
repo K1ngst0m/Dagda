@@ -2,17 +2,21 @@
 
 ![Shin Megami Tensei IV: Apocalypse](media/cover.webp)
 
-Native PC port of *Shin Megami Tensei IV: Apocalypse* (USA v2), built in Rust with a single-screen UI and mod support.
+Native PC port of *Shin Megami Tensei IV: Apocalypse* (*Shin Megami Tensei IV: FINAL* / 真・女神転生IV FINAL), built in Rust with a unified single-screen PC UI, dual-audio & multi-language support, and modding.
 
-No game files are included. Supply your own legally obtained, decrypted USA v2 `.3ds` or `.cci` file.
+No game files are included. Supply your own legally obtained, decrypted USA v2 `.3ds` or `.cci` copy (Title ID `000400000019A200`). Optionally pair your own decrypted Japanese base copy (*Shin Megami Tensei IV: FINAL*, Title ID `0004000000166B00`) for Japanese voices, cutscenes, or Japanese text.
 
 ## Features
 
-- **Single-screen UI**: Menus, battle HUD, maps, shops, fusion, and dialogues render as floating overlays on the main viewport using assets loaded from your game file.
-- **Display & frame pacing**: 1x–4x internal resolution, 5:3 / 16:10 / 16:9 / 21:9 aspect ratios with preserved 2D and video proportions, and optional 30-to-60 Hz frame interpolation.
-- **PC controls & QoL**: Keyboard, mouse, and SDL controller support with full remapping, Xbox/PlayStation/Switch button prompts, right-stick and mouse camera turning, in-game settings (`F1`), and five-slot save backup/restore.
-- **Modding**: Ordered mod profiles (`profile.toml`), dependency and conflict checks, startup recovery UI, text patching with extended CJK font generation (up to 6,355 glyphs), zero-copy archive asset and model replacement, deterministic Rhai script hooks, and IPS/IPS32 code patches.
-- **RecompLauncher ready**: Includes a `recomplauncher.json` manifest for settings and full save/ExtData backup management.
+- **Unified single-screen UI**: Replaces the 3DS dual-screen split with mouse- and controller-friendly overlays on the main viewport across exploration, battle (including Horde targeting and Boss encounters), Demon Whisper skill inheritance, Cathedral of Shadows (Special Fusion, Compendium, multi-row search), Shops & Fitting Room, Scout negotiation, multi-objective Tokyo Mapper, dialogues, and five-slot save/load.
+- **Dual-audio & multi-language (EN / JP / zh-Hans)**:
+  - Play in English out of the box, or mount your own decrypted Japanese base copy (`--jp-donor`, `F1` settings, or RecompLauncher optional input) for zero-copy Japanese voices (`8,857` audio files) and cutscenes (`12` `.moflex` movies with `auto` / `en` / `ja` policy).
+  - Live Japanese text & asset conversion with versioned caching (`1,415` converted assets + native Shift-JIS `TsukuMin` fonts) and in-process `F1` language switching without touching saves.
+  - Built-in trilingual single-screen PC UI (`en` / `ja` / `zh-Hans`) with CJK layout and wrapping, plus declarative directory language packs for community translations.
+- **Display & frame pacing**: 1x–4x internal Vulkan rendering, native Hor+ 5:3 / 16:10 / 16:9 / 21:9 aspect ratios with preserved 2D and video proportions, and optional 30-to-60 Hz frame interpolation (keeping 30 Hz guest simulation timing intact).
+- **PC controls & QoL**: Keyboard, mouse, and SDL3 controller support with full remapping, Xbox/PlayStation/Switch button prompts, right-stick and mouse camera turning, in-game settings (`F1`), and atomic five-slot save/ExtData backup & restore.
+- **Modding & texture packs**: Ordered mod profiles (`profile.toml`), dependency and conflict checks, pre-boot recovery UI, text patching with extended CJK font generation (up to 6,355 glyphs), zero-copy layered RomFS asset replacement, Citra/Azahar PNG texture pack support, deterministic Rhai script hooks, and IPS/IPS32/BPS patches.
+- **RecompLauncher ready**: Ships with a schema-validated `recomplauncher.json` manifest (including optional `jp-donor` input, settings integration, and save/ExtData backup management).
 
 ## Screenshots
 
@@ -33,9 +37,27 @@ Launch `smt4a` and select your decrypted game file, or pass it directly:
 smt4a --game /path/to/smt4a-usa-v2.3ds
 ```
 
-- Press `F1` (or `F6` / left-stick click) to pause and open settings, controls, mods, and save backups.
-- Use `--safe-mode` to skip mods, `--verify` to validate game and mod files, or `--data DIR` for an isolated profile directory.
+Optional dual-audio and localization flags (also configurable inside `F1` settings):
+
+```bash
+smt4a --game /path/to/smt4a-usa-v2.3ds \
+  --jp-donor /path/to/smt4f-jp-base.cia \
+  --voice-locale ja \
+  --movie-policy auto \
+  --text-locale en \
+  --ui-locale zh-Hans
+```
+
+- Press `F1` (or `F6` / left-stick click) to pause and open settings, languages, controls, mods, and save backups.
+- Use `--safe-mode` to skip mods and donor overrides, `--verify` to validate game and mod files, or `--data DIR` for an isolated profile directory.
 - Keep `user/savedata` and `user/extdata` together when backing up saves.
+
+## Roadmap
+
+- **Project Identity Rebrand (`Dagda`)** *(in progress)*: Unifying project branding, packages, and launcher manifest under **Dagda** covering both *Shin Megami Tensei IV: Apocalypse* (USA) and *Shin Megami Tensei IV: FINAL* (JPN).
+- **Unified 1080p/4K HD & Curated Retro Shaders** *(next)*: Native-resolution PC UI rendering, 16x anisotropic filtering, `NEAREST` pixel-art preservation, curated `LCD3x` / `CRT-Hyllian Classic` / subtle-grain presets with guest dialogue text & PC UI dual protection and highlight-safe brightness compensation, plus texture pack compatibility rules (`[textures]` exclusions & pre-warming).
+- **Full Mainline Playthrough Verification** *(in progress)*: Continuing continuous dual-path (PC single-screen vs. console-mode byte-identical savedata/ExtData) verification from mid-game through late-game dungeons and endings.
+- **Public Release & Ecosystem**: Official RecompLauncher catalog submission, clean-room Mod & Language Pack Hub, and native physical hardware validation on Windows and Apple Silicon macOS.
 
 ## Building from Source
 
