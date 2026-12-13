@@ -7,6 +7,10 @@ fn portrait_tint(ailments: u16) -> u32 {
         0xff0055 // Charm
     } else if ailments & (1 << 12) != 0 {
         0x104dd6 // Dizzy
+    } else if ailments & 0x200 != 0 {
+        0x80600b
+    } else if ailments & 0x100 != 0 {
+        0xf2d823
     } else if ailments & 0x20 != 0 {
         0xb250cd // Poison
     } else {
@@ -322,6 +326,9 @@ fn portrait_tints_follow_ailments_and_preserve_transparency() {
     let mut face = Pixmap::new(2, 1).unwrap();
     for (status, rgb) in [
         (0x20, [83, 28, 48]),
+        (0x120, [113, 76, 8]),
+        (0x200, [60, 33, 2]),
+        (0xa00, [120, 0, 20]),
         (1 << 12, [7, 27, 50]),
         (0, [120, 90, 60]),
         (1 << 11, [120, 0, 20]),

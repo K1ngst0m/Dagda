@@ -156,6 +156,10 @@ catalog! {
     APPRAISAL => "Appraisal", "鑑定", "鉴定";
     ARMOR => "Armor", "防具", "防具";
     ASPECT_RATIO => "Aspect ratio", "画面比率", "画面比例";
+    HIT_CRITICAL => "Critical!", "クリティカル！", "暴击！";
+    HIT_WEAK => "Weak!", "弱点！", "弱点！";
+    HIT_BLOCK => "Block!", "無効！", "无效！";
+    HIT_MISS => "Miss!", "ミス！", "未命中！";
     ASSIST => "Assist", "アシスト", "支援";
     ATTACK => "Attack", "攻撃", "攻击";
     AUDIO_SETTINGS => "Audio Settings", "サウンド設定", "声音设置";

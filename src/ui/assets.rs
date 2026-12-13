@@ -84,6 +84,8 @@ impl Art {
             ("selection", "messagewindow/m_window001"),
             ("result", "levelupresult/result001"),
             ("war", "battlelow/battle_low001"),
+            ("hit", "battlelow/battle_hit"),
+            ("hit_digits", "NUMBERFONT/number003"),
             ("faces", "faceiconall/faceiconall"),
             ("faces2", "faceiconall/faceiconall_002"),
             ("help", "buttonhelp/button_help"),

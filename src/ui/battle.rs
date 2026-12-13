@@ -192,7 +192,47 @@ impl Ui {
             self.center(x + 175, y + 84, 85, 20., LIGHT, crate::i18n::MAX);
         }
     }
-    fn impact(&mut self, u: &Unit, y: i32, value: i32) {
+    fn hit_label(&mut self, mark: crate::battle::Callout, cy: i32) {
+        use crate::battle::HitKind::*;
+        let (key, crop, tint) = match mark.kind {
+            Critical => (crate::i18n::HIT_CRITICAL, [0, 64, 92, 24], 0xff0044),
+            Weak => (crate::i18n::HIT_WEAK, [0, 89, 65, 18], 0xffcc00),
+            Block => (crate::i18n::HIT_BLOCK, [0, 110, 65, 18], 0x5eeaff),
+            Miss => (crate::i18n::HIT_MISS, [70, 89, 54, 18], 0x43beff),
+        };
+        let a = f32::from(mark.alpha) / 255.;
+        let k = i32::from(mark.scale);
+        let cx = 386 + (k - 100) * 3 / 5;
+        let bounds = |w, h| {
+            let w = w * k / 100;
+            let h = h * k / 100;
+            [cx - w / 2, cy - h / 2, w, h]
+        };
+        let original = self.strings.use_english_art(key) && self.art.sheets.contains_key("hit");
+        if mark.kind == Critical || !original {
+            self.art("hit", [0, 28, 128, 36], bounds(184, 49), tint, a);
+        }
+        if original {
+            self.art(
+                "hit",
+                crop,
+                bounds(crop[2] * 3 / 2, crop[3] * 3 / 2),
+                tint,
+                a,
+            );
+        } else {
+            let [x, y, w, h] = bounds(148, 32);
+            self.center(x, y + h * 4 / 5, w, 24. * k as f32 / 100., LIGHT, key);
+        }
+    }
+    fn impact(&mut self, u: &Unit, y: i32, value: i32, slot: usize) {
+        let [primary, weak] = self.motion.hits(slot);
+        if let Some(mark) = primary {
+            self.hit_label(mark, y + if weak.is_some() { 10 } else { 23 });
+        }
+        if let Some(mark) = weak {
+            self.hit_label(mark, y + if primary.is_some() { 40 } else { 23 });
+        }
         if u.hp == 0 && u.max_mp > 0 {
             self.shade(23, y, 81, 81, BG, 171);
             self.center(23, y + 48, 81, 26., 0xff564f, crate::i18n::KO);
@@ -201,12 +241,26 @@ impl Ui {
             return;
         }
         let t = self.motion.hit_progress(u.id);
-        let color = if value > 0 { 0x65fda6 } else { 0xff694f };
-        let x = 304;
-        let top = y + 19 - (t * 18.) as i32;
+        let color = if value > 0 { 0x65fda6 } else { 0xff1829 };
         self.shade(23, y, 286, 94, color, ((1. - t) * 132.) as u8);
-        self.shade(x, top, 101, 49, BG, 219);
-        self.center(x, top + 35, 101, 34., color, &format!("{value:+}"));
+        // Keep the amount on one trajectory when its label arrives later.
+        let top = y + 54 - (t * 9.) as i32;
+        if !self.art.sheets.contains_key("hit_digits") {
+            self.center(318, top + 35, 136, 34., color, &format!("{value:+}"));
+            return;
+        }
+        let number = value.unsigned_abs().to_string();
+        let x = 386 - 12 * number.len() as i32;
+        for (i, digit) in number.bytes().enumerate() {
+            let n = i32::from(digit - b'0');
+            self.art(
+                "hit_digits",
+                [n % 5 * 18, n / 5 * 26, 18, 26],
+                [x + i as i32 * 24 - 4, top, 32, 46],
+                color,
+                1.,
+            );
+        }
     }
     pub(super) fn tutorial_party(&mut self, game: &Game) {
         let Some(b) = game.battle.as_ref() else {
@@ -609,14 +663,14 @@ impl Ui {
                         }
                         self.condition(u, 80, y + 2);
                     }
-                    self.impact(u, y, b.impacts[i]);
+                    self.impact(u, y, b.impacts[i], i);
                     y += 98;
                 }
             }
             if let Some(u) = &b.partner {
                 self.partner_vitals(u, y, b.assist);
-                if b.impacts[4] != 0 {
-                    self.impact(u, y, b.impacts[4]);
+                if b.impacts[4] != 0 || self.motion.hits(4).iter().any(Option::is_some) {
+                    self.impact(u, y, b.impacts[4], 4);
                 }
             }
         }

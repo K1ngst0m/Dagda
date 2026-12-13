@@ -70,6 +70,13 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
     } else if view.speakers && view.page == Page::Hidden {
         // The actors and their own bubbles occupy the lower half of the room.
         (42, 90, 394, (232 / i32::from(view.count.max(1))).min(64))
+    } else if view.page == Page::Battle
+        && view.mode == 29
+        && view.choice.is_some()
+        && view.count == 3
+    {
+        // Keep the close-up above the three replies and the subtitle below.
+        (841, 370, 394, 50)
     } else if story_reply(view) {
         let gap = if view.count == 3 { 50 } else { 64 };
         (824, 502 - gap * i32::from(view.count), 394, gap)
@@ -1574,6 +1581,13 @@ mod tests {
             Some(Intent::Shortcut(Pad::R))
         ));
         assert!(matches!(hit_test(v, (1050., 460.)), Some(Intent::Row(1))));
+        v.count = 3;
+        assert!(hit_test(v, (1050., 314.)).is_none());
+        for i in 0..3 {
+            assert!(
+                matches!(hit_test(v,(1050.,377.+f32::from(i)*50.)),Some(Intent::Row(n)) if i==n)
+            );
+        }
     }
     #[test]
     fn fusion_result_layout_switches_and_materials_are_read_only() {

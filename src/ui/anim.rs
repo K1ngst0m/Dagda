@@ -21,6 +21,7 @@ pub struct Motion {
     scan_exit: Option<u64>,
     trapped: bool,
     dots: [[u8; 3]; 4],
+    hits: [crate::battle::Callouts; 4],
     bars: HashMap<u16, Bar>,
 }
 #[derive(Clone, Copy)]
@@ -75,12 +76,23 @@ impl Motion {
             };
         }
     }
+    pub fn hits(&self, slot: usize) -> [Option<crate::battle::Callout>; 2] {
+        self.hits[0][slot]
+    }
     pub fn speech_dots(&self) -> [u8; 3] {
         self.dots[0]
     }
     pub fn tick(&mut self, game: &Game, now: u64, down: bool) {
         self.now = now;
         let v = game.view;
+        // Like the room actors, the hit sprites are submitted before
+        // their frame is presented. Drop the queue on leaving battle.
+        if v.page == Page::Battle {
+            self.hits.rotate_left(1);
+            self.hits[3] = game.battle.as_ref().map(|b| b.callouts).unwrap_or_default();
+        } else if self.last.page == Page::Battle {
+            self.hits = Default::default();
+        }
         // Both guest screens present the room clock three vblanks after
         // it advances. Delay only the dots, never the selected actor or input.
         if let Some(s) = game.choices.as_ref().and_then(|c| c.speech.as_ref()) {

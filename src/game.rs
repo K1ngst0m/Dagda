@@ -161,7 +161,7 @@ impl Game {
             ("movie", ptr(0x58803c), 0x7c),
             ("battle", ptr(0x573920), 0x14000),
             ("target", ptr(0x57a9a8), 0x2000),
-            ("bui", ptr(0x57a9c8), 0x8100),
+            ("bui", ptr(0x57a9c8), 0xbfb4),
             ("command", self.command_ptr, 0x4000),
             ("battle-global", 0x57a9a8, 0x40),
             ("gstate", 0x5f15fc, 0x500),

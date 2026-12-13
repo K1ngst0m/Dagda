@@ -235,6 +235,81 @@ fn holding(m: &Memory, root: u32) -> Option<crate::inventory::Entry> {
     })
 }
 
+/// The lower battle HUD has separate pools for numbers and callouts.
+/// A miss has no number, and a weakness can accompany a critical hit.
+#[derive(Debug, PartialEq, Eq, Serialize, Clone, Copy)]
+pub enum HitKind {
+    Critical,
+    Weak,
+    Block,
+    Miss,
+}
+#[derive(Debug, PartialEq, Eq, Serialize, Clone, Copy)]
+pub struct Callout {
+    pub kind: HitKind,
+    pub alpha: u8,
+    pub scale: u8,
+}
+pub type Callouts = [[Option<Callout>; 2]; 5];
+
+// USA v2 0x4aa1e8 checks the active byte of each 0xa0-byte sprite.
+// The next byte belongs to the upper screen. Retired slots keep their
+// coordinates and art IDs, including after the following attack begins.
+fn callout(sprite: &[u8]) -> Option<(usize, Callout)> {
+    if word(sprite, 0) != 13 || half(sprite, 0x98) != 1 {
+        return None;
+    }
+    let kind = match (word(sprite, 4), word(sprite, 8)) {
+        (u32::MAX, 15) => HitKind::Critical,
+        (1007, u32::MAX) => HitKind::Weak,
+        (1008, u32::MAX) => HitKind::Block,
+        (1009, u32::MAX) => HitKind::Miss,
+        _ => return None,
+    };
+    // 0x4aace8 anchors at the centre of a 79px card. For a second
+    // label the game moves the anchor 22px left and 13px up.
+    let scalar = |offset| f32::from_bits(word(sprite, offset));
+    let slot = match (scalar(0x8c), scalar(0x90)) {
+        (x, y) if (0.0..316.0).contains(&x) && (90.0..=120.0).contains(&y) => x as usize / 79,
+        (x, y) if (80.0..=120.0).contains(&x) && (185.0..=210.0).contains(&y) => 4,
+        _ => return None,
+    };
+    let alpha = scalar(0x20);
+    let scale = scalar(0x24);
+    if !(0.0..=1.0).contains(&alpha) || alpha == 0.0 || !(1.0..=2.0).contains(&scale) {
+        return None;
+    }
+    Some((
+        slot,
+        Callout {
+            kind,
+            alpha: (alpha * 255.).round() as u8,
+            scale: (scale * 100.).round() as u8,
+        },
+    ))
+}
+
+fn callouts(m: &Memory, hud: u32) -> Callouts {
+    let mut marks = Callouts::default();
+    for i in 0..16 {
+        let Some(ptr) = hud.checked_add(0xb5b4 + 0xa0 * i) else {
+            break;
+        };
+        if ptr
+            .checked_add(0x98)
+            .and_then(|p| m.plain_read32(p))
+            .map(|v| v as u16)
+            != Some(1)
+        {
+            continue;
+        }
+        if let Some((slot, mark)) = words::<0x9c>(m, ptr).and_then(|data| callout(&data)) {
+            marks[slot][usize::from(mark.kind == HitKind::Weak)] = Some(mark);
+        }
+    }
+    marks
+}
+
 #[derive(Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Battle {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -247,6 +322,7 @@ pub struct Battle {
     pub order: [Option<u8>; 4],
     pub assist: u8,
     pub impacts: [i32; 5],
+    pub callouts: Callouts,
     pub rows: Vec<String>,
     pub icons: Vec<Option<u8>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -380,6 +456,7 @@ impl Battle {
         }
         let fx = words::<0x158>(m, hud.checked_add(0x699c)?)?;
         self.partner = partner(m, save, half(&fx, 0x154));
+        self.callouts = callouts(m, hud);
         // The partner controller counts lit segments separately from HP.
         // The upper halfword is a transition code, including 11 on reset.
         self.assist = m
@@ -633,6 +710,55 @@ impl Battle {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn battle_callouts_use_live_lower_sprites_even_when_damage_is_absent() {
+        use super::{callout, Callout, HitKind::*};
+        let mut s = [0u8; 0x9c];
+        let put = |bytes: &mut [u8], at: usize, v: u32| {
+            bytes[at..at + 4].copy_from_slice(&v.to_le_bytes())
+        };
+        put(&mut s, 0, 13);
+        put(&mut s, 0x20, 0.25f32.to_bits());
+        put(&mut s, 0x24, 1.75f32.to_bits());
+        put(&mut s, 0x98, 1);
+        for (id, group, kind, x, y, slot) in [
+            (u32::MAX, 15, Critical, 40f32, 109f32, 0),
+            (1009, u32::MAX, Miss, 119., 111., 1),
+            (1007, u32::MAX, Weak, 176., 98., 2),
+            (1008, u32::MAX, Block, 277., 111., 3),
+            (u32::MAX, 15, Critical, 109., 206., 4),
+        ] {
+            put(&mut s, 4, id);
+            put(&mut s, 8, group);
+            put(&mut s, 0x8c, x.to_bits());
+            put(&mut s, 0x90, y.to_bits());
+            assert_eq!(
+                callout(&s),
+                Some((
+                    slot,
+                    Callout {
+                        kind,
+                        alpha: 64,
+                        scale: 175
+                    }
+                ))
+            );
+        }
+        for (offset, value) in [
+            (0x98, 0),
+            (0x98, 256),
+            (0x20, 0),
+            (0x20, f32::NAN.to_bits()),
+            (0x8c, 400f32.to_bits()),
+            (0x90, 0),
+            (4, 1006),
+        ] {
+            let mut copy = s;
+            put(&mut copy, offset, value);
+            assert_eq!(callout(&copy), None);
+        }
+    }
+
     #[test]
     fn scout_resource_depends_on_request_kind_not_on_the_number() {
         use super::{scout_resource, ScoutResource::*};
