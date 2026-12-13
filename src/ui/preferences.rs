@@ -21,6 +21,8 @@ impl Ui {
             Tab::Main => "PC settings",
             Tab::Keys => "Keyboard",
             Tab::Buttons => "Controller",
+            Tab::ModFailure => "Could not load mods",
+            Tab::Mods if m.mods.failure().is_some() => "Packages for next launch",
             Tab::Mods => "Mod profile",
             Tab::ApplyMods => "Apply mods?",
             Tab::Restart => "Restart game?",
@@ -28,7 +30,11 @@ impl Ui {
             Tab::Restore => "Restore backup?",
             Tab::Quit => "Quit game?",
         };
-        let preview_height = if m.page == Tab::Restore { 276 } else { 0 };
+        let preview_height = match m.page {
+            Tab::Restore => 276,
+            Tab::ModFailure => 104,
+            _ => 0,
+        };
         let title_y = y - preview_height;
         self.panel(
             layout.x - 21,
@@ -49,6 +55,26 @@ impl Ui {
             0xa5efff,
             1.,
         );
+        if m.page == Tab::ModFailure {
+            let error = m.mods.failure().unwrap_or_default();
+            for (i, line) in error
+                .lines()
+                .filter(|s| !s.trim().is_empty())
+                .take(3)
+                .enumerate()
+            {
+                let text: String = line.chars().take(84).collect();
+                self.label(
+                    layout.x + 24,
+                    title_y + 16 + i as i32 * 28,
+                    22.,
+                    PALE,
+                    true,
+                    &text,
+                    w - 48,
+                );
+            }
+        }
         if m.page == Tab::Restore {
             if let Some(preview) = &m.preview {
                 for (i, file) in preview.iter().enumerate() {
@@ -166,6 +192,10 @@ impl Ui {
             "Restart game to apply"
         } else if m.page == Tab::Main && m.row == 2 {
             "Left / Right   Adjust       Enter   Mute"
+        } else if m.page == Tab::ModFailure {
+            "Saves made with mods may require the same packages."
+        } else if m.page == Tab::Mods && m.mods.failure().is_some() && !m.mods.editable() {
+            "Fix the profile on disk and restart."
         } else if m.page == Tab::Mods && rows.len() == 1 {
             "Load a profile.toml with packages to manage them here."
         } else if m.page == Tab::Mods {

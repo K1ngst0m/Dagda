@@ -169,6 +169,7 @@ pub enum Page {
     Keys,
     Buttons,
     Mods,
+    ModFailure,
     ApplyMods,
     Restart,
     Backups,
@@ -220,6 +221,7 @@ pub struct Menu {
     pub busy: bool,
     pub replaying: bool,
     pub mods: crate::mods::Selection,
+    recovering: bool,
     backups: Vec<String>,
     pub preview: Option<[crate::saves::Preview; 5]>,
     offset: usize,
@@ -269,6 +271,7 @@ impl Menu {
             busy: false,
             replaying: false,
             mods: Default::default(),
+            recovering: false,
             backups: vec![],
             preview: None,
             offset: 0,
@@ -289,7 +292,25 @@ impl Menu {
     pub fn touch(&mut self) {
         self.revision = self.revision.wrapping_add(1);
     }
+    pub fn install_mods(&mut self, mods: crate::mods::Selection) {
+        self.mods = mods;
+        if self.mods.failure().is_some() {
+            self.recovering = true;
+            self.toggle();
+        }
+    }
     pub fn toggle(&mut self) {
+        // F1 and the left stick can back out of editing. Neither should
+        // silently start a session with a different set of packages.
+        if self.recovering {
+            self.mods.reset();
+            self.open = true;
+            self.page = Page::ModFailure;
+            self.row = 0;
+            self.notice.clear();
+            self.touch();
+            return;
+        }
         self.open = !self.open;
         self.notice.clear();
         self.listening = false;
@@ -351,6 +372,19 @@ impl Menu {
                 })
                 .chain([("Reset bindings".into(), String::new())])
                 .collect(),
+            Page::ModFailure => vec![
+                (
+                    if self.mods.editable() {
+                        "Review packages"
+                    } else {
+                        "Retry profile"
+                    }
+                    .into(),
+                    String::new(),
+                ),
+                ("Start without mods".into(), "This session".into()),
+                ("Quit".into(), String::new()),
+            ],
             Page::Mods => self.mods.rows(),
             Page::ApplyMods => vec![
                 ("Go back".into(), String::new()),
@@ -464,7 +498,7 @@ impl Menu {
                 self.row = (self.row + Rows::layout(self.page, n).per_column) % n;
             }
             Back => {
-                if self.page == Page::Main {
+                if self.page == Page::Main || (self.recovering && self.page != Page::ApplyMods) {
                     self.toggle()
                 } else if self.page == Page::ApplyMods {
                     self.page = Page::Mods;
@@ -541,8 +575,29 @@ impl Menu {
                         self.dirty = true;
                     }
                 }
+                Page::ModFailure if d == Accept => match self.row {
+                    0 if self.mods.editable() => {
+                        self.mods.reset();
+                        self.page = Page::Mods;
+                    }
+                    0 => {
+                        self.restart = Some(Restart::Game);
+                        return true;
+                    }
+                    1 => {
+                        self.recovering = false;
+                        self.toggle();
+                    }
+                    _ => return true,
+                },
                 Page::Mods if self.row > 0 => self.row = self.mods.toggle(self.row),
-                Page::Mods if d == Accept && self.mods.changed() => self.page = Page::ApplyMods,
+                Page::Mods
+                    if d == Accept
+                        && (self.mods.changed()
+                            || (self.mods.editable() && self.mods.failure().is_some())) =>
+                {
+                    self.page = Page::ApplyMods
+                }
                 Page::Backups if d == Accept => {
                     let index = self.offset + self.row.saturating_sub(1);
                     if self.row == 0 {

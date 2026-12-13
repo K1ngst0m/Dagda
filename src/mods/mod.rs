@@ -65,6 +65,7 @@ struct Message {
     to: String,
 }
 
+#[derive(Default)]
 pub struct Active {
     temp: Option<TempDir>,
     pub ui: BTreeMap<String, String>,
@@ -116,17 +117,35 @@ impl Active {
         self.temp.as_ref().map(|v| v.path().to_path_buf())
     }
     pub fn load(options: &Options) -> Result<Self> {
-        Self::load_inner(options, None)
+        match Self::load_inner(options, None) {
+            Err(err)
+                if !options.safe_mode
+                    && !options.verify
+                    && !options.headless
+                    && options.frames.is_none()
+                    && options.replay.is_none()
+                    && !options.console =>
+            {
+                log::error!("Mod profile could not load: {err}");
+                // A failed package may already have installed a charset. Drop all
+                // artifacts and isolate loose overrides as in safe mode. The
+                // desktop stops before the first tick to let the player decide.
+                charset::Codec::default().install();
+                let default = options.data.join("profile.toml");
+                let path = options.profile.as_ref().unwrap_or(&default);
+                Ok(Self {
+                    temp: Some(tempfile::Builder::new().prefix("smt4a-").tempdir()?),
+                    selection: Selection::recover(&options.data, path, err.to_string()),
+                    ..Self::default()
+                })
+            }
+            other => other,
+        }
     }
     fn load_inner(options: &Options, trial: Option<&Selection>) -> Result<Self> {
         charset::Codec::default().install();
         let mut font_installed = false;
-        let mut result = Self {
-            temp: None,
-            ui: BTreeMap::new(),
-            logic: Default::default(),
-            selection: Default::default(),
-        };
+        let mut result = Self::default();
         let default = options.data.join("profile.toml");
         let path = options.profile.as_ref().unwrap_or(&default);
         if !options.safe_mode && trial.is_none() && options.profile.is_none() && !path.exists() {
@@ -139,7 +158,8 @@ impl Active {
             println!("Ignoring all content overrides");
             return Ok(result);
         }
-        let profile = fs::read_to_string(path)?;
+        let profile = fs::read_to_string(path)
+            .map_err(|e| format!("Cannot read {} ({e})", path.display()))?;
         let mut plan: Profile = toml::from_str(&profile)?;
         result.selection = Selection::read(&options.data, path, &plan.packages)?;
         if let Some(proposed) = trial {
@@ -173,12 +193,16 @@ impl Active {
             {
                 return Err("Invalid package identifier".into());
             }
-            let dir = root.join(id).canonicalize()?;
+            let dir = root
+                .join(id)
+                .canonicalize()
+                .map_err(|e| format!("Cannot open package {id} ({e})"))?;
             if !dir.starts_with(&root) || active.contains(id) {
                 return Err(format!("Invalid or repeated package {id}").into());
             }
-            let manifest = local(&dir, "mod.toml")?;
-            let m: Manifest = toml::from_str(std::str::from_utf8(&manifest)?)?;
+            let manifest = local(&dir, "mod.toml").map_err(|e| format!("{id}/mod.toml ({e})"))?;
+            let m: Manifest = toml::from_str(std::str::from_utf8(&manifest)?)
+                .map_err(|e| format!("{id}/mod.toml ({e})"))?;
             if m.api != 1 || m.id != *id || m.version.trim().is_empty() || m.code_sha256 != CODE_SHA
             {
                 return Err(format!("Incompatible manifest for {id}").into());

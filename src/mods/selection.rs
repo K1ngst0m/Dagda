@@ -16,6 +16,7 @@ pub struct Selection {
     original: Choices,
     staged: Choices,
     offset: usize,
+    failure: Option<String>,
 }
 impl Selection {
     pub(super) fn read(data: &Path, source: &Path, ids: &[String]) -> Result<Self> {
@@ -37,12 +38,31 @@ impl Selection {
             staged: original.clone(),
             original,
             offset: 0,
+            failure: None,
         })
+    }
+    pub(super) fn recover(data: &Path, source: &Path, error: String) -> Self {
+        let mut result = fs::read_to_string(source)
+            .ok()
+            .and_then(|s| toml::from_str::<Profile>(&s).ok())
+            .and_then(|p| Self::read(data, source, &p.packages).ok())
+            .unwrap_or_default();
+        result.failure = Some(error);
+        result
+    }
+    pub fn failure(&self) -> Option<&str> {
+        self.failure.as_deref()
+    }
+    pub fn editable(&self) -> bool {
+        !self.packages.is_empty()
     }
     pub fn changed(&self) -> bool {
         self.original.disabled != self.staged.disabled
     }
     pub fn summary(&self) -> String {
+        if self.failure.is_some() {
+            return "Skipped".into();
+        }
         let count = self.packages.len();
         if count == 0 {
             return "No packages".into();
@@ -141,6 +161,43 @@ impl Selection {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn recovery_needs_explicit_consent_to_start_unmodified() -> Result<()> {
+        use crate::preferences::{Direction::*, Menu, Page, Restart};
+        let dir = tempfile::tempdir()?;
+        let profile = dir.path().join("profile.toml");
+        let mut m = Menu::new(Default::default(), dir.path().to_owned());
+        fs::write(&profile, r#"packages = ["missing", "working"]"#)?;
+        m.install_mods(Selection::recover(
+            dir.path(),
+            &profile,
+            "Missing package".into(),
+        ));
+        assert!(m.open);
+        assert_eq!(m.page, Page::ModFailure);
+        assert!(!m.action(Accept));
+        assert_eq!(m.page, Page::Mods);
+        m.action(Down);
+        m.action(Accept);
+        assert!(m.mods.changed());
+        m.toggle();
+        assert!(m.open && !m.mods.changed());
+        assert_eq!(m.page, Page::ModFailure);
+        m.action(Back);
+        assert!(m.open);
+        m.action(Down);
+        m.action(Accept);
+        assert!(!m.open);
+        assert_eq!(m.mods.summary(), "Skipped");
+        assert!(!dir.path().join("mod-profiles").exists());
+        fs::write(&profile, "packages = [")?;
+        m.install_mods(Selection::recover(dir.path(), &profile, "Bad TOML".into()));
+        assert!(!m.mods.editable());
+        assert!(m.action(Accept));
+        assert_eq!(m.restart, Some(Restart::Game));
+        Ok(())
+    }
+
     #[test]
     fn pages_do_not_reorder_the_profile() {
         let mut selection = Selection {

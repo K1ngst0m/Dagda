@@ -287,7 +287,8 @@ fn play(options: &mut Options) -> Result<Option<(preferences::Restart, preferenc
         .then(|| desktop::Desktop::open(&options.prefs, &options.data, options.frames.is_some()))
         .transpose()?;
     if let Some(host) = &mut desktop {
-        host.menu.mods = std::mem::take(&mut active.selection);
+        host.menu
+            .install_mods(std::mem::take(&mut active.selection));
     }
     let creator = desktop.as_ref().map(|d| d.canvas.texture_creator());
     let mut texture = None;
