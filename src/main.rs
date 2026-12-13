@@ -7,6 +7,7 @@ mod database;
 mod desktop;
 mod dialogue;
 mod engine;
+mod film;
 mod fusion;
 mod game;
 mod inventory;
@@ -303,6 +304,7 @@ fn play(options: &mut Options) -> Result<Option<(preferences::Restart, preferenc
         fs::create_dir_all(&capture)?
     }
     let mut observer = game::Game::default();
+    let mut film = film::Film::default();
     let mut nav = controls::Navigation::default();
     let mut ui = if !options.console && (!options.headless || !options.dump.is_empty()) {
         Some(ui::Ui::new(
@@ -493,6 +495,12 @@ fn play(options: &mut Options) -> Result<Option<(preferences::Restart, preferenc
                 .flatten()
                 .or_else(|| system.upright_screen(Screen::Top, false))
                 .unwrap_or_else(|| system.read_screen_scaled(Screen::Top));
+            let (pixels, w, h) =
+                if options.aspect != projection::BASE && film::playing(&system.memory) {
+                    film.fit(&pixels, w, h, options.aspect)
+                } else {
+                    (pixels.as_slice(), w, h)
+                };
             let ui = ui.as_mut().unwrap();
             let pointer = desktop.as_ref().and_then(|d| d.pointer);
             let keyboard = system
@@ -513,14 +521,14 @@ fn play(options: &mut Options) -> Result<Option<(preferences::Restart, preferenc
                     &mut texture,
                     &mut overlay,
                     ui,
-                    &pixels,
+                    pixels,
                     w,
                     h,
                     options.aspect,
                 )?
             }
             if dump {
-                let output = ui.capture(&pixels, w, h, options.aspect);
+                let output = ui.capture(pixels, w, h, options.aspect);
                 save_ppm(
                     &capture.join(format!("screen-{frame}.ppm")),
                     output.data(),

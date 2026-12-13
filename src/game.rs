@@ -136,6 +136,7 @@ impl Game {
             ("inbox", ptr(0x57f258), 0x1400),
             ("records", ptr(0x57f278), 0x2000),
             ("uiroots", 0x57f000, 0x800),
+            ("movie", ptr(0x58803c), 0x7c),
             ("battle", ptr(0x573920), 0x14000),
             ("target", ptr(0x57a9a8), 0x2000),
             ("bui", ptr(0x57a9c8), 0x8100),
