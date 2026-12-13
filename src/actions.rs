@@ -188,7 +188,7 @@ pub fn actions(v: View) -> impl Iterator<Item = (i32, i32, Pad, &'static str)> {
         .filter_map(move |i| {
             let (_, _, key, label) = COMMANDS[i];
             let inline = talking
-                || v.page == Page::Battle && (v.mode == 19 || v.count == 0)
+                || v.page == Page::Battle && (v.mode == 19 || v.count == 0 || v.partner_line)
                 || key != Pad::A && (key != Pad::B || (!units && (v.count == 0 || v.mode == 6)));
             (v.shortcuts & (1 << i) != 0 && inline).then_some((key, label))
         })

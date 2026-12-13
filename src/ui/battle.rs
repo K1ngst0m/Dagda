@@ -473,8 +473,12 @@ impl Ui {
             } else {
                 self.commands(b, x, t, w, hover);
             }
-            self.help(&game.help);
-            self.action_footer(game);
+            if game.view.partner_line {
+                self.floating_help(327, 15, 564, &game.help);
+            } else {
+                self.help(&game.help);
+                self.action_footer(game);
+            }
             return;
         }
         if b.mode == 19 {

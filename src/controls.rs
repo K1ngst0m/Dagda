@@ -268,6 +268,9 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
                 return None;
             }
         }
+        if view.partner_line {
+            return None;
+        }
         if view.choice.is_none() && (632.0..707.0).contains(&y) && (860.0..1250.0).contains(&x) {
             if matches!(view.page, Page::Battle) && matches!(view.mode, 6 | 19) {
                 return None;
@@ -1360,6 +1363,24 @@ mod tests {
         v.count = 7;
         assert!(matches!(hit_test(v, (880., 435.)), Some(Intent::Row(6))));
         assert!(hit_test(v, (440., 160.)).is_none());
+    }
+
+    #[test]
+    fn the_partner_line_cannot_trigger_an_invisible_confirm_button() {
+        let mut v = View {
+            page: Page::Battle,
+            ready: true,
+            mode: 8,
+            count: 5,
+            partner_line: true,
+            shortcuts: 0x227,
+            ..Default::default()
+        };
+        assert!(hit_test(v, (1160., 671.)).is_none());
+        assert!(matches!(hit_test(v, (677., 581.)), Some(Intent::Confirm)));
+        assert!(matches!(hit_test(v, (925., 260.)), Some(Intent::Row(0))));
+        v.partner_line = false;
+        assert!(matches!(hit_test(v, (1160., 671.)), Some(Intent::Confirm)));
     }
 
     #[test]

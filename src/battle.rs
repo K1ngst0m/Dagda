@@ -191,6 +191,7 @@ pub struct Battle {
     pub actor: u8,
     pub party: [Option<Unit>; 4],
     pub partner: Option<Unit>,
+    pub partner_line: bool,
     pub order: [Option<u8>; 4],
     pub assist: u8,
     pub impacts: [i32; 5],
@@ -314,6 +315,11 @@ impl Battle {
     }
     fn read_effects(&mut self, m: &Memory, save: u32) -> Option<()> {
         let hud = m.plain_read32(0x57a9c8)?;
+        // The partner's subtitle fades on its own clock. The first
+        // command can be ready while this layer is still fully opaque.
+        self.partner_line = matches!(self.mode, 1 | 8)
+            && m.plain_read32(hud.checked_add(0x2588)?)
+                .is_some_and(|a| (1..=1f32.to_bits()).contains(&a));
         if let Some(ids) = words::<8>(m, hud.checked_add(0x74fc)?) {
             self.order = turn_order(std::array::from_fn(|i| half(&ids, i * 2)));
         }
