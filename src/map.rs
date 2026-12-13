@@ -148,10 +148,28 @@ pub enum FieldKeys {
     Walking,
     World,
     Confirm,
+    Trap { remaining: u8, effort: u8 },
     Off,
 }
 impl FieldKeys {
     fn read(mem: &Memory) -> Option<Self> {
+        // The sprite outlives the input window. Scene 31 also owns the
+        // tutorial (phase 99) and recovery, which have no escape action.
+        if let Some(scene) = mem
+            .plain_read32(0x581288)
+            .filter(|&p| mem.plain_read32(p) == Some(31))
+        {
+            let phase = mem.plain_read32(scene.checked_add(4)?)?;
+            let tick = mem.plain_read32(scene.checked_add(8)?)?;
+            if phase != 2 || tick == 0 {
+                return Some(Self::Off);
+            }
+            let trap = mem.plain_read32(0x587f0c)?;
+            let ptr = mem.plain_read32(trap.checked_add(0x38)?)?;
+            let rules = words::<8>(mem, ptr)?;
+            let effort = mem.plain_read32(scene.checked_add(0x26c)?)?;
+            return Some(Self::trap(tick, effort, half(&rules, 2), half(&rules, 4)));
+        }
         let base = mem.plain_read32(0x57f0c8)?;
         let b = words::<60>(mem, base.checked_add(0x5ac)?)?;
         if b[52] != 1 || b[55] != 0 {
@@ -163,6 +181,17 @@ impl FieldKeys {
             word(&b, 16),
             word(&b, 20),
         ))
+    }
+    fn trap(tick: u32, score: u32, limit: u16, goal: u16) -> Self {
+        let limit = u32::from(limit).max(1);
+        let goal = u32::from(goal).max(1);
+        Self::Trap {
+            remaining: (limit.saturating_sub(tick) * 100 / limit) as u8,
+            effort: (score.min(goal) * 100 / goal) as u8,
+        }
+    }
+    pub fn trapped(self) -> bool {
+        matches!(self, Self::Trap { .. })
     }
     fn decode(y: u32, x: u32, b: u32, a: u32) -> Self {
         match (y, x, b, a) {
@@ -199,6 +228,7 @@ impl FieldKeys {
                 (Pad::A, "OK"),
             ],
             Self::Confirm => &[(Pad::B, "Back"), (Pad::A, "OK")],
+            Self::Trap { .. } => &[(Pad::X, "Tap rapidly")],
             Self::Off => &[],
         };
         let (l, t) = self.corner();
@@ -211,13 +241,20 @@ impl FieldKeys {
             (x, y, key, label)
         })
     }
+    pub fn slot_width(self) -> i32 {
+        if self.trapped() {
+            252
+        } else {
+            126
+        }
+    }
     pub fn hit(self, x: f32, y: f32) -> Option<Pad> {
         if self.exploration() && (988.0..1252.0).contains(&x) && (78.0..315.0).contains(&y) {
             return Some(Pad::ZL);
         }
         self.slots()
             .find(|&(l, t, _, _)| {
-                (l as f32..(l + 126) as f32).contains(&x)
+                (l as f32..(l + self.slot_width()) as f32).contains(&x)
                     && (t as f32..(t + 37) as f32).contains(&y)
             })
             .map(|(_, _, k, _)| k)
@@ -575,6 +612,29 @@ mod tests {
         assert_eq!(prompts.hit(201., 263.), Some(Pad::A));
         assert_eq!(prompts.hit(1100., 250.), None);
         assert_eq!(prompts.hit(1170., 370.), None);
+    }
+    #[test]
+    fn trap_consumes_only_the_escape_strip() {
+        let trap = FieldKeys::trap(96, 12, 120, 12);
+        assert_eq!(
+            trap,
+            FieldKeys::Trap {
+                remaining: 20,
+                effort: 100
+            }
+        );
+        assert_eq!(
+            FieldKeys::trap(145, 18, 120, 12),
+            FieldKeys::Trap {
+                remaining: 0,
+                effort: 100
+            }
+        );
+        assert!(!trap.exploration());
+        assert_eq!(trap.hit(1000., 320.), Some(Pad::X));
+        assert_eq!(trap.hit(1245., 345.), Some(Pad::X));
+        assert_eq!(trap.hit(1220., 300.), None);
+        assert_eq!(trap.hit(1090., 365.), None);
     }
     #[test]
     fn lz_overlap_and_truncation() {

@@ -450,11 +450,17 @@ impl Ui {
             }
         } else {
             for (x, y, key, caption) in map.keys.slots() {
-                if y > t + h {
+                let width = map.keys.slot_width();
+                if let crate::map::FieldKeys::Trap { remaining, effort } = map.keys {
+                    let wave = self.motion.pulse();
+                    self.shade(x, y, width, 37, 0x781a28, 182 + (70. * wave) as u8);
+                    self.rect(x, y, width * i32::from(remaining) / 100, 3, 0xffbe55);
+                    self.rect(x, y + 34, width * i32::from(effort) / 100, 3, AQUA);
+                } else if y > t + h {
                     self.shade(x, y, 125, 37, BG, 210);
                     self.rect(x, y, 125, 1, RULE);
                 }
-                self.hint(x + 4, y + 25, 118, key, caption, true);
+                self.hint(x + 4, y + 25, width - 8, key, caption, true);
             }
         }
     }

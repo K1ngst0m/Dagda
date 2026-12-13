@@ -19,6 +19,7 @@ pub struct Motion {
     leaving: Option<u64>,
     defeated: Option<u64>,
     scan_exit: Option<u64>,
+    trapped: bool,
     bars: HashMap<u16, Bar>,
 }
 #[derive(Clone, Copy)]
@@ -68,6 +69,11 @@ impl Motion {
         } else {
             self.scan_exit = None;
         }
+        self.trapped = v.page == Page::Field
+            && game
+                .map
+                .as_ref()
+                .is_some_and(|m| !m.open && m.keys.trapped());
         let was_defeated = self.defeated.is_some();
         let defeated = v.page == Page::Battle
             && v.choice.is_none()
@@ -191,6 +197,7 @@ impl Motion {
     pub fn redraw(&self) -> u64 {
         if self.live
             && (self.scan_exit.is_some()
+                || self.trapped
                 || self.last.choice.is_some()
                 || !matches!(self.last.page, Page::Field | Page::Hidden))
         {

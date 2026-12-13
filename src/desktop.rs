@@ -242,7 +242,10 @@ impl Desktop {
                 if key == Pad::ZL {
                     return true;
                 }
-                self.mouse_pulse = (key, 3);
+                // A trap needs discrete edges. Span one logic poll (two
+                // display ticks including this one) and leave room to release.
+                let remaining = if map.keys.trapped() { 1 } else { 3 };
+                self.mouse_pulse = (key, remaining);
                 self.input.buttons |= key;
             }
             return self.toggle_map && map.keys.exploration();

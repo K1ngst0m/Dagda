@@ -23,7 +23,10 @@ pub const PROBES: &[(u32, u32)] = &[
 
 /// Read only ordinary RAM. In particular, never invoke mapped device handlers for invalid pointers.
 pub fn words<const N: usize>(ram: &Memory, ptr: u32) -> Option<[u8; N]> {
-    if ptr < 0x100000 || ptr & 3 != 0 || N % 4 != 0 {
+    const {
+        assert!(N % 4 == 0, "guest word reads must span whole words");
+    }
+    if ptr < 0x100000 || ptr & 3 != 0 {
         return None;
     }
     let mut bytes = [0; N];
