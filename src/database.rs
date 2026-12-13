@@ -314,7 +314,7 @@ fn analyze(m: &Memory) -> Option<List> {
             marker: Default::default(),
             id,
             name: demon_name(m, id)?,
-            detail: format!("Lv. {level}"),
+            detail: level.to_string(),
             icon: None,
         });
     }

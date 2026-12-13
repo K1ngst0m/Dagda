@@ -107,7 +107,11 @@ impl Ui {
                 1238 - start,
                 &list.learnable,
             );
-            for (i, line) in self.wrap(&list.help,21.,false,1237-help_x,2).iter().enumerate() {
+            for (i, line) in self
+                .wrap(&list.help, 21., false, 1237 - help_x, 2)
+                .iter()
+                .enumerate()
+            {
                 self.label(
                     help_x,
                     base - 4 + 26 * i as i32,
@@ -185,14 +189,7 @@ impl Ui {
                 let color = if selected { AQUA } else { LIGHT };
                 if view.mode == ANALYZE {
                     self.label(x + 35, top + 25, 21., color, true, &e.name, w - 76);
-                    self.center(
-                        x + w - 44,
-                        top + 24,
-                        40,
-                        19.,
-                        PALE,
-                        e.detail.trim_start_matches("Lv. "),
-                    );
+                    self.center(x + w - 44, top + 24, 40, 19., PALE, &e.detail);
                 } else if skill_page(view.mode) || view.mode == ORDER {
                     if view.mode == ORDER && e.marker == crate::inventory::Marker::Moving {
                         self.shade(x, top, w, h - 1, 0x0878ae, 134);
@@ -281,7 +278,7 @@ impl Ui {
         let bottom = y + n as i32 * h;
         let new = bottom + 49;
         self.panel(x - 15, y - 45, w + 30, new + h - y + 64);
-        self.center(x, y - 13, w, 25., AQUA, "Skills");
+        self.center(x, y - 13, w, 25., AQUA, crate::i18n::SKILLS);
         for i in 0..n {
             let k = if confirming { row } else { i };
             let top = y + h * i as i32;
@@ -296,7 +293,7 @@ impl Ui {
                 false,
             );
         }
-        self.center(x, bottom + 32, w, 24., AQUA, "Changed skill");
+        self.center(x, bottom + 32, w, 24., AQUA, crate::i18n::CHANGED_SKILL);
         self.focus_bar(x - 13, new - 3, w + 13, h + 6, true);
         self.skill_strip(
             (x, new + h / 2, w, h),
