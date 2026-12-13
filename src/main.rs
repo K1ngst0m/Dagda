@@ -284,7 +284,14 @@ fn save_ppm(path: &Path, rgba: &[u8], w: u32, h: u32) -> Result<()> {
     Ok(())
 }
 fn run() -> Result<()> {
-    let mut options = Options::parse()?;
+    let options = Options::parse()?;
+    run_with(options, |_, _, _| Ok(()))
+}
+
+fn run_with(
+    mut options: Options,
+    mut before_poll: impl FnMut(u64, &mut desktop::Desktop, &Options) -> Result<()>,
+) -> Result<()> {
     let _session = (!options.verify)
         .then(|| saves::Session::acquire(&options.data))
         .transpose()?;
@@ -294,7 +301,7 @@ fn run() -> Result<()> {
                 log::warn!("Could not remember game file: {e}");
             }
         }
-        let Some((restart, prefs)) = play(&mut options)? else {
+        let Some((restart, prefs)) = play(&mut options, &mut before_poll)? else {
             return Ok(());
         };
         // All guest handles and textures have now been dropped. Keep the
@@ -310,7 +317,10 @@ fn run() -> Result<()> {
     }
 }
 
-fn play(options: &mut Options) -> Result<Option<(preferences::Restart, preferences::Preferences)>> {
+fn play(
+    options: &mut Options,
+    before_poll: &mut impl FnMut(u64, &mut desktop::Desktop, &Options) -> Result<()>,
+) -> Result<Option<(preferences::Restart, preferences::Preferences)>> {
     let mut active = mods::Active::load(options)?;
     if options.verify {
         println!("Verified USA v2");
@@ -331,6 +341,7 @@ fn play(options: &mut Options) -> Result<Option<(preferences::Restart, preferenc
         .then(|| desktop::Desktop::open(&options.prefs, &options.data, options.frames.is_some()))
         .transpose()?;
     if let Some(host) = &mut desktop {
+        host.menu.isolated = options.safe_mode;
         host.menu
             .install_mods(std::mem::take(&mut active.selection));
     }
@@ -360,7 +371,10 @@ fn play(options: &mut Options) -> Result<Option<(preferences::Restart, preferenc
             &options.data,
             system.title.as_ref().ok_or("Missing cartridge")?,
             &active.ui,
-            options.safe_mode,
+            options.safe_mode
+                || desktop
+                    .as_ref()
+                    .is_some_and(|h| h.menu.mods.failure().is_some()),
             &system.memory.text_codec,
             &options.prefs.ui_locale,
         )?)
@@ -393,6 +407,7 @@ fn play(options: &mut Options) -> Result<Option<(preferences::Restart, preferenc
                 );
                 host.menu.replaying = replay.is_some();
                 host.menu.busy = observer.file_busy;
+                before_poll(frame, host, options)?;
                 if !host.poll(system.keyboard_request())? {
                     if let Some(restart) = host.menu.restart.take() {
                         if replay.is_none() {
@@ -421,6 +436,10 @@ fn play(options: &mut Options) -> Result<Option<(preferences::Restart, preferenc
                                     continue;
                                 }
                             }
+                            println!(
+                                "restart_frame={completed} unmapped={}",
+                                system.memory.fault_summary().len()
+                            );
                             return Ok(Some((restart, host.menu.prefs.clone())));
                         }
                     }

@@ -167,6 +167,7 @@ impl Layered {
             let within = from - piece.start;
             match &piece.source {
                 Source::Donor(rom,at) => {
+                    log::trace!(target:"romfs::donor","extent={at} offset={within} size={}",dest.len());
                     let start = (at + within) as usize;
                     dest.copy_from_slice(&rom.data()[start..start + dest.len()]);
                 }

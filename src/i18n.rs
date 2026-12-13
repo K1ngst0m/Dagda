@@ -78,6 +78,7 @@ impl Catalog {
 
 catalog! {
     FUSION_LIMIT => "Fusion limit", "合体上限", "合体等级上限";
+    SAFE_MODE => "Unavailable in safe mode", "セーフモードでは使用できません", "安全模式下不可用";
     ANALYZE => "ANALYZE", "分析", "分析";
     ACCESSORY => "Accessory", "アクセサリ", "饰品";
     ACTIVATING => "Activating...", "起動中…", "正在启动…";

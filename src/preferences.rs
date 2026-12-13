@@ -232,6 +232,7 @@ pub struct Menu {
     pub notice: String,
     pub restart: Option<Restart>,
     pub busy: bool,
+    pub isolated: bool,
     pub replaying: bool,
     pub legends: crate::pad::Legends,
     pub pad_prompts: bool,
@@ -286,6 +287,7 @@ impl Menu {
             notice: String::new(),
             restart: None,
             busy: false,
+            isolated: false,
             replaying: false,
             legends: Default::default(),
             pad_prompts: false,
@@ -298,7 +300,7 @@ impl Menu {
         }
     }
     pub fn flush(&mut self) {
-        if self.dirty {
+        if self.dirty && !self.isolated {
             match self.prefs.write(&self.data) {
                 Ok(()) => self.dirty = false,
                 Err(e) => {
@@ -434,6 +436,7 @@ impl Menu {
                     crate::i18n::START_WITHOUT_MODS.into(),
                     crate::i18n::THIS_SESSION.into(),
                 ),
+                (crate::i18n::LANGUAGES.into(), String::new()),
                 (crate::i18n::QUIT.into(), String::new()),
             ],
             Page::Mods => self.mods.rows(),
@@ -597,6 +600,10 @@ impl Menu {
                         }
                         5 => p.interpolation = !p.interpolation,
                         6..=12 if d == Accept => {
+                            if self.isolated && matches!(self.row, 8 | 12) {
+                                self.notice = crate::i18n::SAFE_MODE.into();
+                                return false;
+                            }
                             if matches!(self.row, 8..=10 | 12) && self.replaying {
                                 self.notice = crate::i18n::UNAVAILABLE_DURING_REPLAY.into();
                                 return false;
@@ -676,6 +683,11 @@ impl Menu {
                     1 => {
                         self.recovering = false;
                         self.toggle();
+                    }
+                    2 => {
+                        self.staged = self.prefs.clone();
+                        self.page = Page::Languages;
+                        self.row = 0;
                     }
                     _ => return true,
                 },

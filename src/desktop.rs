@@ -104,6 +104,8 @@ pub struct Desktop {
     pub audio_frames: u64,
     pub presented: u64,
     pub input: InputState,
+    #[cfg(test)]
+    hold_forward: bool,
     bounded: bool,
     taps: Taps,
     mouse_pulse: (Pad, u8),
@@ -175,6 +177,8 @@ impl Desktop {
             audio_frames: 0,
             presented: 0,
             input: InputState::default(),
+            #[cfg(test)]
+            hold_forward: false,
             bounded,
             taps: Taps::default(),
             mouse_pulse: (Pad::empty(), 0),
@@ -304,6 +308,10 @@ impl Desktop {
     fn read_pad(&self) -> InputState {
         let keyboard = self.events.keyboard_state();
         let down = |key| {
+            #[cfg(test)]
+            if self.hold_forward && key == Key::W {
+                return true;
+            }
             keyboard.is_scancode_pressed(key)
                 && (!self.naming
                     || matches!(
@@ -1147,5 +1155,170 @@ fn virtual_pad_round_trip(host: &mut Desktop) -> crate::Result<()> {
     drop(second);
     assert!(host.poll(None)?);
     assert!(host.input.buttons.is_empty() && host.pad.is_none() && !host.menu.pad_prompts);
+    Ok(())
+}
+
+/// Real SDL events, guest playback and in-process reboots. Run explicitly with
+/// SMT4A_TEST_GAME, SMT4A_TEST_DONOR and SMT4A_TEST_G2_USER. Never open a live user profile.
+#[test]
+#[ignore = "requires both original games and SDL video"]
+fn language_restart_cycle() -> crate::Result<()> {
+    use crate::preferences::{Page, Preferences};
+    let dir = tempfile::tempdir()?;
+    let seed = std::path::PathBuf::from(std::env::var("SMT4A_TEST_G2_USER")?);
+    std::fs::create_dir_all(dir.path().join("user/extdata/00000000000019A2"))?;
+    let paths = [
+        "savedata/000400000019A200/sdds4game1.sav",
+        "savedata/000400000019A200/sdds4game98.sav",
+        "savedata/000400000019A200.format",
+        "extdata/00000000000019A2.format",
+        "extdata/shared/00000000F000000B/gamecoin.dat",
+        "extdata/shared/00000000F000000B.format",
+    ];
+    for path in paths {
+        let dest = dir.path().join("user").join(&path);
+        std::fs::create_dir_all(dest.parent().unwrap())?;
+        std::fs::copy(seed.join(&path), dest)?;
+    }
+    let mut prefs = Preferences::default();
+    prefs.jp_donor = Some(std::env::var("SMT4A_TEST_DONOR")?.into());
+    prefs.resolution = 1;
+    prefs.interpolation = false;
+    let options = crate::Options {
+        game: std::env::var("SMT4A_TEST_GAME")?.into(),
+        remember_game: false,
+        data: dir.path().to_owned(),
+        resolution: 1,
+        interpolate: false,
+        aspect: prefs.ratio()?,
+        console: false,
+        headless: false,
+        replay: None,
+        raw_replay: false,
+        clock: Some(4002434418345),
+        frames: Some(1840),
+        dump: Default::default(),
+        profile: None,
+        safe_mode: false,
+        verify: false,
+        trace: true,
+        prefs,
+    };
+    let mut pass = 0;
+    let mut step = 0;
+    let mut clips = Vec::new();
+    let read = || std::fs::read_to_string(dir.path().join("audio.tsv"));
+    crate::run_with(options, |frame, host, options| {
+        if frame == 1 {
+            assert_eq!(options.prefs.voice_locale, ["en", "ja", "en"][pass]);
+        }
+        host.hold_forward = (1354..1451).contains(&frame);
+        if [396, 742, 769, 823, 853, 915, 1025, 1055].contains(&frame) {
+            let k = if frame == 396 {
+                Key::Escape
+            } else {
+                Key::Return
+            };
+            host._sdl.event()?.push_event(Event::KeyDown {
+                timestamp: 0,
+                window_id: 0,
+                keycode: sdl3::keyboard::Keycode::from_scancode(
+                    k,
+                    sdl3::keyboard::Mod::empty(),
+                    true,
+                ),
+                scancode: Some(k),
+                keymod: sdl3::keyboard::Mod::empty(),
+                repeat: false,
+                which: 0,
+                raw: 0,
+            })?;
+        }
+        if frame != 1800 || pass == 2 {
+            return Ok(());
+        }
+        let keys: &[Key] = match step {
+            0 => &[Key::F1, Key::Up, Key::Return, Key::Down],
+            1 => {
+                assert_eq!(host.menu.page, Page::Languages);
+                assert_eq!(host.menu.row, 1);
+                &[Key::Right, Key::Up, Key::Up]
+            }
+            2 => {
+                assert_eq!(host.menu.row, 5);
+                assert_eq!(host.menu.staged.voice_locale, ["ja", "en"][pass]);
+                clips.push(read()?);
+                if let Some(out) = std::env::var_os("SMT4A_TEST_CAPTURES") {
+                    std::fs::write(
+                        std::path::Path::new(&out).join(format!("switch-{pass}.tsv")),
+                        &clips[pass],
+                    )?;
+                }
+                pass += 1;
+                &[Key::Return]
+            }
+            _ => unreachable!(),
+        };
+        let queue = host._sdl.event()?;
+        for &k in keys {
+            queue.push_event(Event::KeyDown {
+                timestamp: 0,
+                window_id: 0,
+                keycode: sdl3::keyboard::Keycode::from_scancode(
+                    k,
+                    sdl3::keyboard::Mod::empty(),
+                    true,
+                ),
+                scancode: Some(k),
+                keymod: sdl3::keyboard::Mod::empty(),
+                repeat: false,
+                which: 0,
+                raw: 0,
+            })?;
+        }
+        step = (step + 1) % 3;
+        Ok(())
+    })?;
+    assert_eq!(pass, 2);
+    assert_eq!(Preferences::load(dir.path())?.voice_locale, "en");
+    let last = read()?;
+    let samples = |s: &str| s.lines().take(1670).map(str::to_owned).collect::<Vec<_>>();
+    let a = samples(&clips[0]);
+    assert_eq!(a.len(), 1670);
+    let delta = a
+        .iter()
+        .zip(samples(&last))
+        .filter(|(x, y)| **x != *y)
+        .count();
+    println!("english_delta={delta}");
+
+    println!(
+        "movie_frames={}",
+        a.iter()
+            .filter(|x| x.split_whitespace().nth(1) == Some("1"))
+            .count()
+    );
+    let changed = a
+        .iter()
+        .zip(samples(&clips[1]))
+        .filter(|(x, y)| **x != *y)
+        .count();
+    println!("restart_audio_frames={} changed={changed}", a.len());
+    if let Some(out) = std::env::var_os("SMT4A_TEST_CAPTURES") {
+        for (i, trace) in [&clips[0], &clips[1], &last].into_iter().enumerate() {
+            std::fs::write(
+                std::path::Path::new(&out).join(format!("switch-{i}.tsv")),
+                trace,
+            )?;
+        }
+    }
+    assert_eq!(delta, 0);
+    assert!(changed > 0);
+    for path in paths {
+        assert!(
+            std::fs::read(seed.join(path))? == std::fs::read(dir.path().join("user").join(path))?,
+            "save changed: {path}"
+        );
+    }
     Ok(())
 }
