@@ -398,11 +398,18 @@ impl Game {
                 next.row = row;
                 next.count = count;
                 next.ready = true;
-                next.mode = if self.battle.as_ref().is_some_and(|b| b.mode == 7) {
-                    4
-                } else {
-                    26
+                // The same stock panel opens for a revive, an item, a
+                // summon and a swap. The command survives while that
+                // panel owns input, including after its opening animation.
+                next.mode = match self.battle.as_ref().map(|b| b.mode) {
+                    Some(20) => 2,
+                    Some(21) => 3,
+                    Some(7) => 4,
+                    _ => 26,
                 };
+                if matches!(next.mode, 2 | 3) {
+                    next.unit_zoom = crate::menu::field_panel(mem).is_some_and(|p| p.zoom);
+                }
             }
         }
         // L/R temporarily routes input to Status without closing the unit grid.
