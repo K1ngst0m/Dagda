@@ -270,6 +270,23 @@ fn command_skills(slots: &[u8; 16], count: u32, hero: bool) -> Option<(bool, Vec
 }
 
 impl Battle {
+    pub fn targets_party(&self) -> bool {
+        matches!(self.mode, 22 | 34 | 45)
+    }
+    pub fn party_focus(&self) -> Option<usize> {
+        // The portrait follows the ally cursor, even when the acting
+        // demon occupies a different slot. Never highlight the caster
+        // as a fallback for an empty summon slot.
+        if self.rows.is_empty() {
+            return None;
+        }
+        let index = if self.targets_party() {
+            self.row
+        } else {
+            self.actor
+        } as usize;
+        self.party.get(index)?.as_ref().map(|_| index)
+    }
     pub fn visible(&self) -> bool {
         !self.rows.is_empty()
             || (self.party.iter().any(Option::is_some)
@@ -438,6 +455,11 @@ impl Battle {
                 }
             }
             22 | 34 | 45 => {
+                if mode == 34 && word(list, 0x48) == 0 {
+                    if let Some((rows, _, _)) = skills() {
+                        b.skill = rows.get(selected as usize).cloned();
+                    }
+                }
                 b.row = word(&cmd, 0x3dc + 0x48) as u8;
                 b.rows = b
                     .party
@@ -497,6 +519,28 @@ impl Battle {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn healing_tracks_the_target_slot_and_leaves_the_turn_order_alone() {
+        let mut b = super::Battle {
+            mode: 8,
+            actor: 3,
+            row: 1,
+            rows: vec![String::new(); 4],
+            ..Default::default()
+        };
+        b.party[1] = Some(Default::default());
+        b.party[3] = Some(Default::default());
+        assert_eq!(b.party_focus(), Some(3));
+        for mode in [22, 34, 45] {
+            b.mode = mode;
+            assert_eq!(b.party_focus(), Some(1));
+            assert_eq!(b.actor, 3);
+        }
+        b.row = 2;
+        assert_eq!(b.party_focus(), None);
+        b.rows.clear();
+        assert_eq!(b.party_focus(), None);
+    }
     #[test]
     fn actor_actions_follow_battle_slots_and_optional_gun() {
         let mut slots = [0; 16];

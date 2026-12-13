@@ -416,9 +416,10 @@ impl Ui {
         }
         if b.mode != 6 {
             let mut y = 26;
+            let focus = b.party_focus();
             for (i, unit) in b.party.iter().enumerate() {
                 if let Some(u) = unit {
-                    self.vitals(23, y, u, active && b.actor as usize == i);
+                    self.vitals(23, y, u, focus == Some(i));
                     if u.hp != 0 {
                         if let Some(rank) = b.order[i] {
                             self.turn_badge(25, y + 2, rank);
@@ -557,6 +558,10 @@ impl Ui {
                 &format!("{} / {}", b.row + 1, b.rows.len()),
                 130,
             );
+        } else if b.targets_party() {
+            if let Some(skill) = b.skill.as_deref() {
+                self.label(x + 124, t - 12, 21., LIGHT, true, skill, w - 134);
+            }
         } else if let Some(name) = b.skill.as_deref().or_else(|| {
             b.party
                 .get(b.actor as usize)
@@ -578,6 +583,21 @@ impl Ui {
                 self.affinity_icon(icon, left, y + (h - size) / 2, size, 0, current);
                 left += size + 10;
             }
+            let mut right = x + w - 9;
+            if b.targets_party() {
+                if let Some(Some(unit)) = b.party.get(i) {
+                    right -= 130;
+                    let hp = format!("{} / {}", unit.hp, unit.max_hp);
+                    self.center(
+                        right + 4,
+                        y + h / 2 + 8,
+                        126,
+                        21.,
+                        if unit.hp == 0 { 0xff927b } else { LIGHT },
+                        &hp,
+                    );
+                }
+            }
             self.label(
                 left,
                 y + h / 2 + 9,
@@ -585,7 +605,7 @@ impl Ui {
                 if current { AQUA } else { LIGHT },
                 true,
                 line,
-                x + w - left - 9,
+                right - left,
             );
         }
         if b.mode == 6 {
