@@ -47,6 +47,9 @@ fn story_reply(view: View) -> bool {
 pub fn geometry(view: View) -> (i32, i32, i32, i32) {
     if partner_prompt(view) {
         (352, 650, 288, 53)
+    } else if view.page == Page::Stats && view.choice.is_some() {
+        // Between Nanashi's face and the two-line confirmation message.
+        (824, 338, 394, 64)
     } else if story_reply(view) {
         let gap = if view.count == 3 { 50 } else { 64 };
         (824, 502 - gap * i32::from(view.count), 394, gap)
@@ -152,9 +155,11 @@ pub fn difficulty_buttons(view: View) -> [(i32, i32, Intent, Pad, &'static str);
     ]
 }
 pub fn prompt_keys(view: View) -> impl Iterator<Item = (i32, i32, Pad, &'static str)> {
-    let (l, t, w, _) = geometry(view);
+    let (l, t, w, h) = geometry(view);
     let keys = crate::actions::choice_buttons(view);
-    let (right, y) = if story_reply(view) {
+    let (right, y) = if view.page == Page::Stats {
+        (l + w, t + h * i32::from(view.count) + 21)
+    } else if story_reply(view) {
         (l - 22, 456)
     } else {
         (l + w, t - 66)
@@ -173,7 +178,7 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
             return Some(Intent::Shortcut(key));
         }
     }
-    if view.page == Page::Hidden && view.choice.is_some() {
+    if matches!(view.page, Page::Hidden | Page::Stats) && view.choice.is_some() {
         for (l, t, key, _) in prompt_keys(view) {
             if (l as f32..(l + 130) as f32).contains(&x) && (t as f32..(t + 46) as f32).contains(&y)
             {
@@ -726,6 +731,35 @@ mod tests {
             };
             nav.title_services(&mut g, &mut load);
             assert!(load.buttons.contains(Pad::A));
+        }
+    }
+    #[test]
+    fn stat_confirmation_preserves_all_three_controls_below_the_choices() {
+        let v = View {
+            page: Page::Stats,
+            choice: Some(0),
+            count: 2,
+            shortcuts: 0x4a00,
+            ready: true,
+            ..Default::default()
+        };
+        let (l, t, _, h) = geometry(v);
+        assert!(t > 300);
+        for i in 0..2 {
+            let hit = hit_test(v, ((l + 80) as f32, (t + i * h + 30) as f32));
+            assert!(matches!(hit, Some(Intent::Row(r)) if i == i32::from(r)));
+        }
+        let keys: Vec<_> = prompt_keys(v).collect();
+        assert_eq!(keys.len(), 3);
+        for ((x, y, key, _), expected) in keys.into_iter().zip([Pad::R, Pad::B, Pad::A]) {
+            assert_eq!(key, expected);
+            assert!(y > t + 2 * h && y + 46 < 550);
+            let hit = hit_test(v, ((x + 60) as f32, (y + 20) as f32));
+            if key == Pad::A {
+                assert!(matches!(hit, Some(Intent::Confirm)));
+            } else {
+                assert!(matches!(hit, Some(Intent::Shortcut(k)) if k == key));
+            }
         }
     }
     #[test]

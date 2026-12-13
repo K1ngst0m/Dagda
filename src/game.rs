@@ -551,8 +551,10 @@ impl Game {
                 next.page = Page::Hidden;
                 next.mode = 0;
             }
-            if next.page == Page::Hidden {
+            if matches!(next.page, Page::Hidden | Page::Stats) {
                 next.shortcuts = crate::actions::read(mem).unwrap_or_default();
+            }
+            if next.page == Page::Hidden {
                 let help = crate::menu::choice_help(mem);
                 changed |= help != self.help;
                 self.help = help;
