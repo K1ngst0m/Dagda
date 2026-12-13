@@ -383,6 +383,7 @@ pub struct Battle {
     pub skill_rank: i8,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub targets: Vec<Option<u16>>,
+    pub enemy_targets: u16,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub horde: Option<[u16; 5]>,
     pub offset: u16,
@@ -724,15 +725,14 @@ impl Battle {
                     .collect();
             }
             6 | 19 => {
-                // Analyze and attack targeting publish the same array of
-                // live opponents, including the one highlighted target.
+                // The marks belong to live slots, not species. Random-hit
+                // attacks highlight every eligible opponent, just like AoE.
                 let count = m.plain_read32(ptr.checked_add(0x4850)?)?;
-                let mut active = None;
                 if (1..=12).contains(&count) {
                     for i in 0..count {
                         let e = words::<64>(m, ptr.checked_add(0x4858 + 64 * i)?)?;
                         if word(&e, 0x3c) == 1 {
-                            active = Some(i as u8);
+                            b.enemy_targets |= 1 << i;
                         }
                         let id = half(&e, 0);
                         if mode == 19 {
@@ -745,10 +745,10 @@ impl Battle {
                             .push(demon_name(m, id).unwrap_or_else(|| format!("#{id}")));
                     }
                 }
-                if let Some(row) = active {
-                    b.row = row
+                if b.enemy_targets == 0 {
+                    b.rows.clear();
                 } else {
-                    b.rows.clear()
+                    b.row = b.enemy_targets.trailing_zeros() as u8;
                 }
             }
             _ => {}

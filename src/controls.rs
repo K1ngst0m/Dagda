@@ -423,7 +423,11 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
             if (t as f32..(t + h) as f32).contains(&y)
                 && (l as f32..(l + w * i32::from(view.count)) as f32).contains(&x)
             {
-                return Some(Intent::Row(((x as i32 - l) / w) as u8));
+                let row = ((x as i32 - l) / w) as u8;
+                if view.mode == 19 && view.group_targets != 0 {
+                    return (view.group_targets & (1 << row) != 0).then_some(Intent::Confirm);
+                }
+                return Some(Intent::Row(row));
             }
             if view.mode == 19 {
                 return None;
@@ -1858,6 +1862,37 @@ mod tests {
                 Some(Intent::Confirm)
             ));
         }
+    }
+    #[test]
+    fn multi_enemy_tiles_confirm_the_whole_selection_without_moving_a_cursor() {
+        let mut game = Game::default();
+        game.view = View {
+            page: Page::Battle,
+            mode: 19,
+            ready: true,
+            count: 4,
+            group_targets: 0b1111,
+            ..View::default()
+        };
+        let (x, y, w, h) = geometry(game.view);
+        let point = |i| ((x + w * i + w / 2) as f32, (y + h / 2) as f32);
+        for i in 0..4 {
+            let click = hit_test(game.view, point(i)).unwrap();
+            assert!(matches!(click, Intent::Confirm));
+            let mut nav = Navigation::default();
+            assert!(!nav.command(&game, game.view, click, 10));
+            game.view.shortcuts = crate::actions::CONFIRM;
+            assert!(nav.command(&game, game.view, click, 11));
+            let mut input = InputState::default();
+            nav.apply(&game, &mut input, 11);
+            assert_eq!(input.buttons, Pad::A);
+            game.view.shortcuts = 0;
+        }
+        let before = game.view;
+        game.view.group_targets = 0b1011;
+        game.view.shortcuts = crate::actions::CONFIRM;
+        assert!(hit_test(game.view, point(2)).is_none());
+        assert!(!Navigation::default().command(&game, before, Intent::Confirm, 33));
     }
     #[test]
     fn analysis_rows_stay_above_help_and_clear_the_enemy_face() {

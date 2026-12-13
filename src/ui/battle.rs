@@ -649,7 +649,7 @@ impl Ui {
             }
             return;
         }
-        if b.mode == 19 && active {
+        if matches!(b.mode, 19 | 28) && b.enemy_targets != 0 {
             self.target_party(b);
         } else if b.mode != 6 {
             let mut y = 26;
@@ -754,7 +754,7 @@ impl Ui {
                     self.price_mp(x + span - 90, t - 23, b.cost, false, false);
                 }
             }
-            if w < 150 {
+            if w < 150 && game.view.group_targets == 0 {
                 let (left, right) = if b.item.is_some() {
                     (402, 5)
                 } else {
@@ -772,7 +772,7 @@ impl Ui {
             }
             for (i, name) in b.rows.iter().enumerate() {
                 let left = x + w * i as i32;
-                let current = i == b.row as usize;
+                let current = b.enemy_targets & (1 << i) != 0;
                 let pic = b
                     .targets
                     .get(i)

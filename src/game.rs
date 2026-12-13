@@ -301,7 +301,14 @@ impl Game {
         {
             next.page = Page::Battle;
             if saw(10) || saw(12) {
-                let battle = crate::battle::Battle::read(mem, self.command_ptr);
+                let mut battle = crate::battle::Battle::read(mem, self.command_ptr);
+                // The target diamonds outlive the selector during confirmation.
+                // Keep the party below them until the attack starts.
+                if let (Some(prev), Some(b)) = (&self.battle, &mut battle) {
+                    if b.mode == 28 && matches!(prev.mode, 19 | 28) && b.actor == prev.actor {
+                        b.enemy_targets = prev.enemy_targets;
+                    }
+                }
                 changed |= self.battle != battle;
                 if self.battle.as_ref().map(|b| (b.actor, b.offset))
                     != battle.as_ref().map(|b| (b.actor, b.offset))
@@ -729,6 +736,15 @@ impl Game {
         }
         if matches!(next.page, Page::Camp | Page::Units) {
             next.stock = crate::menu::stock(mem);
+        }
+        if next.page == Page::Battle && next.mode == 19 {
+            if let Some(b) = self
+                .battle
+                .as_ref()
+                .filter(|b| b.enemy_targets.count_ones() > 1)
+            {
+                next.group_targets = u32::from(b.enemy_targets);
+            }
         }
         let modal_changed =
             self.choices.as_ref().map(|c| &c.lines) != choices.as_ref().map(|c| &c.lines);
