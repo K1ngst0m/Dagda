@@ -105,7 +105,6 @@ impl Command {
 }
 #[derive(Debug, Serialize, PartialEq, Eq, Default)]
 pub struct Camp {
-    pub capacity: Option<u8>,
     pub state: u32,
     pub group: u8,
     pub row: u8,
@@ -203,11 +202,6 @@ pub fn camp(m: &Memory) -> Option<Camp> {
         && row < count
         && count as usize == entries.len();
     Some(Camp {
-        // Stock grids use player data + 0x1ca3 at 0x26fa90.
-        capacity: m
-            .plain_read32(save + 0x1d2c)
-            .map(|v| (v >> 24) as u8)
-            .filter(|n| (1..=24).contains(n)),
         equipment: if matches!(group, 5 | 14) {
             crate::inventory::equipment(m).unwrap_or_default()
         } else {
@@ -349,6 +343,34 @@ pub fn choices(m: &Memory) -> Option<Choice> {
         speech: speech(m, window, count),
         lines,
     })
+}
+
+// The camp and battle grids read the same save slots (0x26fa90).
+// The last four bytes are the three deployed indices and the stock limit.
+pub fn stock(m: &Memory) -> Option<(u8, u8)> {
+    let root = m.plain_read32(0x57f69c)?;
+    stock_usage(&words::<28>(m, root.checked_add(0x1d14)?)?)
+}
+
+fn stock_usage(slots: &[u8; 28]) -> Option<(u8, u8)> {
+    let used = slots[..24].iter().filter(|&&id| id < 24).count() as u8;
+    let limit = slots[27];
+    ((1..=24).contains(&limit) && used <= limit).then_some((used, limit))
+}
+
+#[test]
+fn stock_ignores_deployed_duplicates_and_empty_cells() {
+    let mut slots = [0xff; 28];
+    slots[..7].copy_from_slice(&[2, 6, 7, 0, 3, 4, 1]);
+    slots[24..].copy_from_slice(&[1, 3, 4, 8]);
+    assert_eq!(stock_usage(&slots), Some((7, 8)));
+    slots[7] = 23;
+    assert_eq!(stock_usage(&slots), Some((8, 8)));
+    slots[27] = 7;
+    assert_eq!(stock_usage(&slots), None);
+    slots[27] = 24;
+    slots[0] = 0xff;
+    assert_eq!(stock_usage(&slots), Some((7, 24)));
 }
 
 pub fn roster(m: &Memory) -> Vec<Option<crate::battle::Unit>> {
@@ -497,17 +519,18 @@ pub fn help(m: &Memory) -> Vec<String> {
     .filter(|s| !s.is_empty())
     .collect()
 }
-// Summon parks the stock cursor while the party cursor is active.
-// Healing instead keeps a save-record index for the caster. Convert
-// both to the visible grid index using the live sorted stock order.
+// Both grids have their own cursor. Changing zoom after choosing a
+// summon leaves the other cursor stale. The controller retains the
+// selected stock position independently until a destination is confirmed.
 pub fn source_slot(m: &Memory, mode: u8) -> Option<usize> {
     let p = m.plain_read32(0x57f268)?;
     let a = words::<0x44>(m, p)?;
     match (mode, word(&a, 0x1c), word(&a, 0x24)) {
         (4 | 26, 4, 8) => {
-            let (slot, _) = grid_cursor(m, p, 8, a[0x42] != 0)?;
-            (slot >= 4).then_some(slot as usize)
+            let slot = m.plain_read32(p.checked_add(0x9bc)?)?;
+            (slot < 24).then(|| slot as usize + 4)
         }
+        // Healing stores a save-record index. Find it in the sorted roster.
         // The grid is already targeting on first entry (0). State 21
         // is the return from a cast with another target available.
         // Group casts keep the same source across repeat uses (22).
@@ -571,10 +594,12 @@ pub fn field_panel(m: &Memory) -> Option<FieldPanel> {
     })
 }
 
-pub fn panel_cursor(m: &Memory) -> Option<(u8, u8)> {
+pub fn panel_cursor(m: &Memory) -> Option<(u8, u8, bool)> {
     let p = m.plain_read32(0x57f268)?;
     let a = words::<0x44>(m, p)?;
-    grid_cursor(m, p, word(&a, 0x1c), a[0x42] != 0)
+    let zoom = a[0x42] != 0;
+    let (row, count) = grid_cursor(m, p, word(&a, 0x1c), zoom)?;
+    Some((row, count, zoom))
 }
 
 fn grid_cursor(m: &Memory, p: u32, mode: u32, alt: bool) -> Option<(u8, u8)> {

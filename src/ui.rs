@@ -507,19 +507,33 @@ impl Ui {
             220,
         );
     }
+    fn stock_counter(&mut self, game: &Game, x: i32, y: i32) {
+        if let Some((used, limit)) = game.view.stock {
+            self.rect(x, y, 91, 28, 0x111820);
+            self.center(x, y + 22, 91, 23., AQUA, &format!("{used}/{limit}"));
+        }
+    }
     fn unit_overview(&mut self, game: &Game) {
-        self.metal_row(604, 171, 645, 38);
-        self.label(618, 199, 25., LIGHT, true, crate::i18n::PARTY, 145);
+        let top = crate::controls::compact_slot(game.view, 0).1 - 42;
+        self.metal_row(604, top, 645, 38);
+        self.label(618, top + 28, 25., LIGHT, true, crate::i18n::PARTY, 95);
+        self.label(719, top + 27, 20., PALE, true, crate::i18n::STOCK, 64);
+        self.stock_counter(game, 785, top + 5);
         if let Some(u) = game
             .unit_source
             .and_then(|i| game.roster.get(i))
             .and_then(Option::as_ref)
         {
-            self.label(879, 199, 23., PALE, true, crate::i18n::CASTER, 102);
-            self.label(990, 199, 23., AQUA, true, &u.name, 242);
+            let label = if game.view.mode == 2 {
+                crate::i18n::CASTER
+            } else {
+                crate::i18n::SUMMON
+            };
+            self.label(888, top + 28, 22., PALE, true, label, 102);
+            self.label(996, top + 28, 23., AQUA, true, &u.name, 236);
         }
-        for i in 0..game.view.count.min(28) as usize {
-            let (x, y, w, h) = crate::controls::compact_slot(i);
+        for i in 0..game.view.overview_slots() as usize {
+            let (x, y, w, h) = crate::controls::compact_slot(game.view, i);
             self.metal_row(x, y, w, h);
             let group = game.view.group_targets;
             let current = if group == 0 {
@@ -637,8 +651,11 @@ impl Ui {
                         } else {
                             crate::i18n::STOCK
                         },
-                        330,
+                        165,
                     );
+                    if i == 4 {
+                        self.stock_counter(game, 790, top - 34);
+                    }
                 }
                 let group = game.view.group_targets;
                 let source = group == 0 && game.unit_source == Some(index);
@@ -740,13 +757,7 @@ impl Ui {
                     },
                 );
                 if i == 4 {
-                    let count = game.roster.iter().skip(4).flatten().count();
-                    let total = c
-                        .capacity
-                        .filter(|&n| usize::from(n) >= count)
-                        .map_or_else(|| count.to_string(), |n| format!("{count}/{n}"));
-                    self.rect(711, top - 36, 91, 28, 0x111820);
-                    self.center(711, top - 14, 91, 23., AQUA, &total);
+                    self.stock_counter(game, 711, top - 36);
                 }
             }
             if let Some(u) = slot {
@@ -792,8 +803,8 @@ impl Ui {
             // The character sheet uses the lower left for skill affinities
             // and page controls. Keep the description with the target grid.
             let help_y = if game.view.unit_zoom {
-                let last = usize::from(game.view.count.saturating_sub(1));
-                let (_, top, _, height) = crate::controls::compact_slot(last);
+                let last = usize::from(game.view.overview_slots().saturating_sub(1));
+                let (_, top, _, height) = crate::controls::compact_slot(game.view, last);
                 let below = top + height + 7;
                 // A full stock leaves no room above the action keys.
                 if below + 79 <= 568 {

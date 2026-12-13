@@ -614,7 +614,7 @@ pub fn selection(m: &Memory) -> Option<Selection> {
     }
     let first = u16::try_from(m.plain_read32(p.checked_add(0xe7c)?)?).ok();
     let result = first.and_then(|_| {
-        let (row, _) = crate::menu::panel_cursor(m)?;
+        let (row, ..) = crate::menu::panel_cursor(m)?;
         let pos = u32::from(row) * 2;
         let data = m.plain_read32(p.checked_add(0x103c + (pos & !3))?)?;
         let id = (data >> (8 * (pos & 2))) as u16;

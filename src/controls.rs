@@ -25,11 +25,17 @@ pub const fn list_geometry(page: Page) -> (i32, i32, i32, i32) {
         _ => (10, 642, 252, 70),
     }
 }
-pub fn compact_slot(index: usize) -> (i32, i32, i32, i32) {
+pub fn compact_slot(view: View, index: usize) -> (i32, i32, i32, i32) {
     let row = index as i32 / 4;
+    // Keep the upper portrait visible for short summon and swap grids.
+    let offset = if matches!(view.mode, 4 | 26) {
+        47 * (5 - i32::from(view.overview_slots().div_ceil(4))).max(0)
+    } else {
+        0
+    };
     (
         604 + index as i32 % 4 * 162,
-        213 + row * 47 + if row == 0 { 0 } else { 18 },
+        213 + offset + row * 47 + if row == 0 { 0 } else { 18 },
         159,
         43,
     )
@@ -642,7 +648,7 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
             }
         } else if view.unit_zoom {
             for i in 0..view.count.min(28) {
-                let (l, t, w, h) = compact_slot(i as usize);
+                let (l, t, w, h) = compact_slot(view, i as usize);
                 if (l as f32..(l + w) as f32).contains(&x)
                     && (t as f32..(t + h) as f32).contains(&y)
                 {
@@ -895,12 +901,34 @@ mod tests {
             ..View::default()
         };
         for i in 0..28 {
-            let (x, y, w, h) = compact_slot(i);
+            let (x, y, w, h) = compact_slot(v, i);
             assert!(
                 matches!(hit_test(v, ((x+w/2) as f32,(y+h/2) as f32)),Some(Intent::Row(row)) if row as usize == i)
             );
             assert!(hit_test(v, ((x + w) as f32, y as f32)).is_none());
         }
+    }
+    #[test]
+    fn zoomed_summon_keeps_the_source_visible_but_only_accepts_party_destinations() {
+        let mut v = View {
+            page: Page::Units,
+            mode: 4,
+            count: 4,
+            stock: Some((7, 8)),
+            ready: true,
+            unit_zoom: true,
+            ..View::default()
+        };
+        assert_eq!(v.overview_slots(), 12);
+        let center = |i| {
+            let (x, y, w, h) = compact_slot(v, i);
+            ((x + w / 2) as f32, (y + h / 2) as f32)
+        };
+        assert!(matches!(hit_test(v, center(2)), Some(Intent::Row(2))));
+        let source = center(6);
+        assert!(hit_test(v, source).is_none());
+        v.count = 12;
+        assert!(matches!(hit_test(v, source), Some(Intent::Row(6))));
     }
     #[test]
     fn group_cast_selects_the_whole_grid_without_cursor_navigation() {

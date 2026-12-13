@@ -77,6 +77,7 @@ pub struct View {
     pub partner_line: bool,
     pub full_assist: bool,
     pub group_targets: u32,
+    pub stock: Option<(u8, u8)>,
     pub unit_zoom: bool,
     pub price_visible: bool,
     pub shop_current: bool,
@@ -89,6 +90,13 @@ pub struct View {
     pub revision: u64,
 }
 impl View {
+    // Picking a destination restricts the cursor to the party, but the
+    // stock and the selected summon source remain visible underneath.
+    pub fn overview_slots(self) -> u8 {
+        let stock = self.stock.map_or(0, |(_, limit)| limit);
+        self.count.max(4 + stock).min(28)
+    }
+
     pub fn prompt_controls(self) -> bool {
         // Replacement skills and battle choices keep their own action bars.
         self.choice.is_some()
@@ -387,9 +395,11 @@ impl Game {
                     // The failed attempt leaves the rows drawn underneath,
                     // but Mido now owns input, including auto and next.
                     next.page = Page::Hidden;
-                } else if let Some((row, count)) = crate::menu::panel_cursor(mem) {
+                } else if let Some((row, count, zoom)) = crate::menu::panel_cursor(mem) {
                     if let Some(s) = selection {
                         next.mode = s.mode();
+                    } else {
+                        next.unit_zoom = zoom;
                     }
                     next.page = Page::Units;
                     next.row = row;
@@ -407,7 +417,7 @@ impl Game {
             self.install_list(list, &mut next, &mut changed);
         }
         if matches!(next.page, Page::Hidden | Page::Battle) {
-            if let Some((row, count)) = crate::menu::panel_cursor(mem) {
+            if let Some((row, count, zoom)) = crate::menu::panel_cursor(mem) {
                 let roster = crate::menu::roster(mem);
                 changed |= roster != self.roster;
                 self.roster = roster;
@@ -424,9 +434,7 @@ impl Game {
                     Some(7) => 4,
                     _ => 26,
                 };
-                if matches!(next.mode, 2 | 3) {
-                    next.unit_zoom = crate::menu::field_panel(mem).is_some_and(|p| p.zoom);
-                }
+                next.unit_zoom = zoom;
             }
         }
         // L/R temporarily routes input to Status without closing the unit grid.
@@ -701,6 +709,9 @@ impl Game {
             } else {
                 self.title_notice = None;
             }
+        }
+        if matches!(next.page, Page::Camp | Page::Units) {
+            next.stock = crate::menu::stock(mem);
         }
         let modal_changed =
             self.choices.as_ref().map(|c| &c.lines) != choices.as_ref().map(|c| &c.lines);
