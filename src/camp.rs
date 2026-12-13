@@ -130,25 +130,21 @@ pub fn apps(m: &Memory) -> Option<List> {
             .unwrap_or_default()
             & (1 << ((16 + id as u32) % 32))
             != 0;
-        let mark = if new_flag {
-            format!("{}   ", crate::i18n::NEW)
-        } else {
-            String::new()
-        };
         let detail = if owned {
             crate::i18n::BOUGHT.to_owned()
         } else if !available {
-            format!("{mark}???")
+            "???".to_owned()
         } else {
-            format!("{mark}{cost} AP")
+            format!("{cost} AP")
         };
         entries.push(Entry {
             marker: if owned {
                 crate::inventory::Marker::Purchased
-            } else if new_flag {
-                crate::inventory::Marker::Fresh
             } else {
-                Default::default()
+                crate::inventory::Marker::App {
+                    fresh: new_flag,
+                    affordable: available && u32::from(cost) <= points,
+                }
             },
             id,
             name,

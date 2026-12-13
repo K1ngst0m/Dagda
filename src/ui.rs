@@ -230,9 +230,9 @@ impl Ui {
         }
     }
     fn footer(&mut self, back: bool, can: bool) {
-        self.command_strip(back.then_some(crate::i18n::BACK), can);
+        self.command_strip(back.then_some(crate::i18n::BACK), crate::i18n::OK, can);
     }
-    fn command_strip(&mut self, back: Option<&str>, can: bool) {
+    fn command_strip(&mut self, back: Option<&str>, confirm: &str, can: bool) {
         self.art(
             "panel",
             [0, 10, 410, 108],
@@ -244,7 +244,7 @@ impl Ui {
         if let Some(label) = back {
             self.hint(877, 682, 155, Pad::B, label, true);
         }
-        self.hint(1050, 682, 180, Pad::A, crate::i18n::OK, can);
+        self.hint(1050, 682, 180, Pad::A, confirm, can);
     }
     fn title(&mut self, game: &Game, hover: Option<u8>) {
         let items = [

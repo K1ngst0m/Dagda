@@ -1637,6 +1637,29 @@ mod tests {
         assert!(hit_test(v, (1174., 49.)).is_none());
     }
     #[test]
+    fn app_sort_belongs_only_to_the_active_list() {
+        let mut v = View {
+            page: Page::List,
+            mode: crate::camp::APP,
+            ready: true,
+            shortcuts: 0x120,
+            count: 10,
+            ..View::default()
+        };
+        let sort = (694., 42.);
+        assert!(matches!(hit_test(v, sort), Some(Intent::Shortcut(Pad::X))));
+        assert!(matches!(hit_test(v, (1110., 670.)), Some(Intent::Confirm)));
+        v.shortcuts = 0;
+        assert!(hit_test(v, sort).is_none());
+        v.shortcuts = 0x120;
+        v.choice = Some(0);
+        v.count = 2;
+        assert!(hit_test(v, sort).is_none());
+        v.choice = None;
+        v.mode = 106;
+        assert!(hit_test(v, sort).is_none());
+    }
+    #[test]
     fn shop_sort_overlay_owns_the_cursor_until_dismissed() {
         let mut v = View {
             page: Page::List,

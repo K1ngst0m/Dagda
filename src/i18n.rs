@@ -170,6 +170,7 @@ catalog! {
     BACKUP_IS_MISSING_OR_DAMAGED => "Backup is missing or damaged", "バックアップが見つからないか破損しています", "备份丢失或已损坏";
     BASIC_FUSION => "Basic fusion", "通常合体", "普通合体";
     BOUGHT => "Bought", "取得済", "已购买";
+    BUY => "Buy", "購入", "购买";
     CHAOS => "CHAOS", "カオス", "混沌";
     CAMERA => "Camera", "カメラ", "视角";
     CAMP => "Camp", "キャンプ", "营地";

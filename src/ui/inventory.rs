@@ -287,7 +287,7 @@ impl Ui {
                 );
             }
             self.floating_help(x - 10, y + height + 22, w + 20, &list.help);
-            self.command_strip(Some(crate::i18n::EXIT), list.ready);
+            self.command_strip(Some(crate::i18n::EXIT), crate::i18n::OK, list.ready);
             return;
         }
         if (crate::shop::APPRAISE..=139).contains(&list.mode) {
@@ -475,6 +475,56 @@ impl Ui {
                 self.affinity_icon(icon, left, mid - size / 2, size, 0, selected);
                 left += size + 11;
             }
+            if list.mode == crate::camp::APP {
+                use crate::inventory::Marker;
+                let (fresh, affordable) = match e.marker {
+                    Marker::App { fresh, affordable } => (fresh, affordable),
+                    _ => (false, true),
+                };
+                if fresh {
+                    self.rect(left, mid - 13, 68, 26, 0x161707);
+                    self.outline(left, mid - 13, 68, 26, 2, 0xe7fb27);
+                    self.center(left + 3, mid + 7, 62, 21., 0xf4ff36, crate::i18n::NEW);
+                    left += 76;
+                }
+                let name = if !affordable {
+                    MUTED
+                } else if selected || e.marker == Marker::Purchased {
+                    AQUA
+                } else {
+                    LIGHT
+                };
+                self.label(
+                    left,
+                    mid + 9,
+                    if selected { 30. } else { 26. },
+                    name,
+                    true,
+                    &e.name,
+                    x + w - left - 138,
+                );
+                let price = x + w - 125;
+                self.rect(
+                    price,
+                    mid - 14,
+                    112,
+                    28,
+                    if e.marker == Marker::Purchased {
+                        0x116784
+                    } else {
+                        0x080b10
+                    },
+                );
+                self.center(
+                    price + 3,
+                    mid + 8,
+                    106,
+                    23.,
+                    if affordable { LIGHT } else { 0xff6556 },
+                    &e.detail,
+                );
+                continue;
+            }
             let suffix = if e.detail.is_empty() {
                 0
             } else if search {
@@ -492,16 +542,11 @@ impl Ui {
                 x + w - left - suffix - 13,
             );
             if suffix > 0 {
-                let color = match e.marker {
-                    crate::inventory::Marker::Purchased if list.mode == crate::camp::APP => AQUA,
-                    crate::inventory::Marker::Fresh if list.mode == crate::camp::APP => 0xf2fd78,
-                    _ => PALE,
-                };
                 self.label(
                     x + w - suffix,
                     mid + 9,
                     24.,
-                    color,
+                    PALE,
                     true,
                     &e.detail,
                     suffix - 8,
@@ -511,8 +556,15 @@ impl Ui {
         if list.entries.is_empty() {
             self.center(x, y + 72, w, 28., MUTED, crate::i18n::NO_DATA);
         }
+        if list.mode == crate::camp::APP && !list.ready {
+            // Purchase text enters before the selector switches to the question.
+            return;
+        }
         if !search {
-            if list.mode == 109 {
+            if matches!(list.mode, 3 | crate::camp::APP) {
+                // These lists retain the partner HUD and its Assist Gauge along the bottom.
+                self.floating_help(30, 549, 601, &list.help);
+            } else if list.mode == 109 {
                 self.floating_help(30, 516, 592, &list.help);
             } else if crate::inventory::gear_page(list.mode) || list.mode == 106 {
                 self.panel(26, 646, 785, 70);
@@ -523,7 +575,11 @@ impl Ui {
                 self.help(&list.help);
             }
             self.camp_keys(game.view);
-            self.footer(true, game.view.ready)
+            if list.mode == crate::camp::APP {
+                self.command_strip(Some(crate::i18n::BACK), crate::i18n::BUY, game.view.ready);
+            } else {
+                self.footer(true, game.view.ready);
+            }
         }
     }
     pub(super) fn floating_help(&mut self, x: i32, y: i32, w: i32, lines: &[String]) {

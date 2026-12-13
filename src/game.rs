@@ -452,7 +452,11 @@ impl Game {
         if next.page == Page::List && crate::inventory::gear_page(next.mode) {
             next.shortcuts = crate::actions::gear_actions(mem).unwrap_or_default();
         } else if next.page == Page::Camp
-            || (next.page == Page::List && matches!(next.mode, 2 | 3 | crate::results::REPLACE))
+            || (next.page == Page::List
+                && matches!(
+                    next.mode,
+                    2 | 3 | crate::camp::APP | crate::results::REPLACE
+                ))
         {
             next.shortcuts = crate::actions::read(mem).unwrap_or_default();
         }
@@ -541,7 +545,13 @@ impl Game {
         // Medusa stages her replies while Next still belongs to the current
         // line. Publishing them now would disable the Next button itself.
         let battle_line = next.page == Page::Battle && next.shortcuts & crate::actions::NEXT != 0;
-        let mut choices = crate::menu::choices(mem).filter(|c| c.interactive || !battle_line);
+        // The Hunter App controller queues Purchase/Cancel while the old Sort/Back
+        // strip is still visible. Wait for the question's own action strip.
+        let app_list = next.page == Page::List
+            && next.mode == crate::camp::APP
+            && crate::actions::enabled(next, zakuro_core::services::hid::PadState::X);
+        let mut choices =
+            crate::menu::choices(mem).filter(|c| c.interactive || !(battle_line || app_list));
         // Party > Talk and DDS keep Camp alive while the message
         // window owns input. A gift can lead straight into another
         // conversation or a skill change, without reopening the menu.
