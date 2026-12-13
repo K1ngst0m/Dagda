@@ -747,6 +747,25 @@ mod tests {
         assert!(matches!(hit_test(v, (980., 465.)), Some(Intent::Row(1))));
     }
     #[test]
+    fn all_battle_commands_remain_clickable_after_scrolling() {
+        for count in 7..=10 {
+            let view = View {
+                page: Page::Battle,
+                mode: 8,
+                count,
+                row: count - 1,
+                ready: true,
+                shortcuts: 0x227,
+                ..Default::default()
+            };
+            let (x, y, w, h) = geometry(view);
+            for row in 0..count {
+                let point = ((x + w / 2) as f32, (y + i32::from(row) * h + h / 2) as f32);
+                assert!(matches!(hit_test(view, point), Some(Intent::Row(index)) if index == row));
+            }
+        }
+    }
+    #[test]
     fn scout_advances_and_selects_without_covering_the_speaker() {
         let mut v = View {
             page: Page::Battle,

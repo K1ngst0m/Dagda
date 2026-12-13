@@ -119,22 +119,6 @@ impl Ui {
         let members = b.party.iter().flatten().count() as i32 + i32::from(b.partner.is_some());
         let left = (1280 - 125 * members) / 2;
         self.compact_party(b, left, 666);
-        if b.partner.is_some() {
-            let x = left + (members - 1) * 125 + 53;
-            for i in 0..8 {
-                self.rect(
-                    x + i * 8,
-                    702,
-                    6,
-                    10,
-                    if i < i32::from(b.assist) {
-                        CYAN
-                    } else {
-                        0x4e5262
-                    },
-                );
-            }
-        }
     }
     fn compact_party(&mut self, b: &crate::battle::Battle, left: i32, top: i32) {
         for (i, (u, partner)) in b
@@ -149,6 +133,23 @@ impl Ui {
             self.shade(x, top, 123, 52, BG, 215);
             if partner {
                 self.partner_face(u.id, x + 1, top + 1, 50);
+                // The partner's second line is the Assist gauge, including
+                // during boss questions and negotiation.
+                for n in 0..8 {
+                    let lit = n < i32::from(b.assist);
+                    self.shade(
+                        x + 53 + n * 8,
+                        top + 36,
+                        6,
+                        10,
+                        if lit { CYAN } else { 0x4e5262 },
+                        if b.assist == 8 {
+                            170 + (85. * self.motion.pulse()) as u8
+                        } else {
+                            255
+                        },
+                    );
+                }
             } else {
                 self.face(u.portrait, x + 1, top + 1, 50);
             }
@@ -156,7 +157,7 @@ impl Ui {
                 (0, u.hp, if u.hp == 0 { 0xff564f } else { 0xfbbe62 }),
                 (1, u.mp, AQUA),
             ] {
-                if line == 1 && u.max_mp == 0 {
+                if line == 1 && (partner || u.max_mp == 0) {
                     continue;
                 }
                 let y = top + 21 + line * 23;
@@ -397,6 +398,14 @@ impl Ui {
                 self.rect(x - 6, y, 3, h - 3, LIGHT);
             }
             let cost = b.costs.get(i);
+            let blocked = cost.is_some_and(|cost| {
+                *cost > 0
+                    && (b.sealed
+                        || b.party
+                            .get(b.actor as usize)
+                            .and_then(Option::as_ref)
+                            .is_some_and(|u| *cost > u32::from(u.mp)))
+            });
             let icon = b.icons.get(i).copied().flatten();
             if let Some(code) = icon {
                 self.element(code, x + 32, y + (h - 28) / 2, 25);
@@ -406,7 +415,13 @@ impl Ui {
                 x + inset,
                 y + h / 2 + 6,
                 24.,
-                if current { CYAN } else { LIGHT },
+                if blocked {
+                    MUTED
+                } else if current {
+                    CYAN
+                } else {
+                    LIGHT
+                },
                 true,
                 line,
                 w - inset - if cost.is_some() { 90 } else { 9 },
@@ -416,15 +431,7 @@ impl Ui {
                     x + w - 77,
                     y + h / 2 + 5,
                     19.,
-                    if b.party
-                        .get(b.actor as usize)
-                        .and_then(Option::as_ref)
-                        .is_some_and(|u| *cost > u32::from(u.mp))
-                    {
-                        0xff715c
-                    } else {
-                        CYAN
-                    },
+                    if blocked { 0xff715c } else { CYAN },
                     true,
                     &format!("{cost} MP"),
                     72,

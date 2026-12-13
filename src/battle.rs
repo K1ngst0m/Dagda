@@ -169,6 +169,7 @@ pub struct Battle {
     pub icons: Vec<Option<u8>>,
     pub row: u8,
     pub cost: u32,
+    pub sealed: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub costs: Vec<u32>,
     pub skill: Option<String>,
@@ -233,6 +234,14 @@ fn turn_order(ranks: [u16; 4]) -> [Option<u8>; 4] {
 
 // The battle controller has its own packed, per-actor ability list.
 // Passive skills stay in the save and have no row in this menu.
+fn skill_cursor(grid: &[u8]) -> (u32, u32) {
+    // +0x10 is the visible count, capped at six. The command list and
+    // targeting preview need the total and the absolute row, including Shoot.
+    (
+        word(grid, 0x1c),
+        word(grid, 0x20).saturating_add(word(grid, 0x24)),
+    )
+}
 fn command_skills(slots: &[u8; 16], count: u32, hero: bool) -> Option<(bool, Vec<u16>)> {
     let ids: Vec<_> = (0..8)
         .map(|i| half(slots, 2 * i))
@@ -309,8 +318,13 @@ impl Battle {
         }
         let list = &cmd[0xbc + actor * 100..];
         let grid = &cmd[0x24c..];
-        let selected = word(grid, 0x20).saturating_add(word(grid, 0x24));
-        let skill_count = word(grid, 0x10);
+        let (skill_count, selected) = skill_cursor(grid);
+        // Preview and target confirmation share a four-word MP delta
+        // array, indexed by the acting party member.
+        let pending_cost = || {
+            let delta = m.plain_read32(ptr.checked_add(0x3c98 + 4 * actor as u32)?)? as i32;
+            (-9999..0).contains(&delta).then_some(delta.unsigned_abs())
+        };
         let skills = || {
             let raw = words::<16>(m, ptr.checked_add(0x3c44 + 16 * actor as u32)?)?;
             let (gun, ids) = command_skills(&raw, skill_count, actor == 0)?;
@@ -357,13 +371,19 @@ impl Battle {
                                 .max(0) as u32,
                         );
                     }
-                    // The preview incorporates per-turn discounts and live logic hooks.
-                    let delta = m.plain_read32(ptr.checked_add(0x3c9c)?)? as i32;
-                    if let Some(cost) = b.costs.get_mut(selected as usize) {
-                        if (-9999..0).contains(&delta) {
-                            *cost = delta.unsigned_abs();
-                        }
-                        b.cost = *cost;
+                    // The guest updates its pending delta one logic tick
+                    // after a cursor move. Use the per-row cost until the
+                    // command has entered target selection.
+                    b.cost = b.costs.get(selected as usize).copied().unwrap_or_default();
+                    if b.party[actor]
+                        .as_ref()
+                        .is_some_and(|unit| unit.ailments & 0x2000 != 0)
+                    {
+                        // The skill check exempts scripted actions with this marker.
+                        let state = m.plain_read32(0x573920)?;
+                        let markers = words::<8>(m, state.checked_add(0x45a8)?)?;
+                        let exempt = words::<8>(m, 0x573cb8)?;
+                        b.sealed = u64::from_le_bytes(markers) & u64::from_le_bytes(exempt) == 0;
                     }
                 }
             }
@@ -436,12 +456,7 @@ impl Battle {
                 if mode == 19 && word(list, 0x48) == 0 {
                     b.skill =
                         skills().and_then(|(rows, _, _)| rows.get(selected as usize).cloned());
-                    // Confirmation stores the pending MP delta one word past
-                    // the skill list preview. Read it after any runtime hooks.
-                    let pending = m.plain_read32(ptr.checked_add(0x3ca0)?)? as i32;
-                    if (-9999..0).contains(&pending) {
-                        b.cost = pending.unsigned_abs();
-                    }
+                    b.cost = pending_cost().unwrap_or(0);
                 }
             }
             _ => {}
@@ -469,6 +484,25 @@ mod tests {
         );
         assert!(super::command_skills(&slots, 4, false).is_none());
         assert!(super::command_skills(&slots, 0, true).is_none());
+    }
+    #[test]
+    fn scroll_keeps_shoot_and_the_last_ability() {
+        let mut grid = [0; 40];
+        grid[0x10] = 6;
+        grid[0x1c] = 7;
+        grid[0x20] = 5;
+        grid[0x24] = 1;
+        let (total, selected) = super::skill_cursor(&grid);
+        assert_eq!((total, selected), (7, 6));
+        let mut slots = [0; 16];
+        for (i, id) in [10, 28, 19, 1, 81].into_iter().enumerate() {
+            slots[2 * i] = id;
+        }
+        let (gun, ids) = super::command_skills(&slots, total, true).unwrap();
+        assert!(gun);
+        assert_eq!(ids[selected as usize - 2], 81);
+        assert_eq!(ids[4 - 2], 19);
+        assert_eq!(super::command_skills(&slots, 6, false), Some((false, ids)));
     }
     #[test]
     fn ranks_are_slot_relative_and_can_have_gaps() {

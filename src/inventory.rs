@@ -310,6 +310,44 @@ pub(crate) fn find(m: &Memory, slot: u32, section: u32, at: u32, id: u16) -> Opt
     }
     None
 }
+fn ranked_cost(r: &[u8; 0x88], rank: i8, hero: bool) -> i32 {
+    let mut cost = i32::from(r[0x22]);
+    // Player +1 is the first learned rank. The player-only reducer
+    // skips that rank, ignores negative ranks and respects the lock bit.
+    let rank = if hero {
+        if word(r, 0x3c) & (1 << 29) != 0 {
+            return cost;
+        }
+        rank.max(1) - 1
+    } else {
+        rank
+    };
+    let start = if rank >= 0 { 0x62 } else { 0x74 };
+    for i in 0..usize::from(rank.unsigned_abs().min(9)) {
+        let kind = r[start + i * 2];
+        if kind == 0 {
+            break;
+        }
+        if kind == 4 || (kind == 7 && !hero) {
+            cost -= i32::from(rank.signum()) * i32::from(r[start + i * 2 + 1] as i8);
+        }
+    }
+    cost
+}
+
+#[test]
+fn hero_and_demon_costs_have_different_rank_origins() {
+    let mut r = [0; 0x88];
+    r[0x22] = 5;
+    r[0x62..0x68].copy_from_slice(&[2, 5, 4, 1, 7, 2]);
+    r[0x74..0x76].copy_from_slice(&[4, 1]);
+    assert_eq!(ranked_cost(&r, 2, true), 5);
+    assert_eq!(ranked_cost(&r, 3, true), 4);
+    assert_eq!(ranked_cost(&r, 3, false), 2);
+    assert_eq!(ranked_cost(&r, -1, false), 6);
+    r[0x3f] = 0x20;
+    assert_eq!(ranked_cost(&r, 3, true), 5);
+}
 pub fn skill_cost(m: &Memory, user: i16, id: u16) -> Option<i32> {
     let root = m.plain_read32(0x57f69c)?;
     let r = words::<0x88>(m, keyed(m, 4, id)?)?;
@@ -322,17 +360,7 @@ pub fn skill_cost(m: &Memory, user: i16, id: u16) -> Option<i32> {
     let rank = (0..8)
         .find(|i| half(&u, 0x34 + i * 2) == id)
         .map_or(0, |i| u[0x44 + i] as i8);
-    let mut cost = i32::from(r[0x22]);
-    let start = if rank >= 0 { 0x62 } else { 0x74 };
-    for i in 0..usize::from(rank.unsigned_abs().min(9)) {
-        let kind = r[start + i * 2];
-        if kind == 0 {
-            break;
-        }
-        if kind == 4 || (kind == 7 && user >= 0) {
-            cost -= i32::from(rank.signum()) * i32::from(r[start + i * 2 + 1] as i8);
-        }
-    }
+    let mut cost = ranked_cost(&r, rank, user == -1);
     if user >= 0 {
         let bits = m.plain_read32(root.checked_add(0x2d68)?)?;
         for i in 12..16 {
