@@ -311,7 +311,7 @@ impl Ui {
             self.affinity_icon(icon, left, mid - size / 2, size, info.rank, on);
         }
         left += size + 14;
-        if entry.detail == "Move" {
+        if entry.marker == crate::inventory::Marker::Moving {
             right -= 80;
             self.center(right, mid + 8, 78, 22., 0xffdb60, "Move");
         } else if let Some(cost) = info.cost {

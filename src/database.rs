@@ -132,6 +132,11 @@ fn catalog(m: &Memory, tutorial: bool) -> Option<List> {
             _ => "",
         };
         list.entries.push(Entry {
+            marker: if new {
+                crate::inventory::Marker::Fresh
+            } else {
+                Default::default()
+            },
             id,
             name,
             detail: detail.into(),
@@ -169,6 +174,7 @@ fn inbox(m: &Memory) -> Option<List> {
             String::new()
         };
         list.entries.push(Entry {
+            marker: Default::default(),
             id,
             name: format!("No.{:02}  {}", r[2], text(&m.text_codec, &r[4..50])),
             detail: sender,
@@ -200,6 +206,7 @@ fn log(m: &Memory) -> Option<List> {
             format!("{v} {suffix}")
         };
         list.entries.push(Entry {
+            marker: Default::default(),
             id,
             name: text(&m.text_codec, &r[2..55]),
             detail,
@@ -277,6 +284,7 @@ pub fn status_tab(m: &Memory, status: u32, tab: u16) -> Option<List> {
             ..Default::default()
         });
         list.entries.push(Entry {
+            marker: Default::default(),
             id: skill,
             name: crate::battle::skill_name(m, skill),
             detail: String::new(),
@@ -303,6 +311,7 @@ fn analyze(m: &Memory) -> Option<List> {
         let record = demon_record(m, id)?;
         let level = m.plain_read32(record + 4)? >> 16;
         list.entries.push(Entry {
+            marker: Default::default(),
             id,
             name: demon_name(m, id)?,
             detail: format!("Lv. {level}"),

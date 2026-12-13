@@ -4,7 +4,7 @@ use crate::{
     game::{word, words},
     inventory::List,
 };
-pub use search::{ANY, OPTIONS, SEARCH};
+pub use search::{OPTIONS, SEARCH};
 use zakuro_core::memory::Memory;
 #[derive(Debug, serde::Serialize, PartialEq, Eq)]
 pub struct Pair {
@@ -78,6 +78,7 @@ fn skills(
         let id = half(slots, i * 2);
         skills.push(crate::inventory::preview_skill(m, species, id).unwrap_or_default());
         entries.push(Entry {
+            marker: Default::default(),
             id,
             name: if id == 0 {
                 "—".into()
@@ -283,6 +284,7 @@ fn card(m: &Memory, id: u16, level: Option<u16>, hidden: bool) -> Option<Entry> 
     let race = search::race(m, (m.plain_read32(p)? >> 16) as u16)?;
     let level = level.unwrap_or((m.plain_read32(p + 4)? >> 16) as u16);
     Some(Entry {
+        marker: Default::default(),
         id: if hidden {
             0
         } else {

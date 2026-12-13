@@ -361,6 +361,7 @@ pub fn replacement(m: &Memory) -> Option<crate::inventory::List> {
             return None;
         }
         entries.push(Entry {
+            marker: Default::default(),
             id: skill,
             name: battle::skill_name(m, skill),
             icon: skill_icon(m, skill),

@@ -44,6 +44,7 @@ pub fn partners(m: &Memory) -> Option<List> {
         let hp = half(&data, 0x2a);
         let max = half(&data, 0xe).max(half(&data, 0x1c));
         entries.push(Entry {
+            marker: Default::default(),
             id,
             name,
             detail: format!("Lv {level}   HP {hp}/{max}"),
@@ -138,6 +139,13 @@ pub fn apps(m: &Memory) -> Option<List> {
             format!("{mark}{cost} AP")
         };
         entries.push(Entry {
+            marker: if owned {
+                crate::inventory::Marker::Purchased
+            } else if new_flag {
+                crate::inventory::Marker::Fresh
+            } else {
+                Default::default()
+            },
             id,
             name,
             detail,

@@ -359,11 +359,7 @@ impl Ui {
         if active && toggle {
             self.rect(x - 13, y + 2, w + 8, h - 4, 0x51d9fa);
         }
-        let checked = if toggle {
-            e.detail == "On"
-        } else {
-            e.detail != crate::fusion::ANY
-        };
+        let checked = e.marker == crate::inventory::Marker::Checked;
         self.rect(left, mid - 10, 21, 21, 0x040609);
         self.outline(left, mid - 10, 21, 21, 2, 0x78909a);
         if checked {

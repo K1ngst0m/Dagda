@@ -59,6 +59,24 @@ pub(super) fn race(m: &Memory, id: u16) -> Option<String> {
     ))
 }
 
+fn selected(id: u32, f: &[u8; 36]) -> bool {
+    match id {
+        0 | 1 => half(f, 2 * id as usize) != u16::MAX,
+        3 => f[23] != 0,
+        4 => f[22] & 1 != 0,
+        6 => f[35] != 0,
+        7 => half(f, 8) != 0,
+        8 => half(f, 10) != 0,
+        9 => f[21] != 255,
+        10 => half(f, 12) != 0,
+        11 => half(f, 14) != u16::MAX,
+        13 => f[19] != 0,
+        14 => f[22] & 2 != 0,
+        15 => f[20] != 0,
+        _ => false,
+    }
+}
+
 fn detail(m: &Memory, id: u32, f: &[u8; 36]) -> Option<String> {
     let toggle = |on| {
         if on {
@@ -191,6 +209,11 @@ pub(super) fn read(m: &Memory, ptr: u32, state: u32) -> Option<List> {
                 id: id as u16,
                 name: name(m, &labels, id)?,
                 detail: detail(m, id, &f)?,
+                marker: if selected(id, &f) {
+                    crate::inventory::Marker::Checked
+                } else {
+                    Default::default()
+                },
                 ..Default::default()
             });
         }

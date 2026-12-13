@@ -47,6 +47,11 @@ pub fn read(m: &Memory) -> Option<List> {
             0
         };
         entries.push(Entry {
+            marker: if flags & 0x18_0000 == 0x08_0000 || flags & 0x28 == 0x20 {
+                crate::inventory::Marker::Fresh
+            } else {
+                Default::default()
+            },
             id,
             name,
             detail: status(flags).into(),

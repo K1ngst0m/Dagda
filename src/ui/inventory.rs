@@ -358,7 +358,7 @@ impl Ui {
                     left + w - 91,
                     top + 27,
                     19.,
-                    if matches!(e.detail.as_str(), "NEW" | "Thanks") {
+                    if e.marker == crate::inventory::Marker::Fresh {
                         0xe4f451
                     } else {
                         PALE
@@ -477,9 +477,9 @@ impl Ui {
                 x + w - left - suffix - 13,
             );
             if suffix > 0 {
-                let color = match e.detail.as_str() {
-                    "Bought" if list.mode == crate::camp::APP => AQUA,
-                    s if list.mode == crate::camp::APP && s.starts_with("NEW") => 0xf2fd78,
+                let color = match e.marker {
+                    crate::inventory::Marker::Purchased if list.mode == crate::camp::APP => AQUA,
+                    crate::inventory::Marker::Fresh if list.mode == crate::camp::APP => 0xf2fd78,
                     _ => PALE,
                 };
                 self.label(

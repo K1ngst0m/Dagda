@@ -8,7 +8,18 @@ use crate::{
 use serde::Serialize;
 use zakuro_core::memory::Memory;
 #[derive(Debug, Default, Serialize, PartialEq, Eq)]
+pub enum Marker {
+    #[default]
+    Normal,
+    Moving,
+    Fresh,
+    Purchased,
+    Free,
+    Checked,
+}
+#[derive(Debug, Default, Serialize, PartialEq, Eq)]
 pub struct Entry {
+    pub marker: Marker,
     pub id: u16,
     pub name: String,
     pub detail: String,
@@ -118,6 +129,7 @@ pub fn item(m: &Memory, id: u16) -> Option<Entry> {
         format!("× {qty}")
     };
     return Some(Entry {
+        marker: Default::default(),
         id,
         name,
         detail,
@@ -374,6 +386,7 @@ pub fn list(m: &Memory, camp: &crate::menu::Camp) -> Option<List> {
             let a = p.checked_add(ids + 2 * i)?;
             let id = half(&words::<4>(m, a & !3)?, (a & 2) as usize);
             item(m, id).unwrap_or_else(|| Entry {
+                marker: Default::default(),
                 id,
                 name: format!("#{id}"),
                 detail: String::new(),

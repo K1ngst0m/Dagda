@@ -69,6 +69,7 @@ fn ordering(m: &Memory, status: u32, save: u32) -> Option<List> {
             }
         };
         if i == pinned {
+            e.marker = crate::inventory::Marker::Moving;
             e.detail = "Move".into()
         }
         list.entries.push(e)

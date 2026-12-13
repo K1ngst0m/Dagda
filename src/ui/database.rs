@@ -187,7 +187,7 @@ impl Ui {
                         e.detail.trim_start_matches("Lv. "),
                     );
                 } else if skill_page(view.mode) || view.mode == ORDER {
-                    if view.mode == ORDER && e.detail == "Move" {
+                    if view.mode == ORDER && e.marker == crate::inventory::Marker::Moving {
                         self.shade(x, top, w, h - 1, 0x0878ae, 134);
                     }
                     self.skill_strip(
@@ -220,7 +220,7 @@ impl Ui {
                             x + w - suffix,
                             top + h / 2 + 8,
                             21.,
-                            if e.detail.starts_with("NEW") {
+                            if e.marker == crate::inventory::Marker::Fresh {
                                 0xe4f451
                             } else {
                                 PALE
