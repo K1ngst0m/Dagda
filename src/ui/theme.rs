@@ -1,10 +1,12 @@
 use super::*;
 use tiny_skia::IntRect;
-// The active Nekomata portrait before and after poisoning gives the
+// Matching clean and afflicted frames of the active Nekomata portrait give the
 // channel multipliers. Tint the artwork only, leaving the plate and icons intact.
 fn portrait_tint(ailments: u16) -> u32 {
     if ailments & (1 << 11) != 0 {
         0xff0055 // Charm
+    } else if ailments & (1 << 12) != 0 {
+        0x104dd6 // Dizzy
     } else if ailments & 0x20 != 0 {
         0xb250cd // Poison
     } else {
@@ -315,11 +317,12 @@ impl Ui {
 }
 
 #[test]
-fn curing_poison_clears_the_portrait_tint_without_staining_the_background() {
+fn portrait_tints_follow_ailments_and_preserve_transparency() {
     let original = [120, 90, 60, 128, 0, 0, 0, 0];
     let mut face = Pixmap::new(2, 1).unwrap();
     for (status, rgb) in [
         (0x20, [83, 28, 48]),
+        (1 << 12, [7, 27, 50]),
         (0, [120, 90, 60]),
         (1 << 11, [120, 0, 20]),
     ] {
