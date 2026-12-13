@@ -60,9 +60,9 @@ def macos_minimum(path, dylib, otool="otool"):
 
 def macos_bundle(tree, binary, driver, license_file, otool="otool"):
     minimum = max(macos_minimum(binary, False, otool), macos_minimum(driver, True, otool))
-    app = tree / "SMT4A.app"
+    app = tree / "Dagda.app"
     contents = app / "Contents"
-    exe = contents / "MacOS/smt4a"
+    exe = contents / "MacOS/dagda"
     lib = contents / "Frameworks/libMoltenVK.dylib"
     for src, dest in ((binary, exe), (driver, lib)):
         dest.parent.mkdir(parents=True)
@@ -71,8 +71,8 @@ def macos_bundle(tree, binary, driver, license_file, otool="otool"):
     shutil.copyfile(license_file, tree / "LICENSE-MoltenVK")
     with (contents / "Info.plist").open("wb") as out:
         plistlib.dump({
-            "CFBundleName": "SMT IV Apocalypse",
-            "CFBundleIdentifier": "io.github.k1ngst0m.smt4a-recomp",
+            "CFBundleName": "Dagda",
+            "CFBundleIdentifier": "io.github.k1ngst0m.dagda",
             "CFBundleExecutable": exe.name,
             "CFBundlePackageType": "APPL",
             "CFBundleShortVersionString": "0.1.0",
@@ -121,7 +121,7 @@ def package():
         "linux": ("x86_64-unknown-linux-gnu", "Linux-x64"),
         "windows": ("x86_64-pc-windows-gnu", "Windows-x64"),
     }[args.platform]
-    stem = f"SMT4A-0.1.0-preview-{suffix}"
+    stem = f"Dagda-0.1.0-preview-{suffix}"
     DIST.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=DIST) as tmp:
         tree = Path(tmp) / stem
@@ -129,7 +129,7 @@ def package():
         if mac:
             exe = macos_bundle(tree, args.binary, args.moltenvk, args.moltenvk_license)
         else:
-            exe = tree / ("smt4a.exe" if win else "smt4a")
+            exe = tree / ("dagda.exe" if win else "dagda")
             shutil.copy2(args.binary, exe)
             strip = shutil.which("x86_64-w64-mingw32-strip" if win else "strip")
             if strip:
@@ -172,11 +172,11 @@ def package():
                 tar.add(tree,arcname=stem)
         digest(file)
         if args.appimage:
-            file=DIST/"SMT4A-x86_64.AppImage"
+            file=DIST/"Dagda-x86_64.AppImage"
             write_manifest(file.name)
-            (tree/"AppRun").symlink_to("smt4a")
-            (tree/"smt4a.desktop").write_text("[Desktop Entry]\nType=Application\nName=SMT IV Apocalypse\nExec=smt4a %f\nIcon=smt4a\nCategories=Game;RolePlaying;\nTerminal=false\n")
-            (tree/"smt4a.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><path d="M4 18L18 4H124V110L110 124H4Z" fill="#001624"/><path d="M12 28H41M12 100H41M26 28V100M51 26L80 101L111 26" stroke="#a5f1ff" stroke-width="11" fill="none"/></svg>')
+            (tree/"AppRun").symlink_to("dagda")
+            (tree/"dagda.desktop").write_text("[Desktop Entry]\nType=Application\nName=Dagda\nExec=dagda %f\nIcon=dagda\nCategories=Game;RolePlaying;\nTerminal=false\n")
+            shutil.copyfile(ROOT / "scripts/dagda.svg", tree / "dagda.svg")
             subprocess.run(["appimagetool","--no-appstream",tree,file],check=True)
             digest(file)
 if __name__=="__main__":

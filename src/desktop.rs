@@ -131,7 +131,7 @@ impl Desktop {
         };
         let width = (height as f32 * ratio).round() as u32;
         let mut window = video
-            .window("SMT IV Apocalypse", width, height)
+            .window("Dagda — SMT IV: Apocalypse / FINAL", width, height)
             .resizable()
             .high_pixel_density()
             .position_centered()
@@ -873,12 +873,15 @@ impl Drop for Desktop {
 #[cfg(test)]
 #[test]
 fn desktop_options_round_trip() -> crate::Result<()> {
-    let Some(path) = std::env::var_os("SMT4A_TEST_GAME") else {
+    let Some(path) = crate::developer_env("TEST_GAME") else {
         return Ok(());
     };
     let data = tempfile::tempdir()?;
     let mut prefs = crate::preferences::Preferences::default();
-    prefs.ui_locale = std::env::var("SMT4A_TEST_LOCALE").unwrap_or_else(|_| "en".into());
+    prefs.ui_locale = crate::developer_env("TEST_LOCALE")
+        .unwrap_or_else(|| "en".into())
+        .into_string()
+        .map_err(|_| "Invalid test locale")?;
     let mut host = Desktop::open(&prefs, data.path(), true)?;
     let title = zakuro_fs::Title::load(std::path::Path::new(&path))?;
     let mut ui = crate::ui::Ui::new(
@@ -890,7 +893,7 @@ fn desktop_options_round_trip() -> crate::Result<()> {
         &prefs.ui_locale,
     )?;
     let memory = zakuro_core::memory::Memory::new(false, 0x4000);
-    if let Some(out) = std::env::var_os("SMT4A_TEST_CAPTURES") {
+    if let Some(out) = crate::developer_env("TEST_CAPTURES") {
         use crate::preferences::{Direction::*, Page};
         let mut m = Menu::new(prefs.clone(), data.path().to_owned());
         m.toggle();
@@ -901,7 +904,7 @@ fn desktop_options_round_trip() -> crate::Result<()> {
         let root = std::path::Path::new(&out);
         ui.canvas.save_png(root.join("languages.png"))?;
         m.action(Back);
-        if let Some(seed) = std::env::var_os("SMT4A_TEST_G2_USER") {
+        if let Some(seed) = crate::developer_env("TEST_G2_USER") {
             let name = crate::saves::slot_file(0);
             let dest = data.path().join("user").join(&name);
             std::fs::create_dir_all(dest.parent().unwrap())?;
@@ -978,7 +981,7 @@ fn desktop_options_round_trip() -> crate::Result<()> {
             0,
             16. / 9.,
         )?;
-        if let Some(out) = std::env::var_os("SMT4A_TEST_CAPTURES") {
+        if let Some(out) = crate::developer_env("TEST_CAPTURES") {
             ui.canvas
                 .save_png(std::path::Path::new(&out).join(format!("options-{i}.png")))?;
         }
@@ -1078,7 +1081,7 @@ fn desktop_options_round_trip() -> crate::Result<()> {
     })?;
     assert!(host.poll(None)?);
     assert!(!host.dragging);
-    if let Some(source) = std::env::var_os("SMT4A_TEST_SAVES") {
+    if let Some(source) = crate::developer_env("TEST_SAVES") {
         for path in (0..5).map(crate::saves::slot_file) {
             let target = data.path().join("user").join(&path);
             std::fs::create_dir_all(target.parent().unwrap())?;
@@ -1097,7 +1100,7 @@ fn desktop_options_round_trip() -> crate::Result<()> {
         assert_eq!(host.menu.row, 0);
         assert!(host.menu.preview.as_ref().unwrap().iter().all(|e|matches!(e,crate::saves::Preview::Header(h) if crate::data::Slot::read(&memory,h).valid)));
         ui.options(&host.menu, &memory);
-        if let Some(out) = std::env::var_os("SMT4A_TEST_CAPTURES") {
+        if let Some(out) = crate::developer_env("TEST_CAPTURES") {
             ui.canvas
                 .save_png(std::path::Path::new(&out).join("restore.png"))?;
         }
@@ -1210,11 +1213,17 @@ fn guest_test_options(
         std::fs::copy(seed.join(&path), dest)?;
     }
     let mut prefs = Preferences::default();
-    prefs.jp_donor = Some(std::env::var("SMT4A_TEST_DONOR")?.into());
+    prefs.jp_donor = Some(
+        crate::developer_env("TEST_DONOR")
+            .ok_or("Missing DAGDA_TEST_DONOR")?
+            .into(),
+    );
     prefs.resolution = 1;
     prefs.interpolation = false;
     let options = crate::Options {
-        game: std::env::var("SMT4A_TEST_GAME")?.into(),
+        game: crate::developer_env("TEST_GAME")
+            .ok_or("Missing DAGDA_TEST_GAME")?
+            .into(),
         remember_game: false,
         data: dir.path().to_owned(),
         resolution: 1,
@@ -1237,13 +1246,15 @@ fn guest_test_options(
 }
 
 /// Real SDL events, guest playback and in-process reboots. Run explicitly with
-/// SMT4A_TEST_GAME, SMT4A_TEST_DONOR and SMT4A_TEST_G2_USER. Never open a live user profile.
+/// DAGDA_TEST_GAME, DAGDA_TEST_DONOR and DAGDA_TEST_G2_USER. Never open a live user profile.
 #[test]
 #[ignore = "requires both original games and SDL video"]
 fn language_restart_cycle() -> crate::Result<()> {
     use crate::preferences::{Page, Preferences};
     let dir = tempfile::tempdir()?;
-    let seed = std::path::PathBuf::from(std::env::var("SMT4A_TEST_G2_USER")?);
+    let seed = std::path::PathBuf::from(
+        crate::developer_env("TEST_G2_USER").ok_or("Missing DAGDA_TEST_G2_USER")?,
+    );
     let options = guest_test_options(&dir, &seed)?;
     let mut pass = 0;
     let mut step = 0;
@@ -1289,7 +1300,7 @@ fn language_restart_cycle() -> crate::Result<()> {
                 assert_eq!(host.menu.row, 5);
                 assert_eq!(host.menu.staged.voice_locale, ["ja", "en"][pass]);
                 clips.push(read()?);
-                if let Some(out) = std::env::var_os("SMT4A_TEST_CAPTURES") {
+                if let Some(out) = crate::developer_env("TEST_CAPTURES") {
                     std::fs::write(
                         std::path::Path::new(&out).join(format!("switch-{pass}.tsv")),
                         &clips[pass],
@@ -1345,7 +1356,7 @@ fn language_restart_cycle() -> crate::Result<()> {
         .filter(|(x, y)| **x != *y)
         .count();
     println!("restart_audio_frames={} changed={changed}", a.len());
-    if let Some(out) = std::env::var_os("SMT4A_TEST_CAPTURES") {
+    if let Some(out) = crate::developer_env("TEST_CAPTURES") {
         for (i, trace) in [&clips[0], &clips[1], &last].into_iter().enumerate() {
             std::fs::write(
                 std::path::Path::new(&out).join(format!("switch-{i}.tsv")),
@@ -1370,20 +1381,23 @@ fn language_restart_cycle() -> crate::Result<()> {
 #[ignore = "requires original games, G2 seed, SDL video and a capture directory"]
 fn localized_guest_menus() -> crate::Result<()> {
     use crate::preferences::{Direction::*, Page};
-    let env_path = |key| std::env::var_os(key).map(std::path::PathBuf::from);
+    let env_path = |key| crate::developer_env(key).map(std::path::PathBuf::from);
     let dir = tempfile::tempdir()?;
-    let seed = env_path("SMT4A_TEST_G2_USER").ok_or("Missing test seed")?;
-    let out = env_path("SMT4A_TEST_CAPTURES").ok_or("Missing output path")?;
+    let seed = env_path("TEST_G2_USER").ok_or("Missing test seed")?;
+    let out = env_path("TEST_CAPTURES").ok_or("Missing output path")?;
     let mut options = guest_test_options(&dir, &seed)?;
-    let locale = std::env::var("SMT4A_TEST_LOCALE")?;
+    let locale = crate::developer_env("TEST_LOCALE")
+        .ok_or("Missing test locale")?
+        .into_string()
+        .map_err(|_| "Invalid test locale")?;
     options.prefs.ui_locale = locale.clone();
     options.prefs.text_locale = locale.clone();
     if locale == "ja" {
         options.prefs.voice_locale = locale;
     } else {
-        options.profile = env_path("SMT4A_TEST_PROFILE");
+        options.profile = env_path("TEST_PROFILE");
     }
-    let broken = std::env::var_os("SMT4A_TEST_BROKEN").is_some();
+    let broken = crate::developer_env("TEST_BROKEN").is_some();
     if broken {
         let invalid = dir.path().join("broken.cia");
         std::fs::write(&invalid, [0; 512])?;

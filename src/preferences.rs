@@ -922,7 +922,7 @@ mod tests {
         assert!(recalled(tmp.path()).is_none());
         fs::write(&path, b"invalid")?;
         assert!(recalled(tmp.path()).is_none());
-        if let Some(real) = std::env::var_os("SMT4A_TEST_GAME") {
+        if let Some(real) = crate::developer_env("TEST_GAME") {
             remember(tmp.path(), Path::new(&real))?;
             assert_eq!(recalled(tmp.path()), Some(std::path::absolute(real)?));
         }
@@ -1005,7 +1005,7 @@ pub fn picker(
                 name: if donor {
                     &donor_label
                 } else {
-                    "SMT IV Apocalypse (USA v2)"
+                    "SMT IV: Apocalypse (USA v2)"
                 },
                 pattern: if donor { "cia;3ds;cci" } else { "3ds;cci" },
             },

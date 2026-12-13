@@ -1,8 +1,10 @@
-# SMT IV: Apocalypse PC Port
+# Dagda
+
+**PC port of Shin Megami Tensei IV: Apocalypse (SMT4A) / Shin Megami Tensei IV: FINAL (SMT4F) / 真・女神転生IV FINAL**
 
 ![Shin Megami Tensei IV: Apocalypse](media/cover.webp)
 
-Native PC port of *Shin Megami Tensei IV: Apocalypse* (*Shin Megami Tensei IV: FINAL* / 真・女神転生IV FINAL), built in Rust with a unified single-screen PC UI, dual-audio & multi-language support, and modding.
+Dagda brings *Shin Megami Tensei IV: Apocalypse* (SMT4A) to PC. In Japan the game was released as *Shin Megami Tensei IV: FINAL* (真・女神転生IV FINAL, SMT4F). This Rust port combines both screens into one interface and supports dual audio, multiple languages and mods.
 
 No game files are included. Supply your own legally obtained, decrypted USA v2 `.3ds` or `.cci` copy (Title ID `000400000019A200`). Optionally pair your own decrypted Japanese base copy (*Shin Megami Tensei IV: FINAL*, Title ID `0004000000166B00`) for Japanese voices, cutscenes, or Japanese text.
 
@@ -31,16 +33,16 @@ No game files are included. Supply your own legally obtained, decrypted USA v2 `
 
 ## Usage
 
-Launch `smt4a` and select your decrypted game file, or pass it directly:
+Launch `dagda` (`dagda.exe` on Windows) and select your decrypted game file, or pass it directly:
 
 ```bash
-smt4a --game /path/to/smt4a-usa-v2.3ds
+dagda --game /path/to/usa-v2.3ds
 ```
 
 Optional dual-audio and localization flags (also configurable inside `F1` settings):
 
 ```bash
-smt4a --game /path/to/smt4a-usa-v2.3ds \
+dagda --game /path/to/usa-v2.3ds \
   --jp-donor /path/to/smt4f-jp-base.cia \
   --voice-locale ja \
   --movie-policy auto \
@@ -52,9 +54,11 @@ smt4a --game /path/to/smt4a-usa-v2.3ds \
 - Use `--safe-mode` to skip mods and donor overrides, `--verify` to validate game and mod files, or `--data DIR` for an isolated profile directory.
 - Keep `user/savedata` and `user/extdata` together when backing up saves.
 
+New installations use a `dagda` folder under your system’s application data directory. If that folder does not exist, Dagda keeps using an existing `smt4a` folder containing `user/` or `settings.toml` and logs its location. Files stay in place. An explicit `--data` path takes priority, followed by `RECOMPLAUNCHER_DATA`.
+
 ## Roadmap
 
-- **Project Identity Rebrand (`Dagda`)** *(in progress)*: Unifying project branding, packages, and launcher manifest under **Dagda** covering both *Shin Megami Tensei IV: Apocalypse* (USA) and *Shin Megami Tensei IV: FINAL* (JPN).
+- **Dagda rebrand** *(complete)*. The desktop app, release packages and RecompLauncher manifest now use the Dagda name.
 - **Unified 1080p/4K HD & Curated Retro Shaders** *(next)*: Native-resolution PC UI rendering, 16x anisotropic filtering, `NEAREST` pixel-art preservation, curated `LCD3x` / `CRT-Hyllian Classic` / subtle-grain presets with guest dialogue text & PC UI dual protection and highlight-safe brightness compensation, plus texture pack compatibility rules (`[textures]` exclusions & pre-warming).
 - **Full Mainline Playthrough Verification** *(in progress)*: Continuing continuous dual-path (PC single-screen vs. console-mode byte-identical savedata/ExtData) verification from mid-game through late-game dungeons and endings.
 - **Public Release & Ecosystem**: Official RecompLauncher catalog submission, clean-room Mod & Language Pack Hub, and native physical hardware validation on Windows and Apple Silicon macOS.
@@ -96,9 +100,11 @@ Requires Xcode command line tools, Python 3, CMake, and a standalone `libMoltenV
 ### Tests & Packaging
 
 ```bash
-cargo test --locked -p smt4a
+cargo test --locked -p dagda
 python3 scripts/package.py --help
 ```
+
+For replay automation, set `DAGDA_BINARY` and optionally `DAGDA_RUNNER` for `scripts/regress.sh`. Integration tests use `DAGDA_TEST_*` variables such as `DAGDA_TEST_GAME`. Debug builds use `DAGDA_SCENE_LOAD` and `DAGDA_SCENE_SAVE`. The corresponding `SMT4A_*` names still work as fallbacks.
 
 ## License
 

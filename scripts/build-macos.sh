@@ -16,5 +16,5 @@ done
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
 target=aarch64-apple-darwin
 cargo build --locked --release --target "$target" --features bundled-sdl
-python3 scripts/package.py macos "$CARGO_TARGET_DIR/$target/release/smt4a" \
+python3 scripts/package.py macos "$CARGO_TARGET_DIR/$target/release/dagda" \
     --moltenvk "$1" --moltenvk-license "$2" "${@:3}"

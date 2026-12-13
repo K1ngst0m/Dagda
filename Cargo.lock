@@ -674,6 +674,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "dagda"
+version = "0.1.0"
+dependencies = [
+ "ab_glyph",
+ "chrono",
+ "encoding_rs",
+ "env_logger",
+ "icu_normalizer",
+ "log",
+ "png",
+ "recomp-abi",
+ "rhai",
+ "sdl3",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tiny-skia",
+ "toml",
+ "unicode-segmentation",
+ "zakuro-aot",
+ "zakuro-common",
+ "zakuro-core",
+ "zakuro-fs",
+ "zakuro-gpu",
+]
+
+[[package]]
 name = "defmt"
 version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1879,34 +1907,6 @@ dependencies = [
  "autocfg",
  "static_assertions",
  "version_check",
-]
-
-[[package]]
-name = "smt4a"
-version = "0.1.0"
-dependencies = [
- "ab_glyph",
- "chrono",
- "encoding_rs",
- "env_logger",
- "icu_normalizer",
- "log",
- "png",
- "recomp-abi",
- "rhai",
- "sdl3",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "tiny-skia",
- "toml",
- "unicode-segmentation",
- "zakuro-aot",
- "zakuro-common",
- "zakuro-core",
- "zakuro-fs",
- "zakuro-gpu",
 ]
 
 [[package]]

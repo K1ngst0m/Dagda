@@ -11,7 +11,7 @@ members = [
 ]
 
 [workspace.package]
-repository = "https://github.com/K1ngst0m/smt4a-recomp"
+repository = "https://github.com/K1ngst0m/Dagda"
 version = "0.2.33"
 edition = "2021"
 rust-version = "1.95"
@@ -58,7 +58,7 @@ opt-level = 3
 debug = "line-tables-only"
 
 [package]
-name = "smt4a"
+name = "dagda"
 version = "0.1.0"
 edition = "2021"
 publish = false

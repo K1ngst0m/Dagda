@@ -39,7 +39,7 @@ pub fn verify(path: &Path) -> Result<()> {
     }
     if title.program_id() != TITLE {
         return Err(format!(
-            "Expected SMT IV Apocalypse USA ({TITLE:016X}), got {:016X}",
+            "Expected the USA v2 game ({TITLE:016X}), got {:016X}",
             title.program_id()
         )
         .into());

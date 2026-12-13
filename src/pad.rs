@@ -102,7 +102,7 @@ pub fn check_labels(
         menu.legends = legends;
         menu.touch();
         ui.options(menu, memory);
-        if let Some(out) = std::env::var_os("SMT4A_TEST_CAPTURES") {
+        if let Some(out) = crate::developer_env("TEST_CAPTURES") {
             ui.canvas
                 .save_png(std::path::Path::new(&out).join(format!("pad-{ty:?}.png")))?;
         }

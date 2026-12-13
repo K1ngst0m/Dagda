@@ -784,7 +784,7 @@ fn flipped_gates_keep_their_atlas_proportions() {
 #[test]
 fn escape_prompt_tracks_bindings_and_keeps_both_gauges_visible() -> crate::Result<()> {
     use crate::preferences::{Menu, ACTIONS};
-    let Some(path) = std::env::var_os("SMT4A_TEST_GAME") else {
+    let Some(path) = crate::developer_env("TEST_GAME") else {
         return Ok(());
     };
     let root = tempfile::tempdir()?;

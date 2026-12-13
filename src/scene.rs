@@ -2,8 +2,8 @@
 //! are disposable and must be paired with the same isolated replay inputs,
 //! content, ABI, and on-disk save tree. Never ship them.
 use crate::{Options, Result};
+use std::fs;
 use std::path::{Component, Path, PathBuf};
-use std::{env, fs};
 use zakuro_core::{
     services::{
         fs::{FileBacking, FsState},
@@ -22,13 +22,13 @@ impl Scene {
             return Ok(Self::default());
         }
         let mut scene = Self::default();
-        if let Ok(list) = env::var("SMT4A_SCENE_SAVE") {
+        if let Some(list) = crate::developer_env("SCENE_SAVE").and_then(|v| v.into_string().ok()) {
             scene.capture = list
                 .split(',')
                 .map(str::parse)
                 .collect::<std::result::Result<_, _>>()?;
         }
-        if let Some(path) = env::var_os("SMT4A_SCENE_LOAD") {
+        if let Some(path) = crate::developer_env("SCENE_LOAD") {
             let bytes = fs::read(path)?;
             let stamp = bytes.get(..8).ok_or("Truncated scene")?;
             scene.start = u64::from_le_bytes(stamp.try_into()?);

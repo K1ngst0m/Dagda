@@ -5,15 +5,16 @@ project=$(cd "$(dirname "$0")/.." && pwd)
 game=$(realpath "${1:?Pass a decrypted .3ds or .cci file}")
 sessions=$(realpath "${2:-$project/../sessions}")
 output=${3:-$project/../runs/native}
-bin=${SMT4A_BINARY:-$project/target/release/smt4a}
+bin=${DAGDA_BINARY:-${SMT4A_BINARY:-$project/target/release/dagda}}
 # An optional executable can schedule each replay independently.
 runner=()
-if [[ -n "${SMT4A_RUNNER:-}" ]]; then runner=("$(realpath "$SMT4A_RUNNER")"); fi
+runner_path=${DAGDA_RUNNER:-${SMT4A_RUNNER:-}}
+if [[ -n "$runner_path" ]]; then runner=("$(realpath "$runner_path")"); fi
 mkdir -p "$output"
 base=$(mktemp -d "$(realpath "$output")/regression.XXXXXXXX")
 echo "$base"
-cp "$bin" "$base/smt4a"
-sha256sum "$base/smt4a" > "$base/binary.sha256"
+cp "$bin" "$base/dagda"
+sha256sum "$base/dagda" > "$base/binary.sha256"
 run_one() (
   name=$1
   dir=$base/$name
@@ -25,7 +26,7 @@ run_one() (
   mkdir -p "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$XDG_CONFIG_HOME" "$HOME"
   export RAYON_NUM_THREADS=${RAYON_NUM_THREADS:-2}
   frames=$(awk 'END {print $1+150}' "$original/inputs.txt")
-  "${runner[@]}" "$base/smt4a" --game "$game" --data "$dir/data" --headless --console --frames "$frames" \
+  "${runner[@]}" "$base/dagda" --game "$game" --data "$dir/data" --headless --console --frames "$frames" \
     --replay "$original/inputs.txt" --dump "60,120,180,240,260,300,360,400,500,600,720,770,800,860,875,900,940,980,1000,1040,1100,1250,1600,2000,2500,3000,4000,5000,6000,$frames" >"$dir/log" 2>&1
   grep -q "^completed=$frames direct_instructions=[1-9]" "$dir/log"
   (cd "$dir/data/captures"; sha256sum --check "$project/scripts/golden/$name.sha256") >"$dir/screens.log"

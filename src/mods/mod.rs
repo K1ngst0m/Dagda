@@ -141,7 +141,7 @@ impl Active {
                 let default = options.data.join("profile.toml");
                 let path = options.profile.as_ref().unwrap_or(&default);
                 Ok(Self {
-                    temp: Some(tempfile::Builder::new().prefix("smt4a-").tempdir()?),
+                    temp: Some(tempfile::Builder::new().prefix("dagda-").tempdir()?),
                     selection: Selection::recover(&options.data, path, err.to_string()),
                     ..Self::default()
                 })
@@ -167,7 +167,7 @@ impl Active {
         {
             return Ok(result);
         }
-        let temp = tempfile::Builder::new().prefix("smt4a-").tempdir()?;
+        let temp = tempfile::Builder::new().prefix("dagda-").tempdir()?;
         let files = zakuro_core::mods::dir(temp.path(), TITLE).join("romfs");
         result.temp = Some(temp);
         if options.safe_mode {

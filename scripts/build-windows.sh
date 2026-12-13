@@ -16,7 +16,7 @@ if [[ -n "${WINPTHREADS_SOURCE:-}" ]]; then
     (
         cd "$prefix/build"
         "$source_dir/configure" --host="$host" --disable-shared --enable-static --prefix="$prefix"
-        make -j"${CARGO_BUILD_JOBS:-3}" install
+        make -j"${CARGO_BUILD_JOBS:-2}" install
     )
     archive="$prefix/lib/libwinpthread.a"
 else
@@ -26,8 +26,8 @@ if [[ ! -f "$archive" ]]; then
     echo 'Install static winpthreads or set WINPTHREADS_SOURCE to a clean mingw-w64-libraries/winpthreads source directory.' >&2
     exit 1
 fi
-cargo +stable rustc --locked --release --features bundled-sdl --target "$target" --bin smt4a "$@" -- -L "native=$(dirname "$archive")"
-exe="$out/$target/release/smt4a.exe"
+cargo +stable rustc --locked --release --features bundled-sdl --target "$target" --bin dagda "$@" -- -L "native=$(dirname "$archive")"
+exe="$out/$target/release/dagda.exe"
 imports=$("$host-objdump" -p "$exe" | awk '/DLL Name:/ {print $3}')
 if grep -Eiq '^(libwinpthread|libgcc|libstdc[+][+]|SDL3).*\.dll$' <<<"$imports"; then
     printf 'Unexpected runtime dependency in %s\n%s\n' "$exe" "$imports" >&2

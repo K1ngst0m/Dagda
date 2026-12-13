@@ -7,11 +7,11 @@ cache=${CARGO_HOME:-"$HOME/.cargo"}
 out="$PWD/target/linux"
 mkdir -p "$out"
 cargo +stable fetch --locked --target x86_64-unknown-linux-gnu
-podman build -t localhost/smt4a-build:22.04 -f scripts/Containerfile scripts
+podman build -t localhost/dagda-build:22.04 -f scripts/Containerfile scripts
 mounts=()
 for source in src vendor profiles Cargo.lock Cargo.toml; do
     mounts+=(-v "$PWD/$source:/src/$source:ro")
 done
 podman run --rm --network=none "${mounts[@]}" -v "$out:/out:rw" -v "$toolchain:/toolchain:ro" \
   --env CARGO_BUILD_JOBS --env RAYON_NUM_THREADS \
-  -v "$cache/registry:/root/.cargo/registry:ro" -e CARGO_TARGET_DIR=/out localhost/smt4a-build:22.04 "$@"
+  -v "$cache/registry:/root/.cargo/registry:ro" -e CARGO_TARGET_DIR=/out localhost/dagda-build:22.04 "$@"

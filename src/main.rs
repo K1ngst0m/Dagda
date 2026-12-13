@@ -41,7 +41,7 @@ use zakuro_common::Screen;
 use zakuro_core::{replay::Replay, FrameOutcome};
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-const HELP: &str = "smt4a --game <USA v2 .3ds or .cci> [--data <directory>] [--resolution 1..4]
+const HELP: &str = "dagda --game <USA v2 .3ds or .cci> [--data <directory>] [--resolution 1..4]
     [--aspect 5:3|16:9|21:9|16:10] [--no-interpolation] [--fullscreen] [--headless --frames N] [--console] [--trace] [--replay inputs.txt | --raw-replay inputs.txt] [--dump 100,200] [--clock milliseconds]
     [--jp-donor FILE] [--voice-locale en|ja] [--movie-policy auto|en|ja]
     [--text-locale LOCALE] [--ui-locale en|ja|zh-Hans]
@@ -82,8 +82,26 @@ fn default_data() -> PathBuf {
             .map(PathBuf::from)
             .or_else(|| env::var_os("HOME").map(|x| PathBuf::from(x).join(".local/share")))
     };
-    root.unwrap_or_else(|| PathBuf::from(".")).join("smt4a")
+    data_under(root.as_deref().unwrap_or(Path::new(".")))
 }
+
+fn data_under(root: &Path) -> PathBuf {
+    let current = root.join("dagda");
+    let legacy = root.join("smt4a");
+    if matches!(current.try_exists(), Ok(false))
+        && (legacy.join("user").is_dir() || legacy.join("settings.toml").is_file())
+    {
+        log::warn!("Using existing SMT4A data in {}", legacy.display());
+        return legacy;
+    }
+    current
+}
+
+#[cfg(any(test, debug_assertions))]
+fn developer_env(key: &str) -> Option<std::ffi::OsString> {
+    env::var_os(format!("DAGDA_{key}")).or_else(|| env::var_os(format!("SMT4A_{key}")))
+}
+
 impl Options {
     fn parse() -> Result<Self> {
         let mut donor = None;
@@ -696,7 +714,7 @@ fn play(
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
     if let Err(e) = run() {
-        eprintln!("smt4a: {e}");
+        eprintln!("dagda: {e}");
         if !std::env::args_os().any(|x| {
             matches!(
                 x.to_str(),
@@ -711,13 +729,41 @@ fn main() {
             )
         }) {
             use sdl3::messagebox::{show_simple_message_box, MessageBoxFlag};
-            let _ = show_simple_message_box(
-                MessageBoxFlag::ERROR,
-                "SMT IV Apocalypse",
-                &e.to_string(),
-                None,
-            );
+            let _ = show_simple_message_box(MessageBoxFlag::ERROR, "Dagda", &e.to_string(), None);
         }
         std::process::exit(1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fresh_install_ignores_empty_legacy_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        assert_eq!(data_under(root), root.join("dagda"));
+        fs::create_dir(root.join("smt4a")).unwrap();
+        assert_eq!(data_under(root), root.join("dagda"));
+    }
+
+    #[test]
+    fn reuse_legacy_saves_until_dagda_exists() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::create_dir_all(root.join("smt4a/user")).unwrap();
+        assert_eq!(data_under(root), root.join("smt4a"));
+        fs::create_dir(root.join("dagda")).unwrap();
+        assert_eq!(data_under(root), root.join("dagda"));
+    }
+
+    #[test]
+    fn reuse_legacy_settings_without_saves() {
+        let tmp = tempfile::tempdir().unwrap();
+        let legacy = tmp.path().join("smt4a");
+        fs::create_dir(&legacy).unwrap();
+        fs::write(legacy.join("settings.toml"), "").unwrap();
+        assert_eq!(data_under(tmp.path()), legacy);
     }
 }
