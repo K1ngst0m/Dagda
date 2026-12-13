@@ -26,7 +26,9 @@ if [[ ! -f "$archive" ]]; then
     echo 'Install static winpthreads or set WINPTHREADS_SOURCE to a clean mingw-w64-libraries/winpthreads source directory.' >&2
     exit 1
 fi
-cargo +stable rustc --locked --release --features bundled-sdl --target "$target" --bin dagda "$@" -- -L "native=$(dirname "$archive")"
+icon="$out/dagda-icon.o"
+"$host-windres" -I "$PWD/scripts" "$PWD/scripts/dagda.rc" -O coff -o "$icon"
+cargo +stable rustc --locked --release --features bundled-sdl --target "$target" --bin dagda "$@" -- -L "native=$(dirname "$archive")" -C "link-arg=$icon"
 exe="$out/$target/release/dagda.exe"
 imports=$("$host-objdump" -p "$exe" | awk '/DLL Name:/ {print $3}')
 if grep -Eiq '^(libwinpthread|libgcc|libstdc[+][+]|SDL3).*\.dll$' <<<"$imports"; then
