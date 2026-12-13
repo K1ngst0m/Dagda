@@ -509,7 +509,7 @@ impl Ui {
                 self.outline(x, y, w, h, 2, if current { LIGHT } else { AQUA });
             }
             let Some(Some(u)) = game.roster.get(i) else {
-                self.center(x, y + 28, w, 20., MUTED, "Empty");
+                self.center(x, y + 28, w, 20., MUTED, crate::i18n::EMPTY);
                 continue;
             };
             self.bust(u.portrait, x + 2, y + 2, h - 4);

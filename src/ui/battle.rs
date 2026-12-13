@@ -469,7 +469,7 @@ impl Ui {
             );
             if partner {
                 self.gauge(x + 9, y + 34, 142, u, 0, 22);
-                self.label(x + 9, y + 72, 17., PALE, true, "Assist", 53);
+                self.label(x + 9, y + 72, 17., PALE, true, crate::i18n::ASSIST, 53);
                 for n in 0..8 {
                     self.rect(
                         x + 63 + n * 11,
