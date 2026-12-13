@@ -714,6 +714,7 @@ impl Game {
                 }
                 crate::database::PARTNER_SKILLS
                 | crate::journal::MODE
+                | crate::fusion::CEREMONY
                 | crate::status::QUICK
                 | crate::status::DEMON
                 | crate::status::HERO

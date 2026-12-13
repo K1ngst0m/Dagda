@@ -13,14 +13,17 @@ pub struct Pair {
     pub level: u16,
     pub parents: String,
 }
-fn pair(m: &Memory, p: u32) -> Option<Pair> {
+fn species(m: &Memory, p: u32) -> Option<[u16; 3]> {
     let raw = words::<8>(m, p)?;
     let [a, b] = [word(&raw, 0), word(&raw, 4)];
-    let [left, right, result] = [
+    Some([
         (a & 32767) as u16,
         ((a >> 15) & 32767) as u16,
         ((b >> 2) & 32767) as u16,
-    ];
+    ])
+}
+fn pair(m: &Memory, p: u32) -> Option<Pair> {
+    let [left, right, result] = species(m, p)?;
     if result == 0 {
         return None;
     }
@@ -358,6 +361,72 @@ fn inspect(m: &Memory, special: bool) -> Option<List> {
         _ => None,
     }
 }
+pub const CEREMONY: u8 = 110;
+pub const SKIP_BUTTON: (i32, i32, i32) = (1095, 25, 152);
+
+// The combination picker indexes the full recipe table through an
+// ordered array of halfwords. Recommended fusions bypass the picker.
+fn combination_index(m: &Memory, ptr: u32, row: u32) -> Option<u32> {
+    if row >= 1501 {
+        return None;
+    }
+    let a = ptr + 0x6832 + row * 2;
+    let idx = half(&words::<4>(m, a & !3)?, (a & 2) as usize) as u32;
+    (idx < 1501).then_some(idx)
+}
+
+fn combination_row(total: u32, row: u32, start: u32) -> Option<u32> {
+    let i = start.checked_add(row)?;
+    (total <= 1501 && i < total).then_some(i)
+}
+
+#[test]
+fn combination_selection_includes_scroll_and_allows_direct_fusion() {
+    assert_eq!(combination_row(1, 0, 0), Some(0));
+    assert_eq!(combination_row(12, 9, 2), Some(11));
+    assert_eq!(combination_row(0, 0, 0), None);
+    assert_eq!(combination_row(10, 9, 1), None);
+    assert_eq!(combination_row(10, 1, u32::MAX), None);
+}
+
+fn ceremony(m: &Memory, ptr: u32) -> Option<List> {
+    let result = m.plain_read32(ptr + 0x67c8)? as u16;
+    if !(1..=0x500).contains(&result) {
+        return None;
+    }
+    let grid = words::<12>(m, ptr + 0x67e8)?;
+    let selected = combination_row(word(&grid, 0), word(&grid, 4), word(&grid, 8))
+        .and_then(|row| combination_index(m, ptr, row));
+    let parents = if let Some(data) = words::<28>(m, ptr + 0x5238).filter(|v| half(v, 0) == result)
+    {
+        (1..13)
+            .map(|i| half(&data, 2 * i))
+            .take_while(|&id| id != 0)
+            .collect()
+    } else {
+        // A previous search may still be in memory. Never identify the
+        // parents from an unrelated recipe, even during a transition.
+        selected
+            .into_iter()
+            .chain([0])
+            .filter_map(|idx| species(m, ptr + 0x13b8 + 8 * idx))
+            .find(|ids| ids[2] == result)
+            .map(|[a, b, _]| vec![a, b])
+            .unwrap_or_default()
+    };
+    let entries = parents
+        .into_iter()
+        .filter_map(|id| card(m, id, None, false))
+        .collect();
+    Some(List {
+        mode: CEREMONY,
+        heading: demon_name(m, result)?,
+        entries,
+        ready: crate::dialogue::read(m) == Some(crate::dialogue::SKIP),
+        ..Default::default()
+    })
+}
+
 pub fn list(m: &Memory) -> Option<List> {
     let ptr = m
         .plain_read32(0x57f290)
@@ -418,17 +487,13 @@ pub fn list(m: &Memory) -> Option<List> {
             let total = word(&grid, 0);
             let row = word(&grid, 4);
             let start = word(&grid, 8);
-            if total > 1501 || start + row >= total {
+            if combination_row(total, row, start).is_none() {
                 return None;
             }
             let mut entries = vec![];
             let mut heading = String::new();
             for i in start..total.min(start + 10) {
-                let a = ptr + 0x6832 + i * 2;
-                let idx = half(&words::<4>(m, a & !3)?, (a & 2) as usize) as u32;
-                if idx >= 1501 {
-                    return None;
-                }
+                let idx = combination_index(m, ptr, i)?;
                 let p = pair(m, ptr + 0x13b8 + 8 * idx)?;
                 heading = p.result;
                 entries.push(Entry {
@@ -448,15 +513,7 @@ pub fn list(m: &Memory) -> Option<List> {
                 ..Default::default()
             })
         }
-        24 => {
-            let p = pair(m, ptr + 0x13b8)?;
-            Some(List {
-                mode: 110,
-                heading: p.result,
-                secondary: vec![p.parents],
-                ..Default::default()
-            })
-        }
+        24 => ceremony(m, ptr),
         19 => {
             let s = words::<16>(m, ptr + 0x8b60)?;
             let status = m.plain_read32(0x588fe8)?;

@@ -19,7 +19,7 @@ const NOTICE: u8 = 0x82;
 const REQUEST: u8 = 0x83;
 const SERVICE_EXIT: u8 = 0x84;
 const SERVICE_CANCEL: u8 = 0x85;
-const SKIP: u8 = 1 << 6;
+pub const SKIP: u8 = 1 << 6;
 pub fn width(mask: u8) -> i32 {
     // Quest and battle results leave a narrow gap between title and Macca.
     if alternate(mask, Pad::A).is_some() {

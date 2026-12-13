@@ -1,4 +1,5 @@
 use super::*;
+use zakuro_core::services::hid::PadState as Pad;
 
 impl Ui {
     pub(super) fn recommendations(
@@ -40,6 +41,25 @@ impl Ui {
             }
         }
     }
+    pub(super) fn fusion_ceremony(&mut self, list: &crate::inventory::List) {
+        let n = list.entries.len() as i32;
+        let w = (n.min(4) * 180).max(360);
+        self.panel(28, 22, w + 22, 61 + 57 * ((n + 3) / 4));
+        self.label(48, 59, 26., AQUA, true, "Fusion", 104);
+        self.label(159, 59, 29., LIGHT, true, &list.heading, w - 128);
+        for (i, entry) in list.entries.iter().enumerate() {
+            let x = 40 + 180 * (i as i32 % 4);
+            let y = 72 + 57 * (i as i32 / 4);
+            self.metal_row(x, y, 178, 54);
+            self.face(entry.id, x + 2, y + 2, 50);
+            self.label(x + 55, y + 35, 23., LIGHT, true, &entry.name, 119);
+        }
+        if list.ready {
+            let (x, y, width) = crate::fusion::SKIP_BUTTON;
+            self.hint(x, y + 32, width, Pad::X, "Skip", true);
+        }
+    }
+
     pub(super) fn inheritance(
         &mut self,
         game: &Game,

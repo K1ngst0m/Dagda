@@ -203,6 +203,12 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
         return None;
     }
     let (x, y) = point;
+    if view.page == Page::List && view.mode == crate::fusion::CEREMONY && view.choice.is_none() {
+        let (l, t, w) = crate::fusion::SKIP_BUTTON;
+        return ((l as f32..(l + w) as f32).contains(&x)
+            && (t as f32..(t + 45) as f32).contains(&y))
+        .then_some(Intent::Shortcut(Pad::X));
+    }
     if view.page == Page::List && view.mode == crate::results::REPLACE && y >= 620. {
         return replacement_keys(view)
             .find(|(l, t, _, _)| {
@@ -1429,6 +1435,22 @@ mod tests {
             hit_test(view, (1178., 600.)),
             Some(Intent::Shortcut(Pad::X))
         ));
+    }
+    #[test]
+    fn fusion_animation_only_accepts_a_live_skip_button() {
+        let mut v = View {
+            page: Page::List,
+            mode: crate::fusion::CEREMONY,
+            ready: true,
+            ..View::default()
+        };
+        assert!(matches!(
+            hit_test(v, (1174., 49.)),
+            Some(Intent::Shortcut(Pad::X))
+        ));
+        assert!(hit_test(v, (1100., 681.)).is_none());
+        v.ready = false;
+        assert!(hit_test(v, (1174., 49.)).is_none());
     }
     #[test]
     fn shop_sort_overlay_owns_the_cursor_until_dismissed() {

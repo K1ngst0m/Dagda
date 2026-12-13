@@ -27,6 +27,7 @@ impl Ui {
                 && matches!(
                     l.mode,
                     108 | crate::fusion::RECIPE
+                        | crate::fusion::CEREMONY
                         | crate::fusion::COMPACT
                         | crate::fusion::BOOK
                         | crate::fusion::REGISTER

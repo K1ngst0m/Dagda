@@ -329,18 +329,8 @@ impl Ui {
             }
             return;
         }
-        if list.mode == 110 {
-            self.panel(44, 62, 524, 88);
-            self.label(62, 96, 23., PALE, true, &list.secondary[0], 473);
-            self.label(
-                64,
-                132,
-                27.,
-                AQUA,
-                true,
-                &format!("Fusion    {}", list.heading),
-                473,
-            );
+        if list.mode == crate::fusion::CEREMONY {
+            self.fusion_ceremony(list);
             return;
         }
         if matches!(
