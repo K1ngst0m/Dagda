@@ -52,7 +52,7 @@ pub struct Fitting {
 }
 fn equipped(m: &Memory, slot: u32) -> Option<Fitting> {
     let stat = match slot {
-        0..=2 => "Power",
+        0..=2 => crate::i18n::POWER,
         3..=5 => "HP",
         6 => "MP",
         _ => return None,

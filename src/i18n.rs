@@ -447,6 +447,7 @@ catalog! {
     BRIEF => "Brief", "概要", "概要";
     AREA => "Area", "エリア", "区域";
     COMBINE => "Combine", "合体", "合体";
+    POWER => "Power", "威力", "威力";
     PWR => "Pwr", "威力", "威力";
     CHOOSE_A_JAPANESE_DONOR_FILE_FIRST => "Choose a Japanese donor file first", "日本版ゲームファイルを選択してください", "请先选择日版游戏文件";
     EXPECTED_A_DECRYPTED_JAPANESE_BASE => "Expected a decrypted Japanese base game (CTR-P-BG4J)", "復号済みの日本版本編（CTR-P-BG4J）が必要です", "需要已解密的日版游戏本篇（CTR-P-BG4J）";
