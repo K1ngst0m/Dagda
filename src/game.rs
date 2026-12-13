@@ -412,7 +412,10 @@ impl Game {
         };
         changed |= self.unit_source != source;
         self.unit_source = source;
-        if next.page == Page::Camp || (next.page == Page::List && next.mode == 2) {
+        if next.page == Page::List && crate::inventory::gear_page(next.mode) {
+            next.shortcuts = crate::actions::gear_actions(mem).unwrap_or_default();
+        } else if next.page == Page::Camp || (next.page == Page::List && matches!(next.mode, 2 | 3))
+        {
             next.shortcuts = crate::actions::read(mem).unwrap_or_default();
         }
         if matches!(next.page, Page::Units | Page::Battle) {

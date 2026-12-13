@@ -44,6 +44,7 @@ fn story_reply(view: View) -> bool {
         && !crate::actions::enabled(view, Pad::B)
 }
 
+pub const GEAR_SLOTS: (i32, i32, i32, i32) = (565, 113, 622, 48);
 pub fn geometry(view: View) -> (i32, i32, i32, i32) {
     if partner_prompt(view) {
         (352, 650, 288, 53)
@@ -105,6 +106,13 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
     } else if matches!(view.page, Page::Difficulty | Page::Audio) {
         let h = if view.page == Page::Audio { 88 } else { 56 };
         (410, 307 - h * view.count as i32 / 2, 460, h)
+    } else if view.page == Page::List
+        && (crate::inventory::gear_page(view.mode) || view.mode == 106)
+    {
+        // Keep the animated model's face and the live stat comparison clear.
+        let rows = i32::from(view.count.clamp(1, 10));
+        let h = (345 / rows).min(44);
+        (721, 612 - h * rows, 515, h)
     } else if view.page == Page::List && crate::shop::fitting(view.mode) {
         (698, 158, 207, 50)
     } else if view.page == Page::List && (crate::shop::APPRAISE..=139).contains(&view.mode) {
@@ -173,6 +181,14 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
         return None;
     }
     let (x, y) = point;
+    if view.page == Page::Camp && view.choice.is_none() && crate::inventory::gear_page(view.mode) {
+        let (l, t, w, h) = GEAR_SLOTS;
+        if (l as f32..(l + w) as f32).contains(&x)
+            && (t as f32..(t + h * i32::from(view.count.min(7))) as f32).contains(&y)
+        {
+            return Some(Intent::Row(((y as i32 - t) / h) as u8));
+        }
+    }
     for (l, t, w, key, _) in crate::actions::camp_keys(view) {
         if (l as f32..(l + w) as f32).contains(&x) && (t as f32..(t + 42) as f32).contains(&y) {
             return Some(Intent::Shortcut(key));
@@ -1312,6 +1328,40 @@ mod tests {
             assert!(hit_test(v, (key + crate::shop::shift(v.mode) as f32, 50.)).is_none());
         }
     }
+    #[test]
+    fn equipment_tabs_and_rows_do_not_cover_the_status_comparison() {
+        let mut v = View {
+            page: Page::List,
+            mode: 5,
+            ready: true,
+            count: 9,
+            shortcuts: 0x327,
+            ..Default::default()
+        };
+        let (x, y, _, h) = geometry(v);
+        assert!(x > 700 && y - 65 >= 200 && y + 9 * h < 627);
+        for (at, btn) in [
+            (697., Pad::L),
+            (854., Pad::R),
+            (1043., Pad::Y),
+            (1160., Pad::X),
+        ] {
+            assert!(matches!(hit_test(v,(at,37.)),Some(Intent::Shortcut(key)) if key==btn));
+        }
+        assert!(matches!(
+            hit_test(v, (840., (y + 8 * h + 8) as f32)),
+            Some(Intent::Row(8))
+        ));
+        assert!(hit_test(v, (987., 145.)).is_none());
+        v.mode = 106;
+        assert!(hit_test(v, (1160., 37.)).is_none());
+        v.page = Page::Camp;
+        v.mode = 5;
+        v.count = 7;
+        assert!(matches!(hit_test(v, (880., 435.)), Some(Intent::Row(6))));
+        assert!(hit_test(v, (440., 160.)).is_none());
+    }
+
     #[test]
     fn camp_shortcuts_require_matching_button_help() {
         let mut v = View {

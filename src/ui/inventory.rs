@@ -114,18 +114,19 @@ impl Ui {
     }
     pub(super) fn camp_contents(&mut self, c: &crate::menu::Camp) -> bool {
         if !c.equipment.is_empty() {
-            self.panel(318, 98, 644, 369);
+            let (left, top, width, step) = crate::controls::GEAR_SLOTS;
+            self.panel(left - 11, top - 15, width + 22, 7 * step + 33);
             for (i, e) in c.equipment.iter().enumerate() {
-                let y = 113 + i as i32 * 48;
+                let y = top + i as i32 * step;
                 let selected = i as u8 == c.row;
                 if selected {
-                    self.cursor(329, y, 622, 46);
+                    self.cursor(left, y, width, step - 2);
                 } else {
-                    self.metal_row(329, y, 622, 46);
+                    self.metal_row(left, y, width, step - 2);
                 }
-                self.element(20 + i as u8, 364, y + 7, 31);
+                self.element(20 + i as u8, left + 35, y + 7, 31);
                 self.label(
-                    410,
+                    left + 81,
                     y + 33,
                     25.,
                     PALE,
@@ -134,7 +135,7 @@ impl Ui {
                     177,
                 );
                 self.label(
-                    609,
+                    left + 280,
                     y + 33,
                     26.,
                     if selected { AQUA } else { LIGHT },
@@ -524,7 +525,14 @@ impl Ui {
             self.center(x, y + 72, w, 28., MUTED, "No Data");
         }
         if !search {
-            self.help(&list.help);
+            if crate::inventory::gear_page(list.mode) || list.mode == 106 {
+                self.panel(26, 646, 785, 70);
+                for (i, line) in list.help.iter().take(2).enumerate() {
+                    self.label(45, 674 + 27 * i as i32, 23., LIGHT, false, line, 747);
+                }
+            } else {
+                self.help(&list.help);
+            }
             self.camp_keys(game.view);
             self.footer(true, game.view.ready)
         }

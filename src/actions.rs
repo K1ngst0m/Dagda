@@ -40,10 +40,79 @@ const COMMANDS: [(usize, u32, Pad, &str); 16] = [
 ];
 pub const CONFIRM: u16 = 1 << 9;
 pub const NEXT: u16 = 1 << 13;
+// In the inventory the shoulder captions describe the *destination*
+// tab. The controller clears them while a sort dialog owns focus.
+pub fn gear_actions(m: &Memory) -> Option<u16> {
+    let help = m.plain_read32(0x57f0c8)?;
+    Some(decode_gear(&words(m, help.checked_add(0x5ac)?)?))
+}
+
+fn decode_gear(slots: &[u8; 60]) -> u16 {
+    if slots[52] != 1 || slots[55] != 0 {
+        return 0;
+    }
+    let tab = |index, button| {
+        let code = word(slots, index);
+        if code & 0xffff == button && (12..=18).contains(&(code >> 16)) {
+            (code >> 16) as u16 - 11
+        } else {
+            0
+        }
+    };
+    tab(0, 5)
+        | (tab(4, 6) << 4)
+        | (u16::from(word(slots, 8) == 0x130004) << 8)
+        | (u16::from(word(slots, 12) == 0xb0003) << 9)
+}
+
+#[test]
+fn gear_tabs_come_from_the_live_button_bar() {
+    let mut slots = [0u8; 60];
+    for (i, v) in [0x120005u32, 0xd0006, 0x130004, 0xb0003].iter().enumerate() {
+        slots[4 * i..4 * i + 4].copy_from_slice(&v.to_le_bytes());
+    }
+    assert_eq!(decode_gear(&slots), 0);
+    slots[52] = 1;
+    assert_eq!(decode_gear(&slots), 0x327);
+    slots[..16].fill(0);
+    assert_eq!(decode_gear(&slots), 0);
+}
+
 pub fn camp_keys(v: View) -> impl Iterator<Item = (i32, i32, i32, Pad, &'static str)> {
     let camp = v.page == Page::Camp && !matches!(v.mode, 8 | 10 | 11);
     let cast = v.page == Page::List && v.mode == 2;
+    let gear = v.page == Page::List && crate::inventory::gear_page(v.mode);
+    let tab =
+        |id: u16| ["", "Sword", "Gun", "Bullet", "Head", "Body", "Legs", "Acc."][(id & 7) as usize];
+    let left = tab(v.shortcuts);
+    let right = tab(v.shortcuts >> 4);
     [
+        (gear && !left.is_empty(), 648, 19, 145, Pad::L, left),
+        (gear && !right.is_empty(), 796, 19, 145, Pad::R, right),
+        (
+            gear && v.shortcuts & 0x100 != 0,
+            944,
+            19,
+            168,
+            Pad::Y,
+            "Current",
+        ),
+        (
+            gear && v.shortcuts & 0x200 != 0,
+            1115,
+            19,
+            138,
+            Pad::X,
+            "Sort",
+        ),
+        (
+            v.page == Page::List && v.mode == 3 && enabled(v, Pad::X),
+            622,
+            22,
+            147,
+            Pad::X,
+            "Sort",
+        ),
         (camp && enabled(v, Pad::Y), 860, 602, 183, Pad::Y, "Zoom"),
         (camp && enabled(v, Pad::X), 1047, 602, 187, Pad::X, "Sort"),
         (cast, 675, 595, 128, Pad::L, "User"),

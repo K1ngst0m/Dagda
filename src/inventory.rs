@@ -157,6 +157,10 @@ fn item_record(m: &Memory, kind: u32, id: u16) -> Option<u32> {
     find(m, 8, section, at, id)
 }
 
+pub fn gear_page(mode: u8) -> bool {
+    matches!(mode, 5 | 14)
+}
+
 pub fn equipment(m: &Memory) -> Option<Vec<Entry>> {
     let slots = words::<16>(m, m.plain_read32(0x57f69c)?.checked_add(0x90)?)?;
     Some(
@@ -307,7 +311,10 @@ pub fn list(m: &Memory, camp: &crate::menu::Camp) -> Option<List> {
     if total > cap || start > total || row >= 11 {
         return None;
     }
-    let len = (total - start).min(11);
+    // Use the cursor's window. The equipped row above a gear list
+    // leaves fewer visible choices than in a regular item list.
+    let visible = word(&cursor, 0x18);
+    let len = (total - start).min(visible.min(11));
     let targets = (grid == 3)
         .then(|| crate::menu::roster(m))
         .unwrap_or_default();
