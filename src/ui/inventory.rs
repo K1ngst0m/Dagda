@@ -10,17 +10,25 @@ impl Ui {
         });
         let narrow = shop::fitting(list.mode);
         let dx = shop::shift(list.mode);
+        let bar = shop::bar_top(list.mode);
         if let Some((n, max)) = list.quantity {
-            self.panel(462 + dx, 24, 389, 70);
+            self.panel(462 + dx, bar, 389, 70);
             let key = if list.confirming { MUTED } else { LIGHT };
-            self.keycap(477 + dx, 40, 51, 38, "−", key);
-            self.center(540 + dx, 68, 234, 29., LIGHT, &format!("×{n}  /  {max}"));
-            self.keycap(785 + dx, 40, 51, 38, "+", key);
+            self.keycap(477 + dx, bar + 16, 51, 38, "−", key);
+            self.center(
+                540 + dx,
+                bar + 44,
+                234,
+                29.,
+                LIGHT,
+                &format!("×{n}  /  {max}"),
+            );
+            self.keycap(785 + dx, bar + 16, 51, 38, "+", key);
         } else if list.mode != shop::APPRAISE {
-            self.panel(462 + dx, 24, 389, 70);
-            self.hint(465 + dx, 67, 115, Pad::L, crate::i18n::PREV, true);
-            self.hint(580 + dx, 67, 142, Pad::X, crate::i18n::SORT, true);
-            self.hint(722 + dx, 67, 124, Pad::R, crate::i18n::NEXT, true);
+            self.panel(462 + dx, bar, 389, 70);
+            self.hint(465 + dx, bar + 43, 115, Pad::L, crate::i18n::PREV, true);
+            self.hint(580 + dx, bar + 43, 142, Pad::X, crate::i18n::SORT, true);
+            self.hint(722 + dx, bar + 43, 124, Pad::R, crate::i18n::NEXT, true);
         }
         let header = if narrow { 71 } else { 53 };
         self.panel(

@@ -395,21 +395,25 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
         && view.page == Page::List
         && (crate::shop::APPRAISE..=139).contains(&view.mode)
     {
-        let x = if y < 93. {
+        let within = y - crate::shop::bar_top(view.mode) as f32;
+        let in_bar = (3.0..68.0).contains(&within);
+        let x = if in_bar {
             x - crate::shop::shift(view.mode) as f32
         } else {
             x
         };
         if crate::shop::choosing(view.mode) {
             return match (x, y) {
-                (465.0..540.0, 27.0..92.0) if !view.confirming => Some(Intent::Shortcut(Pad::DOWN)),
-                (774.0..846.0, 27.0..92.0) if !view.confirming => Some(Intent::Shortcut(Pad::UP)),
+                (465.0..540.0, _) if in_bar && !view.confirming => {
+                    Some(Intent::Shortcut(Pad::DOWN))
+                }
+                (774.0..846.0, _) if in_bar && !view.confirming => Some(Intent::Shortcut(Pad::UP)),
                 (860.0..1050.0, 635.0..707.0) => Some(Intent::Back),
                 (1050.0..1250.0, 635.0..707.0) => Some(Intent::Confirm),
                 _ => None,
             };
         }
-        if view.mode != crate::shop::APPRAISE && (27.0..92.0).contains(&y) {
+        if view.mode != crate::shop::APPRAISE && in_bar {
             match x {
                 465.0..580.0 => return Some(Intent::Shortcut(Pad::L)),
                 580.0..722.0 => return Some(Intent::Shortcut(Pad::X)),
@@ -1665,6 +1669,28 @@ mod tests {
         assert!(matches!(
             hit_test(v, (897., 622.)),
             Some(Intent::Shortcut(Pad::Y))
+        ));
+    }
+    #[test]
+    fn shop_shortcuts_stay_clear_of_the_guest_heading() {
+        let v = View {
+            page: Page::List,
+            mode: crate::shop::BUY + 8,
+            ready: true,
+            ..Default::default()
+        };
+        assert!(hit_test(v, (445., 42.)).is_none());
+        assert!(matches!(
+            hit_test(v, (445., 109.)),
+            Some(Intent::Shortcut(Pad::L))
+        ));
+        let v = View {
+            mode: crate::shop::BUY,
+            ..v
+        };
+        assert!(matches!(
+            hit_test(v, (506., 42.)),
+            Some(Intent::Shortcut(Pad::L))
         ));
     }
     #[test]

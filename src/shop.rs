@@ -20,6 +20,15 @@ pub fn shift(mode: u8) -> i32 {
         -85
     }
 }
+// On the wide item list, leave the entire top strip for the guest
+// shop name. The fitting room needs the strip above its taller list.
+pub fn bar_top(mode: u8) -> i32 {
+    if fitting(mode) {
+        24
+    } else {
+        54
+    }
+}
 pub fn fitting(mode: u8) -> bool {
     (BUY..BUY + 7).contains(&mode) || (NUMBER..NUMBER + 7).contains(&mode)
 }
