@@ -67,7 +67,10 @@ pub fn load(path: impl AsRef<std::path::Path>, mut config: Config) -> Result<Sys
         // A profile was already validated by the frontend. Do not fall back to
         // unrelated legacy overrides if layering the selected profile fails.
         let dir = crate::mods::dir(root, title.program_id());
-        if dir.is_dir() {
+        if let Some(donor) = config.donor.take() {
+            let fs = title.romfs.as_ref().ok_or(zakuro_fs::FsError::BadRomFs("missing base"))?;
+            title.layered = zakuro_fs::layered::Layered::with_donor(fs,title.image().data(),&dir,Some(&donor))?.map(std::sync::Arc::new);
+        } else if dir.is_dir() {
             title.lay_mods(&dir)?;
         }
     } else {

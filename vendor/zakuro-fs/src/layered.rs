@@ -26,7 +26,15 @@ impl Changes {
 }
 
 /// where some of the layered image's bytes come from
+/// Validated, immutable file ranges from a second image. Never executable.
+#[derive(Clone, Debug)]
+pub struct Donor {
+    pub image: std::sync::Arc<crate::RomImage>,
+    pub files: std::collections::BTreeMap<String, (u64,u64)>,
+}
+
 enum Source {
+    Donor(std::sync::Arc<crate::RomImage>, u64),
     /// the ROM image, from this offset
     Image(u64),
     /// a file of the mod's
@@ -61,6 +69,10 @@ impl std::fmt::Debug for Layered {
 impl Layered {
     /// romfs, a RomFS in image, w/ the mod in dir over it, None when the mod changes nothing in it
     pub fn new(romfs: &RomFs, image: &[u8], dir: &Path) -> Result<Option<Layered>, FsError> {
+        Self::with_donor(romfs,image,dir,None)
+    }
+
+    pub fn with_donor(romfs: &RomFs, image: &[u8], dir: &Path, donor: Option<&Donor>) -> Result<Option<Layered>, FsError> {
         let mut tree = Tree::read(romfs)?;
         let content = tree.content();
         let mut changes = Changes::default();
@@ -88,6 +100,29 @@ impl Layered {
                 leaf.modded = Some(Source::Host(path));
                 changes.patched += 1;
             }
+        }
+        if let Some(donor) = donor {
+            let mut replaced = 0;
+            let mut pending = vec![(content, String::new())];
+            while let Some((index,path)) = pending.pop() {
+                let dir = &tree.dirs[index];
+                for &child in &dir.children {
+                    pending.push((child,join(&path,&tree.dirs[child].name)));
+                }
+                for &i in &dir.files {
+                    let leaf = &mut tree.leaves[i];
+                    let Some(&(start,len)) = donor.files.get(&join(&path,&leaf.name)) else {continue};
+                    if leaf.modded.is_some() || leaf.game.is_none() || len==0 ||
+                        start.checked_add(len).is_none_or(|end| end>donor.image.len() as u64) {
+                        return Err(FsError::BadRomFs("conflicting or invalid donor extent"));
+                    }
+                    leaf.modded = Some(Source::Donor(donor.image.clone(),start));
+                    leaf.size=len;
+                    replaced+=1;
+                }
+            }
+            if replaced!=donor.files.len() {return Err(FsError::BadRomFs("missing donor target"));}
+            changes.replaced+=replaced;
         }
         if !changes.any() {
             return Ok(None);
@@ -131,6 +166,10 @@ impl Layered {
             let dest = &mut out[(from - offset) as usize..(to - offset) as usize];
             let within = from - piece.start;
             match &piece.source {
+                Source::Donor(rom,at) => {
+                    let start = (at + within) as usize;
+                    dest.copy_from_slice(&rom.data()[start..start + dest.len()]);
+                }
                 Source::Image(at) => {
                     let start = (at + within) as usize;
                     if let Some(bytes) = image.get(start..start + dest.len()) {
@@ -174,6 +213,7 @@ impl Layered {
         let mut bytes = vec![0; size as usize];
         match &piece.source {
             Source::Image(_) => return None,
+            Source::Donor(rom,at) => bytes.copy_from_slice(&rom.data()[*at as usize..(*at+size) as usize]),
             Source::Memory(data) => bytes.copy_from_slice(data),
             Source::Host(path) => read_host(path, 0, &mut bytes),
         }
@@ -324,6 +364,7 @@ impl Tree {
     fn data(&self, leaf: usize, (romfs, image): (&RomFs, &[u8])) -> Result<Vec<u8>, FsError> {
         let leaf = &self.leaves[leaf];
         match (&leaf.modded, leaf.game) {
+            (Some(Source::Donor(rom,at)), _) => Ok(rom.data()[*at as usize..(*at+leaf.size) as usize].to_vec()),
             (Some(Source::Host(path)), _) => Ok(std::fs::read(path)?),
             (Some(Source::Memory(data)), _) => Ok(data.clone()),
             (_, Some(at)) => {
@@ -454,6 +495,34 @@ mod tests {
         let entry = romfs.lookup(path).ok()?;
         let start = romfs.file_data_offset(&entry) as usize;
         Some(image[start..start + entry.data_size as usize].to_vec())
+    }
+
+    #[test]
+    fn donor_ranges_are_bounded_and_conflicts_fail_closed() {
+        let image = game(&[("snd/a", b"abc"), ("b", b"xyz")]);
+        let romfs = RomFs::parse_level3(&image, 0).unwrap();
+        let dir = folder("donor");
+        put(&dir, "source", b"123456789");
+        let mut donor = Donor {
+            image: std::sync::Arc::new(crate::RomImage::open(dir.join("source")).unwrap()),
+            files: [("snd/a".into(), (2, 5))].into(),
+        };
+        let load = |d: &Donor| Layered::with_donor(&romfs, &image, &dir, Some(d));
+        let layered = load(&donor).unwrap().unwrap();
+        let all = whole(&layered, &image);
+        assert_eq!(file(&all, "snd/a").unwrap(), b"34567");
+        assert_eq!(file(&all, "b").unwrap(), b"xyz");
+        assert_eq!(layered.modded_files(|_| true)[0].1, b"34567");
+        for (i, chunk) in all.chunks(7).enumerate() {
+            let mut small = [0; 7];
+            let count = layered.read(&image, (i * 7) as u64, &mut small);
+            assert_eq!(&small[..count], chunk);
+        }
+        donor.files.insert("snd/a".into(), (7, 5));
+        assert!(load(&donor).is_err());
+        donor.files.insert("snd/a".into(), (2, 5));
+        put(&dir, "romfs/snd/a", b"mod");
+        assert!(load(&donor).is_err());
     }
 
     #[test]

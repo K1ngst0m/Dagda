@@ -142,7 +142,7 @@ impl RomFs {
     pub fn subdirs(&self, dir: &DirEntry) -> Vec<(u32, DirEntry)> {
         let mut out = Vec::new();
         let mut cursor = dir.first_child;
-        while cursor != INVALID {
+        while cursor != INVALID && out.len() < 65536 {
             match self.dir_at(cursor) {
                 Ok(e) => {
                     let next = e.next_sibling;
@@ -158,7 +158,7 @@ impl RomFs {
     pub fn files(&self, dir: &DirEntry) -> Vec<(u32, FileEntry)> {
         let mut out = Vec::new();
         let mut cursor = dir.first_file;
-        while cursor != INVALID {
+        while cursor != INVALID && out.len() < 65536 {
             match self.file_at(cursor) {
                 Ok(e) => {
                     let next = e.next_sibling;

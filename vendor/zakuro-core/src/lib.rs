@@ -51,6 +51,7 @@ pub struct Config {
     /// where saves and dumped system files live, the cwd when none
     pub data_dir: Option<std::path::PathBuf>,
     /// A resolved mod profile can live separately from the persistent save directory.
+    pub donor: Option<std::sync::Arc<zakuro_fs::layered::Donor>>,
     pub mod_data_dir: Option<std::path::PathBuf>,
     /// draw on the host GPU thru Vulkan when there's one that can
     pub hardware_renderer: bool,
@@ -95,6 +96,7 @@ impl Default for Config {
             linked: None,
             find_recompiled: false,
             data_dir: None,
+            donor: None,
             mod_data_dir: None,
             hardware_renderer: false,
             texture_packs: true,
