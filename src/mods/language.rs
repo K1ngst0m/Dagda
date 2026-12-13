@@ -75,7 +75,8 @@ pub(super) fn validate(path: &str, old: &[u8], new: &[u8]) -> Result<()> {
         "tbl" => old.len() == new.len(),
         "cmp" | "stex" => japanese::compatible_texture(old, new),
         "bcfnt" => {
-            new.len() >= 84
+            old.len() >= 84
+                && new.len() >= 84
                 && new.starts_with(b"CFNT")
                 && new[35] == old[35]
                 && crate::game::word(new, 12) as usize == new.len()

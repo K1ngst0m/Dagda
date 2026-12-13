@@ -126,7 +126,7 @@ pub fn place(m: &Memory, kind: u16, sub: u16) -> String {
     }
     names.retain(|n| !n.is_empty());
     if names.is_empty() {
-        format!("{} {kind:03} / {sub:02}", crate::i18n::AREA)
+        crate::i18n::area(kind, sub)
     } else {
         names.join(" ")
     }

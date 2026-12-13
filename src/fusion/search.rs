@@ -217,7 +217,7 @@ pub(super) fn read(m: &Memory, ptr: u32, state: u32) -> Option<List> {
                 ..Default::default()
             });
         }
-        format!("{}    Lv. {}", crate::i18n::FUSION_SEARCH, limit(m)?)
+        crate::i18n::fusion_search(limit(m)?)
     };
     Some(List {
         mode: if drop { OPTIONS } else { SEARCH },

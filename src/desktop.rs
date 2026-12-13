@@ -877,7 +877,9 @@ fn desktop_options_round_trip() -> crate::Result<()> {
         return Ok(());
     };
     let data = tempfile::tempdir()?;
-    let mut host = Desktop::open(&Default::default(), data.path(), true)?;
+    let mut prefs = crate::preferences::Preferences::default();
+    prefs.ui_locale = std::env::var("SMT4A_TEST_LOCALE").unwrap_or_else(|_| "en".into());
+    let mut host = Desktop::open(&prefs, data.path(), true)?;
     let title = zakuro_fs::Title::load(std::path::Path::new(&path))?;
     let mut ui = crate::ui::Ui::new(
         data.path(),
@@ -885,9 +887,36 @@ fn desktop_options_round_trip() -> crate::Result<()> {
         &Default::default(),
         false,
         &Default::default(),
-        &std::env::var("SMT4A_TEST_LOCALE").unwrap_or_else(|_| "en".into()),
+        &prefs.ui_locale,
     )?;
     let memory = zakuro_core::memory::Memory::new(false, 0x4000);
+    if let Some(out) = std::env::var_os("SMT4A_TEST_CAPTURES") {
+        use crate::preferences::{Direction::*, Page};
+        let mut m = Menu::new(prefs.clone(), data.path().to_owned());
+        m.toggle();
+        m.action(Up);
+        m.action(Accept);
+        assert_eq!(m.page, Page::Languages);
+        ui.options(&m, &memory);
+        let root = std::path::Path::new(&out);
+        ui.canvas.save_png(root.join("languages.png"))?;
+        m.action(Back);
+        if let Some(seed) = std::env::var_os("SMT4A_TEST_G2_USER") {
+            let name = crate::saves::slot_file(0);
+            let dest = data.path().join("user").join(&name);
+            std::fs::create_dir_all(dest.parent().unwrap())?;
+            std::fs::copy(std::path::Path::new(&seed).join(&name), dest)?;
+            crate::saves::backup(data.path())?;
+            m.row = 10;
+            m.action(Accept);
+            m.action(Down);
+            m.action(Accept);
+            assert_eq!(m.page, Page::Restore);
+            ui.options(&m, &memory);
+            ui.canvas.save_png(root.join("preview.png"))?;
+        }
+        ui.invalidate();
+    }
     let queue = host._sdl.event()?;
     let creator = host.canvas.texture_creator();
     let mut surface = None;

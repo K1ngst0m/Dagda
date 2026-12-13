@@ -151,11 +151,15 @@ impl Active {
     }
     fn load_inner(options: &Options, trial: Option<&Selection>) -> Result<Self> {
         let mut font_installed = false;
+        let mut matched_locale = matches!(options.prefs.text_locale.as_str(), "en" | "ja");
+        let mut language_files = 0usize;
+        let mut language_size = 0u64;
         let mut result = Self::default();
         let default = options.data.join("profile.toml");
         let path = options.profile.as_ref().unwrap_or(&default);
         let localized = donor::enabled(&options.prefs);
         if !localized
+            && matched_locale
             && !options.safe_mode
             && trial.is_none()
             && options.profile.is_none()
@@ -170,7 +174,8 @@ impl Active {
             println!("Ignoring all content overrides");
             return Ok(result);
         }
-        let built_in = localized && options.profile.is_none() && !path.exists();
+        let built_in =
+            (localized || !matched_locale) && options.profile.is_none() && !path.exists();
         let profile = if built_in {
             "packages = []".to_owned()
         } else {
@@ -233,6 +238,9 @@ impl Active {
             {
                 return Err("Invalid package identifier".into());
             }
+            if !root.join(id).symlink_metadata().is_ok_and(|m| m.is_dir()) {
+                return Err(format!("Cannot open package {id} (expected a local directory)").into());
+            }
             let dir = root
                 .join(id)
                 .canonicalize()
@@ -265,6 +273,7 @@ impl Active {
             }
             digest.update(Sha256::digest(&manifest));
             if let Some(spec) = &m.language {
+                matched_locale = true;
                 for (target, source) in language::collect(&dir, spec)? {
                     let name = target.to_ascii_lowercase();
                     if translated.contains(&name) {
@@ -272,6 +281,12 @@ impl Active {
                     }
                     claim(&mut owners, format!("romfs/{name}"), &m)?;
                     let bytes = local(&dir, &source)?;
+                    language_files += 1;
+                    language_size += bytes.len() as u64;
+                    if language_files > 32768 || language_size > 512 << 20 || bytes.len() > 32 << 20
+                    {
+                        return Err("Language package exceeds the launch budget".into());
+                    }
                     language::validate(&target, original(&title, &target)?, &bytes)?;
                     content.insert(target, bytes);
                 }
@@ -373,6 +388,9 @@ impl Active {
             println!("package={} version={}", m.id, m.version);
             active.insert(id.clone());
         }
+        if !matched_locale && !font_installed && translated.is_empty() {
+            return Err("Install a matching text package or select English.".into());
+        }
         if let Some(patch) = patches.finish() {
             let base = original_code.as_ref().unwrap();
             let changed = zakuro_fs::patch::ips(&patch, base)?;
@@ -412,12 +430,25 @@ impl Active {
         println!("mod_profile={hash}");
         if !options.verify && trial.is_none() {
             fs::create_dir_all(&options.data)?;
-            let receipt =
-                serde_json::json!({"sha256":hash,"packages":plan.packages,"owners":owners});
-            fs::write(
-                options.data.join("loaded-mods.json"),
-                serde_json::to_vec_pretty(&receipt)?,
-            )?;
+            let receipt = serde_json::json!({
+                "sha256":hash,
+                "packages":plan.packages.iter().filter(|id|active.contains(*id)).collect::<Vec<_>>(),
+                "owners":owners,
+                "language":{
+                    "voice":options.prefs.voice_locale,
+                    "movies":options.prefs.movie_policy,
+                    "text":options.prefs.text_locale,
+                    "ui":options.prefs.ui_locale,
+                    "mirror_files":language_files,
+                    "mirror_bytes":language_size,
+                    "converted":owners.values().filter(|v|*v=="@ja").count(),
+                    "donor_files":result.donor.as_ref().map_or(0,|d|d.files.len())
+                }
+            });
+            let out = tempfile::NamedTempFile::new_in(&options.data)?;
+            serde_json::to_writer_pretty(out.as_file(), &receipt)?;
+            out.as_file().sync_all()?;
+            out.persist(options.data.join("loaded-mods.json"))?;
         }
         Ok(result)
     }

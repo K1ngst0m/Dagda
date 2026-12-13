@@ -59,7 +59,7 @@ impl Ui {
             let error = m.mods.failure().unwrap_or_default();
             let lines = error
                 .lines()
-                .map(|s| crate::i18n::binding(s).to_owned())
+                .map(|s| crate::i18n::error_line(s))
                 .collect::<Vec<_>>();
             for (i, text) in self.wrap(&lines, 22., true, w - 48, 3).iter().enumerate() {
                 self.label(

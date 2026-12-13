@@ -127,7 +127,7 @@ pub fn skill_name(m: &Memory, id: u16) -> String {
         .map(|bytes| text(&m.text_codec, &bytes[(p & 3) as usize..]))
         .unwrap_or_default();
     if s.is_empty() {
-        format!("{} {id}", crate::i18n::SKILL)
+        crate::i18n::skill(id)
     } else {
         s
     }

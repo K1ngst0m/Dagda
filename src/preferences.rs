@@ -383,7 +383,10 @@ impl Menu {
                 (crate::i18n::RESTART_GAME.into(), String::new()),
                 (crate::i18n::SAVE_BACKUPS.into(), String::new()),
                 (crate::i18n::QUIT_GAME.into(), String::new()),
-                (crate::i18n::LANGUAGES.into(), p.ui_locale.clone()),
+                (
+                    crate::i18n::LANGUAGES.into(),
+                    crate::i18n::language(&p.ui_locale),
+                ),
             ],
             Page::Languages => vec![
                 (
@@ -395,15 +398,21 @@ impl Menu {
                         .map(|s| s.to_string_lossy().into_owned())
                         .unwrap_or_else(|| crate::i18n::CHOOSE_FILE.into()),
                 ),
-                (crate::i18n::VOICE.into(), self.staged.voice_locale.clone()),
-                (crate::i18n::MOVIES.into(), self.staged.movie_policy.clone()),
+                (
+                    crate::i18n::VOICE.into(),
+                    crate::i18n::language(&self.staged.voice_locale),
+                ),
+                (
+                    crate::i18n::MOVIES.into(),
+                    crate::i18n::language(&self.staged.movie_policy),
+                ),
                 (
                     crate::i18n::GAME_TEXT.into(),
-                    self.staged.text_locale.clone(),
+                    crate::i18n::language(&self.staged.text_locale),
                 ),
                 (
                     crate::i18n::PC_INTERFACE.into(),
-                    self.staged.ui_locale.clone(),
+                    crate::i18n::language(&self.staged.ui_locale),
                 ),
                 (crate::i18n::APPLY_AND_RESTART.into(), String::new()),
             ],

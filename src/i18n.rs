@@ -78,6 +78,26 @@ impl Catalog {
 
 catalog! {
     FUSION_LIMIT => "Fusion limit", "合体上限", "合体等级上限";
+    FOLLOW_VOICE => "Match voice", "ボイスに合わせる", "跟随语音";
+    LANGUAGE_EN => "English", "英語", "英语";
+    LANGUAGE_JA => "Japanese", "日本語", "日语";
+    LANGUAGE_ZH_HANS => "Simplified Chinese", "簡体字中国語", "简体中文";
+    LANGUAGE_KO => "Korean", "韓国語", "韩语";
+    LANGUAGE_DE => "German", "ドイツ語", "德语";
+    LANGUAGE_FR => "French", "フランス語", "法语";
+    LANGUAGE_ES => "Spanish", "スペイン語", "西班牙语";
+    LANGUAGE_IT => "Italian", "イタリア語", "意大利语";
+    PACKAGE_REQUIRED => "Install a matching text package or select English.", "対応する言語パックを導入するか英語を選択してください。", "请安装对应语言包或选择英语。";
+    DONOR_READ => "Cannot read Japanese donor", "日本版ファイルを読み込めません", "无法读取日版游戏文件";
+    DONOR_WRONG_SLOT => "Use the Japanese game with --jp-donor and the USA v2 game with --game", "日本版は --jp-donor、美版 v2 は --game で指定してください。", "请用 --jp-donor 指定日版，用 --game 指定美版 v2。";
+    KEY_ESCAPE => "Escape", "Esc", "Esc";
+    KEY_TAB => "Tab", "Tab", "Tab";
+    KEY_BACKSPACE => "Backspace", "後退キー", "退格";
+    KEY_DELETE => "Delete", "削除", "删除";
+    KEY_LSHIFT => "Left Shift", "左 Shift", "左 Shift";
+    KEY_RSHIFT => "Right Shift", "右 Shift", "右 Shift";
+    KEY_LCTRL => "Left Ctrl", "左 Ctrl", "左 Ctrl";
+    KEY_RCTRL => "Right Ctrl", "右 Ctrl", "右 Ctrl";
     CHANGED_SKILL => "Changed skill", "変化後のスキル", "变化后的技能";
     SAFE_MODE => "Unavailable in safe mode", "セーフモードでは使用できません", "安全模式下不可用";
     ANALYZE => "ANALYZE", "分析", "分析";
@@ -411,18 +431,66 @@ catalog! {
 mod tests {
     use super::*;
     #[test]
-    fn locale_fallback_preserves_guest_names_and_old_overrides(){
-        for (locale,value) in [("zh-Hans","返回"),("zh","返回"),("ja-JP","戻る"),("de","Back")]{
-            let catalog=Catalog::new(locale,Default::default());
-            assert_eq!(catalog.get(BACK),value);
-            assert_eq!(catalog.get("Back"),"Back");
-            assert_eq!(catalog.get(&format!("{BACK} 3")),format!("{value} 3"));
-            assert_eq!(catalog.values.len(),MESSAGES.len());
+    fn locale_fallback_preserves_guest_names_and_old_overrides() {
+        for (locale, value) in [
+            ("zh-Hans", "返回"),
+            ("zh", "返回"),
+            ("ja-JP", "戻る"),
+            ("de", "Back"),
+        ] {
+            let catalog = Catalog::new(locale, Default::default());
+            assert_eq!(catalog.get(BACK), value);
+            assert_eq!(catalog.get("Back"), "Back");
+            assert_eq!(catalog.get(&format!("{BACK} 3")), format!("{value} 3"));
+            assert_eq!(catalog.values.len(), MESSAGES.len());
             for m in MESSAGES {
-                assert!(!m.en.is_empty()&&!m.ja.is_empty()&&!m.zh.is_empty());
+                assert!(!m.en.is_empty() && !m.ja.is_empty() && !m.zh.is_empty());
             }
         }
-        let old=Catalog::new("ja",HashMap::from([("Load Game".into(),"Continue".into())]));
-        assert_eq!(old.get(LOAD_GAME),"Continue");
+        let old = Catalog::new(
+            "ja",
+            HashMap::from([("Load Game".into(), "Continue".into())]),
+        );
+        assert_eq!(old.get(LOAD_GAME), "Continue");
     }
+}
+
+pub fn language(code: &str) -> String {
+    match code {
+        "auto" => FOLLOW_VOICE,
+        "en" => LANGUAGE_EN,
+        "ja" => LANGUAGE_JA,
+        "zh-Hans" => LANGUAGE_ZH_HANS,
+        "ko" => LANGUAGE_KO,
+        "fr" => LANGUAGE_FR,
+        "de" => LANGUAGE_DE,
+        "it" => LANGUAGE_IT,
+        "es" => LANGUAGE_ES,
+        _ => code,
+    }
+    .to_owned()
+}
+
+pub fn error_line(line: &str) -> String {
+    if let Some((head, reason)) = line.split_once(": ") {
+        format!("{}  {reason}", binding(head))
+    } else {
+        binding(line).to_owned()
+    }
+}
+
+pub fn area(kind: u16, sub: u16) -> String {
+    format!("{AREA} {kind:03} / {sub:02}")
+}
+pub fn skill(id: u16) -> String {
+    format!("{SKILL} {id}")
+}
+pub fn power(amount: u16, quantity: u16) -> String {
+    format!("{PWR} {amount}    ×{quantity}")
+}
+pub fn app_points(points: u32) -> String {
+    format!("{HUNTER_APPS}    {points} AP")
+}
+pub fn fusion_search(level: u16) -> String {
+    format!("{FUSION_SEARCH}    Lv. {level}")
 }

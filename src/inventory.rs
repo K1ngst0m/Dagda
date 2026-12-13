@@ -116,7 +116,7 @@ pub fn item(m: &Memory, id: u16) -> Option<Entry> {
     let icon = category_icon(kind, &r);
     let detail = if (2..=8).contains(&kind) {
         if matches!(kind, 2 | 3 | 8) {
-            format!("{} {}    ×{}", crate::i18n::PWR, half(&r, 36), qty)
+            crate::i18n::power(half(&r, 36), qty)
         } else {
             format!(
                 "HP {}  MP {}  ×{}",

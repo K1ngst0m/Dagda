@@ -173,7 +173,7 @@ pub fn apps(m: &Memory) -> Option<List> {
         }
     }
     Some(List {
-        heading: format!("{}    {points} AP", crate::i18n::HUNTER_APPS),
+        heading: crate::i18n::app_points(points),
         mode: APP,
         entries,
         row: row as u8,

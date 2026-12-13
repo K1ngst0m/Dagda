@@ -210,7 +210,12 @@ impl Options {
         }
         let mut remember_game = false;
         let game = if let Some(path) = game {
-            engine::verify(&path)?;
+            engine::verify(&path).map_err(|err| {
+                let catalog = i18n::Catalog::new(&prefs.ui_locale, Default::default());
+                catalog
+                    .get(&i18n::error_line(&err.to_string()))
+                    .into_owned()
+            })?;
             path
         } else if headless || verify || replay.is_some() || console {
             return Err(HELP.into());
@@ -220,7 +225,12 @@ impl Options {
             let Some(path) = preferences::select_game()? else {
                 std::process::exit(0)
             };
-            engine::verify(&path)?;
+            engine::verify(&path).map_err(|err| {
+                let catalog = i18n::Catalog::new(&prefs.ui_locale, Default::default());
+                catalog
+                    .get(&i18n::error_line(&err.to_string()))
+                    .into_owned()
+            })?;
             remember_game = !safe_mode;
             path
         };
