@@ -1808,7 +1808,7 @@ fn packed_movie_math_preserves_flags_and_aliases() {
     use asm::*;
     let mut b = CodeBuilder::new();
     let mut entries = Vec::new();
-    for mode in [2, 5, 6, 7] {
+    for mode in [1, 2, 5, 6, 7] {
         for op in [0, 3, 4, 7] {
             entries.push((b.addr(), Source::Entry));
             b.emit_arm(media_parallel(AL, mode, op, 0, 0, 1));
@@ -1820,6 +1820,8 @@ fn packed_movie_math_preserves_flags_and_aliases() {
     for &(entry, _) in &entries {
         for (x, y) in [
             (0x00ff_7f80, 0x0101_01ff),
+            (0x807f_8000, 0x7f80_7fff),
+            (0x7f80_7fff, 0x807f_8000),
             (0x8000_7fff, 0xffff_0001),
             (0xffff_0000, 0x00ff_ff00),
             (0xffff_ffff, 0xffff_ffff),
@@ -1845,9 +1847,9 @@ fn packed_movie_select_chains_respect_conditions_and_entry_points() {
     let mut b = CodeBuilder::new();
     let mut entries = Vec::new();
     for condition in [AL, EQ] {
-        for op in [0, 3, 4, 7] {
+        for (mode, op) in [(5, 0), (5, 3), (5, 4), (5, 7), (1, 3), (1, 7)] {
             entries.push((b.addr(), Source::Entry));
-            b.emit_arm(media_parallel(condition, 5, op, 0, 0, 1));
+            b.emit_arm(media_parallel(condition, mode, op, 0, u32::from(mode == 1), 1));
             b.emit_arm(sel(AL, 2, 5, 5));
             b.emit_arm(sel(AL, 3, 12, 12));
             b.emit_arm(sel(AL, 1, 6, 6));

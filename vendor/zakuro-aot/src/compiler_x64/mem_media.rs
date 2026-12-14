@@ -750,22 +750,32 @@ impl FnEmitter<'_> {
             self.store_gpr(rd, RAX);
             return true;
         }
-        if op1 == 5 && matches!(op2, 0 | 3 | 4 | 7) {
+        let signed_sub = op1 == 1 && matches!(op2, 3 | 7);
+        if signed_sub || (op1 == 5 && matches!(op2, 0 | 3 | 4 | 7)) {
             let bytes = op2 >= 4;
             let subtract = op2 & 3 == 3;
             self.load_gpr(RAX, rn, a + 8);
             self.load_gpr(RCX, rm, a + 8);
             self.buf.movd_xmm_r32(0, RAX);
             self.buf.movd_xmm_r32(1, RCX);
-            self.buf.movd_xmm_r32(2, RAX);
-            // A lane wraps exactly when its saturated and wrapping results
-            // differ. GE is carry for addition, no borrow for subtraction.
             let word = u8::from(!bytes);
-            self.buf.packed_rr(if subtract { 0xf8 } else { 0xfc } + word, 0, 1);
-            self.buf.packed_rr(if subtract { 0xd8 } else { 0xdc } + word, 2, 1);
-            self.buf.packed_rr(0x74 + word, 2, 0); // pcmpeq[bw] repeats each halfword flag twice
-            self.buf.packed_rr(0xd7, RCX, 2); // pmovmskb
-            if !subtract {
+            let invert = signed_sub || !subtract;
+            if signed_sub {
+                // SSUB8/16 set GE from the untruncated difference. Compare
+                // b > a before wrapping, even when the result aliases b.
+                self.buf.movd_xmm_r32(2, RCX);
+                self.buf.packed_rr(0x64 + word, 2, 0); // pcmpgt[bw]
+                self.buf.packed_rr(0xf8 + word, 0, 1);
+            } else {
+                // A lane wraps when saturated and wrapping results differ.
+                // GE is carry for addition, no borrow for subtraction.
+                self.buf.movd_xmm_r32(2, RAX);
+                self.buf.packed_rr(if subtract { 0xf8 } else { 0xfc } + word, 0, 1);
+                self.buf.packed_rr(if subtract { 0xd8 } else { 0xdc } + word, 2, 1);
+                self.buf.packed_rr(0x74 + word, 2, 0);
+            }
+            self.buf.packed_rr(0xd7, RCX, 2); // pmovmskb repeats each halfword flag twice
+            if invert {
                 self.buf.alu_r32_imm32(AluOp::Xor, RCX, 15);
             }
             self.buf.alu_r32_imm32(AluOp::And, RCX, 15);
@@ -773,7 +783,7 @@ impl FnEmitter<'_> {
             self.buf.movd_r32_xmm(RAX, 0);
             self.store_gpr(rd, RAX);
             if op >> 28 == 0xe {
-                self.sel_mask = Some((self.buf.pos(), SelectMask::Packed { invert: !subtract }));
+                self.sel_mask = Some((self.buf.pos(), SelectMask::Packed { invert }));
             }
             return true;
         }
