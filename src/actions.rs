@@ -59,6 +59,21 @@ const COMMANDS: [(usize, u32, Pad, &str); 16] = [
 ];
 pub const CONFIRM: u16 = 1 << 9;
 pub const NEXT: u16 = 1 << 13;
+
+// Recarm can leave the entire stock toolbar in the help controller
+// until the next actor. None of its buttons is live during the cast.
+pub fn combat_shortcuts(view: View, mask: u16) -> u16 {
+    const STOCK: u16 = 0x3f0; // Skill, Back, Equip, Zoom, Sort, OK
+    if view.page == Page::Battle
+        && matches!(view.mode, 20 | 28..=32)
+        && view.count == 0
+        && mask == STOCK
+    {
+        return 0;
+    }
+    mask
+}
+
 // In the inventory the shoulder captions describe the *destination*
 // tab. The controller clears them while a sort dialog owns focus.
 pub fn gear_actions(m: &Memory) -> Option<u16> {
@@ -386,6 +401,33 @@ pub fn actions(v: View) -> impl Iterator<Item = (i32, i32, Pad, &'static str)> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn retiring_the_stock_toolbar_clears_cast_clicks_but_keeps_auto_and_dialogue() {
+        use super::*;
+        use crate::controls::hit_test;
+        let mut v = View {
+            page: Page::Units,
+            mode: 26,
+            count: 12,
+            ready: true,
+            ..Default::default()
+        };
+        assert_eq!(combat_shortcuts(v, 0x3f0), 0x3f0);
+        v.page = Page::Battle;
+        v.count = 0;
+        for mode in [20, 28, 29, 30, 31, 32] {
+            v.mode = mode;
+            v.shortcuts = combat_shortcuts(v, 0x3f0);
+            assert_eq!(actions(v).count(), 0);
+            for x in [60., 210., 360., 510., 660., 810., 1150.] {
+                assert!(hit_test(v, (x, 670.)).is_none());
+            }
+            assert_eq!(combat_shortcuts(v, 1), 1);
+            assert_eq!(combat_shortcuts(v, 0x227), 0x227);
+            assert_eq!(combat_shortcuts(v, NEXT), NEXT);
+        }
+    }
+
     #[test]
     fn horde_greeting_moves_the_party_and_clicks_below_the_bubbles() {
         use crate::controls::{hit_test, Intent};

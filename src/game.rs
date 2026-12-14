@@ -540,7 +540,8 @@ impl Game {
         }
         if matches!(next.page, Page::Units | Page::Battle) {
             if next.mode < crate::fusion::FIRST {
-                next.shortcuts = crate::actions::read(mem).unwrap_or_default();
+                let mask = crate::actions::read(mem).unwrap_or_default();
+                next.shortcuts = crate::actions::combat_shortcuts(next, mask);
                 if next.page == Page::Battle
                     && next.shortcuts != 0
                     && self.battle.as_ref().is_some_and(|b| b.visible())
