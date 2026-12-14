@@ -392,11 +392,32 @@ fn combination_selection_includes_scroll_and_allows_direct_fusion() {
     assert_eq!(combination_row(10, 1, u32::MAX), None);
 }
 
+// When an accident rewrites the recipe, the unit prepared before the
+// ceremony still contains the original species. The lower screen reports
+// the error and leaves the reveal of the new demon to the upper screen.
+fn fusion_accident(preview: u16, result: u16) -> bool {
+    (1..=0x500).contains(&preview) && preview != result
+}
+
+#[test]
+fn fusion_accidents_require_a_valid_different_preview() {
+    assert!(fusion_accident(204, 382));
+    assert!(!fusion_accident(204, 204));
+    assert!(!fusion_accident(0, 382));
+    assert!(!fusion_accident(u16::MAX, 382));
+}
+
 fn ceremony(m: &Memory, ptr: u32) -> Option<List> {
     let result = m.plain_read32(ptr + 0x67c8)? as u16;
     if !(1..=0x500).contains(&result) {
         return None;
     }
+    let preview = (m.plain_read32(ptr + 0x66fc)? >> 16) as u16;
+    let heading = if fusion_accident(preview, result) {
+        crate::i18n::FUSION_ERROR.into()
+    } else {
+        demon_name(m, result)?
+    };
     let grid = words::<12>(m, ptr + 0x67e8)?;
     let selected = combination_row(word(&grid, 0), word(&grid, 4), word(&grid, 8))
         .and_then(|row| combination_index(m, ptr, row));
@@ -423,7 +444,7 @@ fn ceremony(m: &Memory, ptr: u32) -> Option<List> {
         .collect();
     Some(List {
         mode: CEREMONY,
-        heading: demon_name(m, result)?,
+        heading,
         entries,
         ready: crate::dialogue::read(m) == Some(crate::dialogue::SKIP),
         ..Default::default()

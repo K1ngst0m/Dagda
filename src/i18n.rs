@@ -256,6 +256,7 @@ catalog! {
     MACCA => "Macca", "マッカ", "魔币";
     FUSE => "Fuse", "合体", "合体";
     FUSION => "Fusion", "合体", "合体";
+    FUSION_ERROR => "Fusion Error", "合体事故", "合体事故";
     FUSION_SEARCH => "Fusion search", "検索合体", "搜索合体";
     FUSION_SKILLS => "Fusion skills", "合体スキル", "合体技能";
     GAME_TEXT => "Game text", "ゲーム内テキスト", "游戏文本";

@@ -1186,6 +1186,16 @@ impl Ui {
                 if let Some(summary) = &game.results {
                     self.results(summary, game.view, hover)
                 } else {
+                    // Mido takes over the buttons while the accident panel
+                    // remains visible. Never carry Skip into his dialogue.
+                    if let Some(list) = game.list.as_ref().filter(|l| {
+                        game.view.page == Page::Dialogue
+                            && l.mode == crate::fusion::CEREMONY
+                            && !l.ready
+                            && l.heading == crate::i18n::FUSION_ERROR
+                    }) {
+                        self.fusion_ceremony(list);
+                    }
                     if game.dds_message {
                         self.panel(236, 603, 808, 62);
                         self.center(

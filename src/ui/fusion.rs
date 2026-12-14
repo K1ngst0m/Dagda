@@ -53,13 +53,24 @@ impl Ui {
         let n = list.entries.len() as i32;
         let w = (n.min(4) * 180).max(360);
         self.panel(28, 22, w + 22, 61 + 57 * ((n + 3) / 4));
-        self.label(48, 59, 26., AQUA, true, crate::i18n::FUSION, 104);
-        self.label(159, 59, 29., LIGHT, true, &list.heading, w - 128);
+        let accident = list.heading == crate::i18n::FUSION_ERROR;
+        if accident {
+            self.metal_row(40, 30, w - 2, 40);
+            self.shade(40, 30, w - 2, 40, 0x98060b, 190);
+            self.outline(40, 30, w - 2, 40, 2, 0xff594a);
+            self.center(48, 60, w - 18, 28., LIGHT, &list.heading);
+        } else {
+            self.label(48, 59, 26., AQUA, true, crate::i18n::FUSION, 104);
+            self.label(159, 59, 29., LIGHT, true, &list.heading, w - 128);
+        }
         for (i, entry) in list.entries.iter().enumerate() {
             let x = 40 + 180 * (i as i32 % 4);
             let y = 72 + 57 * (i as i32 / 4);
             self.metal_row(x, y, 178, 54);
             self.face(entry.id, x + 2, y + 2, 50);
+            if accident {
+                self.outline(x, y, 178, 54, 2, 0xd64339);
+            }
             self.label(x + 55, y + 35, 23., LIGHT, true, &entry.name, 119);
         }
         if list.ready {
@@ -98,13 +109,20 @@ impl Ui {
                 &list.heading,
                 w - 112,
             );
+            // The destination cursor can stay on the last slot of the previous
+            // fusion even after the game has cleared all inherited skills.
+            let count = if slots {
+                list.entries.iter().filter(|skill| skill.id != 0).count()
+            } else {
+                usize::from(list.start) + usize::from(list.row) + 1
+            };
             self.center(
                 x + w - 102,
                 y - 20,
                 99,
                 22.,
                 LIGHT,
-                &format!("{} / {}", list.start + u16::from(list.row) + 1, list.total),
+                &format!("{count} / {}", list.total),
             );
             self.list_frame(x, y, w, h, list, focused);
             for (i, e) in list.entries.iter().enumerate() {
