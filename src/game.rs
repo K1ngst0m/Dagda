@@ -693,6 +693,12 @@ impl Game {
             && !choices.as_ref().is_some_and(|choice| choice.interactive)
         {
             if let Some(mask) = crate::dialogue::read(mem)
+                .or_else(|| {
+                    if !file_message {
+                        return None;
+                    }
+                    crate::dialogue::storage_notice(next, crate::actions::read(mem)?)
+                })
                 .filter(|&mask| next.page != Page::Battle || mask == crate::dialogue::TUTORIAL)
             {
                 // The script can stage the answers before the player

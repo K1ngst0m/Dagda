@@ -115,6 +115,15 @@ pub fn actions(mask: u8) -> impl Iterator<Item = (Pad, &'static str)> {
         }
     })
 }
+// Saving to an SD slot has an extra message before the overwrite
+// question. The slot picker still advertises Back and OK, but the
+// message only accepts OK. Cancel works on the later Yes/No prompt.
+pub fn storage_notice(view: View, mask: u16) -> Option<u8> {
+    (view.page == crate::game::Page::Save
+        && view.mode == 21
+        && mask == (1 << 5 | crate::actions::CONFIRM))
+        .then_some(NOTICE)
+}
 pub fn read(m: &Memory) -> Option<u8> {
     let root = m.plain_read32(0x57f0c8)?;
     if m.plain_read32(root.checked_add(0x10)?)? & 255 != 2 {
@@ -193,6 +202,34 @@ fn decode(b: &[u8; 60]) -> Option<u8> {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn storage_message_only_accepts_ok_despite_the_slot_picker_labels() {
+        use crate::game::Page;
+        let mut v = View {
+            page: Page::Save,
+            mode: 4,
+            ..Default::default()
+        };
+        let keys = (1 << 5) | crate::actions::CONFIRM;
+        assert_eq!(storage_notice(v, keys), None);
+        v.mode = 21;
+        assert_eq!(storage_notice(v, 0), None);
+        let mask = storage_notice(v, keys).unwrap();
+        v.page = Page::Dialogue;
+        v.mode = mask;
+        v.ready = true;
+        v.count = 1;
+        assert_eq!(
+            actions(mask).collect::<Vec<_>>(),
+            [(Pad::A, crate::i18n::OK)]
+        );
+        let (x, y) = origin(v);
+        let hit = crate::controls::hit_test(v, ((x + 60) as f32, (y + 22) as f32));
+        assert!(matches!(hit, Some(crate::controls::Intent::Row(0))));
+        assert!(crate::controls::hit_test(v, (1006., 681.)).is_none());
+        assert!(crate::controls::hit_test(v, (638., 680.)).is_none());
+    }
+
     #[test]
     fn healing_messages_preserve_the_guest_back_action_and_hit_regions() {
         let mut b = [0; 60];
