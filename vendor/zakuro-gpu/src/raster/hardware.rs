@@ -62,6 +62,8 @@ const RING_SIZE: u64 = 64 << 20;
 const IN_FLIGHT: usize = 3;
 /// a batch past this much runs b4 the next draw, so a draw always finds room
 const RING_FLUSH: u64 = RING_SIZE / 2;
+/// Let large bursts of scene uploads run while the CPU builds the rest of the scene.
+const UPLOAD_BATCH: u64 = 1 << 20;
 /// where vertex arrays that stay the same go once and stay, instead of into each batch's ring again, see Hardware::kept
 const HEAP_SIZE: u64 = 32 << 20;
 /// the heap starts over b4 a draw once this much is in it, each draw finding room for the 4 MiB of arrays raw_inputs hands over at most
@@ -3917,7 +3919,8 @@ impl Hardware {
         }
         // blocks used again add nothing to the ring, so a batch can run on past where it used to get handed over,
         // which moves when that happens but not what's drawn
-        if self.used > RING_FLUSH {
+        // Keep the original and interpolated draw together while there is room.
+        if self.used > RING_FLUSH || (self.used > UPLOAD_BATCH && pass != Pass::Twin) {
             self.submit()?;
         }
         if self.arrays.len() > MOST_ARRAYS {
@@ -4692,6 +4695,11 @@ impl Hardware {
         } else {
             SurfaceRead::All
         };
+        // A copy of a freshly drawn target can be followed by a synchronous
+        // mip chain. Start its producer before preparing the copy destination.
+        if self.used > 0 {
+            self.submit()?;
+        }
         self.begin()?;
         // a flush looking one of them up drops what the other had checked
         let (source, target) = loop {
