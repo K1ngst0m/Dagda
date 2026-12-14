@@ -23,6 +23,10 @@ def notices(folder, target):
         "--filter-platform", target, "--features", "bundled-sdl"], cwd=ROOT))
     with (folder / "NOTICES.txt").open("w", encoding="utf-8") as out:
         print((ROOT / "vendor/zakuro-gpu/shaders/NOTICES.txt").read_text(encoding="utf-8"), file=out)
+        sdk = ROOT / "vendor/recomp-achievements"
+        for part in (".", "third_party/cjson", "third_party/rcheevos"):
+            print("Recomp Achievements", part, file=out)
+            print((sdk / part / "LICENSE").read_text(encoding="utf-8"), file=out)
         print("Dagda Menu, a subset of Noto Sans SC", file=out)
         print((ROOT / "vendor/LICENSE-menu-font").read_text(encoding="utf-8"), file=out)
         for pkg in sorted(metadata["packages"], key=lambda p: p["name"]):

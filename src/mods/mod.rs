@@ -82,6 +82,7 @@ struct Message {
 
 #[derive(Default)]
 pub struct Active {
+    pub modified: bool,
     pub textures: Option<zakuro_gpu::pack::Rules>,
     pub codec: charset::Codec,
     pub donor: Option<std::sync::Arc<zakuro_fs::layered::Donor>>,
@@ -297,6 +298,14 @@ impl Active {
                     return Err(format!("{id} conflicts with {dep}").into());
                 }
             }
+            // Whole files, archive members, scripts and patches can change
+            // progression. Table mirrors validate layout only, not values.
+            result.modified |= !m.files.is_empty()
+                || !m.archive.is_empty()
+                || m.battle_reward.is_some()
+                || m.battle_experience.is_some()
+                || m.skill_cost.is_some()
+                || m.code_patch.is_some();
             digest.update(Sha256::digest(&manifest));
             if let Some(spec) = &m.language {
                 matched_locale = true;
@@ -314,6 +323,7 @@ impl Active {
                         return Err("Language package exceeds the launch budget".into());
                     }
                     language::validate(&target, original(&title, &target)?, &bytes)?;
+                    result.modified |= name.ends_with(".tbb") || name.ends_with(".tbl");
                     content.insert(target, bytes);
                 }
             }

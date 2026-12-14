@@ -1,3 +1,4 @@
+mod achievements;
 mod actions;
 mod battle;
 mod camp;
@@ -330,6 +331,7 @@ fn run_with(
     mut options: Options,
     mut before_poll: impl FnMut(u64, &mut desktop::Desktop, &Options, &ui::Ui) -> Result<()>,
 ) -> Result<()> {
+    let mut achievements = achievements::Session::start(&options);
     let _session = (!options.verify)
         .then(|| saves::Session::acquire(&options.data))
         .transpose()?;
@@ -339,7 +341,8 @@ fn run_with(
                 log::warn!("Could not remember game file: {e}");
             }
         }
-        let Some((restart, prefs)) = play(&mut options, &mut before_poll)? else {
+        let Some((restart, prefs)) = play(&mut options, &mut before_poll, &mut achievements)?
+        else {
             return Ok(());
         };
         // All guest handles and textures have now been dropped. Keep the
@@ -358,6 +361,7 @@ fn run_with(
 fn play(
     options: &mut Options,
     before_poll: &mut impl FnMut(u64, &mut desktop::Desktop, &Options, &ui::Ui) -> Result<()>,
+    achievements: &mut Option<achievements::Session>,
 ) -> Result<Option<(preferences::Restart, preferences::Preferences)>> {
     let mut active = mods::Active::load(options)?;
     if options.verify {
@@ -375,6 +379,9 @@ fn play(
     let mut replay = options.replay.as_deref().map(Replay::open).transpose()?;
     let clock = replay.as_ref().map(Replay::clock).or(options.clock);
     let mut system = engine::boot(options, clock, &mut active)?;
+    if let Some(session) = achievements {
+        session.boot(active.modified);
+    }
     if !options.headless {
         println!(
             "display gpu={} actual_scale={} interpolation_enabled={} filter={:?}",
@@ -649,6 +656,9 @@ fn play(
             frame,
             trace.as_mut().map(|w| w as &mut dyn std::io::Write),
         )?;
+        if let Some(session) = achievements {
+            session.tick(&system.memory, &observer);
+        }
         if let Some(ui) = ui.as_mut() {
             ui.pan_map(
                 &observer,

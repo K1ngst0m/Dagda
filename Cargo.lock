@@ -684,9 +684,10 @@ dependencies = [
 
 [[package]]
 name = "dagda"
-version = "0.1.2-preview"
+version = "0.1.3-preview"
 dependencies = [
  "ab_glyph",
+ "cc",
  "chrono",
  "encoding_rs",
  "env_logger",

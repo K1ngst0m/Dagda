@@ -106,6 +106,10 @@ pub fn boot(
     }
     let title = system.title.as_ref().ok_or("Loader returned no title")?;
     let (code, patched) = mods::code(title, Some(mod_root.as_ref().unwrap_or(data)))?;
+    let loose = mods::dir(data, TITLE);
+    active.modified |= (patched && mod_root.is_none())
+        || (mod_root.is_none()
+            && (loose.join("romfs").exists() || loose.join("romfs_append").exists()));
     let start = Instant::now();
     let hints = if patched { Vec::new() } else { entries() };
     let mut hooks = if options.aspect != crate::projection::BASE {
