@@ -70,6 +70,7 @@ pub struct PresentImage<'a> {
     pub(crate) image: vk::Image,
     pub(crate) size: [u32; 2],
     pub(crate) queued: bool,
+    pub(crate) storage: Option<vk::ImageView>,
 }
 
 impl<'a> PresentImage<'a> {
@@ -79,7 +80,7 @@ impl<'a> PresentImage<'a> {
     /// dimensions. Keep it alive and use only the same queue until display
     /// returns. The copy completes before returning control to the presenter.
     pub unsafe fn borrow(device: &'a SharedDevice, image: u64, size: [u32; 2]) -> Self {
-        Self { device, image: vk::Image::from_raw(image), size, queued: false }
+        Self { device, image: vk::Image::from_raw(image), size, queued: false, storage: None }
     }
 
     /// # Safety
@@ -87,6 +88,6 @@ impl<'a> PresentImage<'a> {
     /// the shared queue and retain the texture until [SharedDevice::finish_presentation]
     /// returns, including on resize, window closure and error paths.
     pub unsafe fn queued(device: &'a SharedDevice, image: u64, size: [u32; 2]) -> Self {
-        Self { device, image: vk::Image::from_raw(image), size, queued: true }
+        Self { device, image: vk::Image::from_raw(image), size, queued: true, storage: None }
     }
 }

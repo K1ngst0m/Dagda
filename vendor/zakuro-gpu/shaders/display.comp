@@ -8,7 +8,11 @@ layout(binding=0,rgba8) uniform readonly image2D game;
 layout(binding=1,rgba8) uniform readonly image2D coverage;
 layout(binding=2,std430) buffer Grid { vec4 samples[]; };
 layout(binding=3,std430) readonly buffer Overlay { uint host[]; };
+#ifdef DIRECT
+layout(binding=4,rgba8) writeonly uniform image2D outputImage;
+#else
 layout(binding=4,std430) writeonly buffer Output { uint result[]; };
+#endif
 layout(push_constant) uniform Params {
     ivec2 size;
     ivec2 origin;
@@ -143,22 +147,32 @@ void main(){
         ivec2 a=p+ivec2(i,j);
         float weight=abs(1.-i-f.x)*abs(1.-j-f.y);
         col+=imageLoad(game,src(a)).rgb*weight;
+#ifndef DIRECT
         if(weight>0.)layer=max(layer,role(a));
+#endif
     }
+#ifndef DIRECT
     if((layer&pc.mask)!=0){
         vec3 enhanced=adjust(col,ivec2(round(at)),pos,layer);
         col=pc.style>0 ? filterRGB(pos,0,col)+(enhanced-col) : compensate(enhanced);
     }
+#endif
     vec4 h=ui(pos);
     if(h.a>0.){
         vec3 ink=h.rgb;
+#ifndef DIRECT
         if((pc.mask&4)!=0 && (pc.style>0 || pc.sharpness>0. || pc.gain!=1.)){
             vec3 c=h.rgb/h.a;
             vec3 enhanced=adjust(c,p,pos,0);
             ink=(pc.style>0 ? filterRGB(pos,96000,c)+(enhanced-c) : compensate(enhanced))*h.a;
         }
+#endif
         col=ink+(1.-h.a)*col;
     }
+#ifdef DIRECT
+    imageStore(outputImage,id,unpackUnorm4x8(packUnorm4x8(vec4(col,1.))));
+#else
     result[id.y*pc.size.x+id.x]=packUnorm4x8(vec4(col,1.));
+#endif
 }
 #endif

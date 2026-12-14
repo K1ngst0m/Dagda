@@ -8,6 +8,7 @@ pub(super) struct Display {
     pub(super) reduced: Option<Buffer>,
     pub(super) grid: Option<Compute>,
     pub(super) compose: Option<Compute>,
+    pub(super) direct: Option<Compute>,
     pub(super) output: Option<Buffer>,
     pub(super) ui: Option<Buffer>,
     uploaded: Option<(u64, [u32; 2])>,
@@ -178,7 +179,10 @@ impl Hardware {
             return Err("invalid display size".into());
         }
         use vk::DescriptorType as D;
-        let bindings = [D::STORAGE_IMAGE, D::STORAGE_IMAGE, D::STORAGE_BUFFER, D::STORAGE_BUFFER, D::STORAGE_BUFFER];
+        let target = params.target.as_ref().filter(|t| std::ptr::eq(t.device, &*self._shared) && t.size == [w, h]);
+        let direct = target.filter(|_| !filtered).and_then(|t| t.storage.map(|view| (t.image, view)));
+        let out_type = if direct.is_some() { D::STORAGE_IMAGE } else { D::STORAGE_BUFFER };
+        let bindings = [D::STORAGE_IMAGE, D::STORAGE_IMAGE, D::STORAGE_BUFFER, D::STORAGE_BUFFER, out_type];
         let args = [
             w,
             h,
@@ -200,12 +204,15 @@ impl Hardware {
         if grid_needed && self.display.grid.is_none() {
             self.display.grid = Some(self.compute(include_bytes!("../../../shaders/grid.comp.spv"), &bindings, 60)?);
         }
-        if self.display.compose.is_none() {
+        if direct.is_some() {
+            if self.display.direct.is_none() {
+                self.display.direct = Some(self.compute(include_bytes!("../../../shaders/direct.comp.spv"), &bindings, 60)?);
+            }
+        } else if self.display.compose.is_none() {
             self.display.compose = Some(self.compute(include_bytes!("../../../shaders/display.comp.spv"), &bindings, 60)?);
         }
         // The preceding display submission is complete before these mapped
         // buffers are reused. No per-frame Vulkan allocation or guest write.
-        let target = params.target.as_ref().filter(|t| std::ptr::eq(t.device, &*self._shared) && t.size == [w, h]);
         if target.is_none() {
             self.reserve_output(bytes)?;
         }
@@ -228,7 +235,7 @@ impl Hardware {
         let grid_size = 400 * 240 * 16 * 2;
         // Scatter writes from 8x8 workgroups stay in VRAM. A single linear
         // DMA transfer to cached host memory is substantially cheaper on PCIe.
-        let scratch = self.samples(grid_size + bytes)?;
+        let scratch = self.samples(if direct.is_some() { grid_size } else { grid_size + bytes })?;
         self.begin()?;
         self.end_rendering();
         self.barrier();
@@ -238,10 +245,13 @@ impl Hardware {
         let mut buffers = [(scratch, grid_size), (ui.buffer, ui_bytes), (scratch, bytes)]
             .map(|(b, n)| [vk::DescriptorBufferInfo::default().buffer(b).range(n)]);
         buffers[2][0].offset = grid_size;
+        let storage = direct.map(|(_, view)| [vk::DescriptorImageInfo::default().image_view(view).image_layout(vk::ImageLayout::GENERAL)]);
         let writes: [_; 5] = std::array::from_fn(|i| {
             let write = vk::WriteDescriptorSet::default().dst_binding(i as u32).descriptor_type(bindings[i]);
             if i < 2 {
                 write.image_info(&images[i])
+            } else if let Some(dst) = storage.as_ref().filter(|_| i == 4) {
+                write.image_info(dst)
             } else {
                 write.buffer_info(&buffers[i - 2])
             }
@@ -270,7 +280,24 @@ impl Hardware {
             }
             self.unfenced = true;
             let grid = self.display.grid.as_ref().filter(|_| grid_needed).map(|pass| (pass, 400, 240));
-            let compose = (self.display.compose.as_ref().unwrap(), w, h);
+            let storage_barrier = direct.map(|(image, _)| {
+                let range = vk::ImageSubresourceRange::default().aspect_mask(vk::ImageAspectFlags::COLOR).level_count(1).layer_count(1);
+                vk::ImageMemoryBarrier2::default().image(image).subresource_range(range)
+                    .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED).dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+            });
+            let read_layout = vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL;
+            let compose = if let Some(image) = storage_barrier {
+                // SDL samples the same image on the same queue. No temporary
+                // RGBA output buffer or full viewport transfer is required.
+                let to_write = [image.old_layout(read_layout).new_layout(vk::ImageLayout::GENERAL)
+                    .src_stage_mask(vk::PipelineStageFlags2::FRAGMENT_SHADER | vk::PipelineStageFlags2::TRANSFER)
+                    .src_access_mask(vk::AccessFlags2::SHADER_SAMPLED_READ | vk::AccessFlags2::TRANSFER_WRITE)
+                    .dst_stage_mask(vk::PipelineStageFlags2::COMPUTE_SHADER).dst_access_mask(vk::AccessFlags2::SHADER_WRITE)];
+                self.device.cmd_pipeline_barrier2(self.commands, &vk::DependencyInfo::default().image_memory_barriers(&to_write));
+                (self.display.direct.as_ref().unwrap(), w, h)
+            } else {
+                (self.display.compose.as_ref().unwrap(), w, h)
+            };
             for (pass, x, y) in grid.into_iter().chain([compose]) {
                 let compute = vk::PipelineBindPoint::COMPUTE;
                 self.device.cmd_bind_pipeline(self.commands, compute, pass.pipeline);
@@ -284,7 +311,12 @@ impl Hardware {
                     .dst_access_mask(vk::AccessFlags2::SHADER_READ | vk::AccessFlags2::TRANSFER_READ)];
                 self.device.cmd_pipeline_barrier2(self.commands, &vk::DependencyInfo::default().memory_barriers(&barrier));
             }
-            if let Some(target) = target {
+            if let Some(image) = storage_barrier {
+                let to_sample = [image.old_layout(vk::ImageLayout::GENERAL).new_layout(read_layout)
+                    .src_stage_mask(vk::PipelineStageFlags2::COMPUTE_SHADER).src_access_mask(vk::AccessFlags2::SHADER_WRITE)
+                    .dst_stage_mask(vk::PipelineStageFlags2::FRAGMENT_SHADER).dst_access_mask(vk::AccessFlags2::SHADER_SAMPLED_READ)];
+                self.device.cmd_pipeline_barrier2(self.commands, &vk::DependencyInfo::default().image_memory_barriers(&to_sample));
+            } else if let Some(target) = target {
                 // SDL samples this exact image on the same queue. Order
                 // against its previous draw and return it in its original
                 // layout. The scratch buffer never leaves device memory.

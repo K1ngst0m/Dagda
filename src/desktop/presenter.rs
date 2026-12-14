@@ -1,5 +1,5 @@
-//! SDL owns the window, swapchain and texture. Share only a Vulkan device
-//! and its graphics queue, always accessed from the presentation thread.
+//! SDL owns the window and swapchain. The shared queue and any imported
+//! compositor texture are used only on the presentation thread.
 use sdl3::{
     render::{Texture, WindowCanvas},
     sys::{properties::*, render::*},
@@ -82,6 +82,8 @@ pub fn open(window: Window) -> crate::Result<(WindowCanvas, Arc<SharedDevice>)> 
 /// or a CPU upload, including early returns and renderer shutdown.
 pub struct FrameTexture<'a> {
     pub(super) texture: Texture<'a>,
+    // Drop the SDL texture and its image view before releasing the image.
+    storage: Option<zakuro_gpu::DisplayTexture>,
     pending: std::cell::Cell<bool>,
     device: Option<Arc<SharedDevice>>,
 }
@@ -91,9 +93,76 @@ impl<'a> FrameTexture<'a> {
         Self {
             texture,
             device,
+            storage: None,
             pending: std::cell::Cell::new(false),
         }
     }
+    fn storage(
+        creator: &'a sdl3::render::TextureCreator<sdl3::video::WindowContext>,
+        device: Arc<SharedDevice>,
+        (w, h): (u32, u32),
+    ) -> Option<Self> {
+        // SAFETY: the renderer and external image share this device. SDL
+        // borrows the handle, creates its own view and performs the initial
+        // layout transition on the first update. Keep older SDL versions on
+        // their normal streaming texture path.
+        unsafe {
+            if sdl3::sys::version::SDL_GetVersion() < 3_004_000 {
+                return None;
+            }
+            // Linear renderer output requires an sRGB view, which cannot
+            // be used interchangeably with the RGBA8 storage image.
+            let output = SDL_GetNumberProperty(
+                SDL_GetRendererProperties(creator.raw()),
+                SDL_PROP_RENDERER_OUTPUT_COLORSPACE_NUMBER,
+                0,
+            );
+            if output != sdl3::sys::pixels::SDL_COLORSPACE_SRGB.0 as i64 {
+                return None;
+            }
+            let storage = zakuro_gpu::DisplayTexture::new(device.clone(), [w, h]).ok()?;
+            let props = SDL_CreateProperties();
+            if props.0 == 0 {
+                return None;
+            }
+            let settings = [
+                (
+                    SDL_PROP_TEXTURE_CREATE_FORMAT_NUMBER,
+                    sdl3::sys::pixels::SDL_PIXELFORMAT_RGBA32.0 as i64,
+                ),
+                (
+                    SDL_PROP_TEXTURE_CREATE_ACCESS_NUMBER,
+                    SDL_TEXTUREACCESS_STREAMING.0 as i64,
+                ),
+                (SDL_PROP_TEXTURE_CREATE_WIDTH_NUMBER, i64::from(w)),
+                (SDL_PROP_TEXTURE_CREATE_HEIGHT_NUMBER, i64::from(h)),
+                (
+                    SDL_PROP_TEXTURE_CREATE_VULKAN_TEXTURE_NUMBER,
+                    storage.handle() as i64,
+                ),
+                (SDL_PROP_TEXTURE_CREATE_VULKAN_LAYOUT_NUMBER, 0),
+            ];
+            let set = settings
+                .into_iter()
+                .all(|(k, v)| SDL_SetNumberProperty(props, k, v));
+            let raw = set.then(|| SDL_CreateTextureWithProperties(creator.raw(), props));
+            SDL_DestroyProperties(props);
+            let raw = raw.filter(|p| !p.is_null())?;
+            let mut texture = creator.raw_create_texture(raw);
+            let props = SDL_GetTextureProperties(raw);
+            if SDL_GetNumberProperty(props, SDL_PROP_TEXTURE_VULKAN_TEXTURE_NUMBER, 0) as u64
+                != storage.handle()
+            {
+                return None;
+            }
+            texture.set_scale_mode(sdl3::render::ScaleMode::Linear);
+            log::debug!("Shared Vulkan storage texture {w}x{h}");
+            let mut frame = Self::new(texture, Some(device));
+            frame.storage = Some(storage);
+            Some(frame)
+        }
+    }
+
     pub(super) fn finish(&mut self) {
         if self.pending.get() {
             if let Some(device) = &self.device {
@@ -128,7 +197,11 @@ impl super::Desktop {
             // An ordinary one-pixel upload followed by a flush establishes
             // shader-read layout on this queue, even before the first present.
             // The compositor writes every pixel before the texture is sampled.
-            let mut fresh = self.make_surface(creator, size.0, size.1)?;
+            let mut fresh = match FrameTexture::storage(creator, self.shared.clone().unwrap(), size)
+            {
+                Some(frame) => frame,
+                None => self.make_surface(creator, size.0, size.1)?,
+            };
             fresh
                 .texture
                 .update(sdl3::rect::Rect::new(0, 0, 1, 1), &[0; 4], 4)?;
@@ -149,6 +222,10 @@ impl super::Desktop {
         // SAFETY: this RGBA32 texture has been initialized on SDL's own
         // graphics queue. FrameTexture drains it before upload or destruction.
         unsafe {
+            if let Some(storage) = &surface.storage {
+                surface.pending.set(true);
+                return Ok(Some(storage.queued()));
+            }
             let props = SDL_GetTextureProperties(surface.texture.raw());
             let image =
                 SDL_GetNumberProperty(props, SDL_PROP_TEXTURE_VULKAN_TEXTURE_NUMBER, 0) as u64;

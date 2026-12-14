@@ -405,6 +405,73 @@ struct Allocator<'a> {
 }
 
 impl Allocator<'_> {
+    fn create_image(
+        &self,
+        width: u32,
+        height: u32,
+        levels: u32,
+        format: vk::Format,
+        usage: vk::ImageUsageFlags,
+        aspect: vk::ImageAspectFlags,
+    ) -> Result<Image, String> {
+        // safe bc it's plain object creation on our device, still in the undefined layout
+        unsafe {
+            let image = self
+                .device
+                .create_image(
+                    &vk::ImageCreateInfo::default()
+                        .image_type(vk::ImageType::TYPE_2D)
+                        .format(format)
+                        .extent(vk::Extent3D { width, height, depth: 1 })
+                        .mip_levels(levels)
+                        .array_layers(1)
+                        .samples(vk::SampleCountFlags::TYPE_1)
+                        .tiling(vk::ImageTiling::OPTIMAL)
+                        .usage(usage)
+                        .sharing_mode(vk::SharingMode::EXCLUSIVE)
+                        .initial_layout(vk::ImageLayout::UNDEFINED),
+                    None,
+                )
+                .map_err(vk_error("create an image"))?;
+            let requirements = self.device.get_image_memory_requirements(image);
+            // what was made goes again when a later step fails
+            let memory = match self.allocate(requirements, vk::MemoryPropertyFlags::DEVICE_LOCAL) {
+                Ok((memory, _)) => memory,
+                Err(error) => {
+                    self.device.destroy_image(image, None);
+                    return Err(error);
+                }
+            };
+            let range = vk::ImageSubresourceRange::default().aspect_mask(aspect).level_count(levels).layer_count(1);
+            let view = self.device.bind_image_memory(image, memory, 0).map_err(vk_error("bind image memory")).and_then(|()| {
+                // Native-resolution staging images are only blitted or copied.
+                // Vulkan forbids creating a view for a transfer-only image.
+                if usage == (vk::ImageUsageFlags::TRANSFER_SRC | vk::ImageUsageFlags::TRANSFER_DST) {
+                    return Ok(vk::ImageView::null());
+                }
+                self.device
+                    .create_image_view(
+                        &vk::ImageViewCreateInfo::default()
+                            .image(image)
+                            .view_type(vk::ImageViewType::TYPE_2D)
+                            .format(format)
+                            .subresource_range(range),
+                        None,
+                    )
+                    .map_err(vk_error("create an image view"))
+            });
+            let view = match view {
+                Ok(view) => view,
+                Err(error) => {
+                    self.device.destroy_image(image, None);
+                    self.device.free_memory(memory, None);
+                    return Err(error);
+                }
+            };
+            Ok(Image { image, memory, view })
+        }
+    }
+
     /// a host visible buffer, mapped for as long as it lives, one the host reads back from is cached since reading uncached memory is slow
     fn buffer(&self, size: u64, usage: vk::BufferUsageFlags, readback: bool) -> Result<Buffer, String> {
         // safe bc it's plain object creation on our device
@@ -474,6 +541,62 @@ impl Allocator<'_> {
         }
         .map_err(vk_error("allocate memory"))?;
         Ok((memory, types[index].property_flags))
+    }
+}
+
+/// A storage image that a window renderer can import as a sampled texture.
+/// The renderer owns its own view and must release it before this object.
+pub struct DisplayTexture {
+    device: Arc<SharedDevice>,
+    target: Image,
+    size: [u32; 2],
+}
+
+impl DisplayTexture {
+    pub fn new(device: Arc<SharedDevice>, size: [u32; 2]) -> Result<Self, String> {
+        let [w, h] = size;
+        let usage = vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::SAMPLED
+            | vk::ImageUsageFlags::TRANSFER_SRC | vk::ImageUsageFlags::TRANSFER_DST;
+        // SAFETY: the shared device retains the instance and physical device.
+        let (properties, memory_types) = unsafe {
+            let properties = device.instance.get_physical_device_image_format_properties(
+                device.physical, COLOR_FORMAT, vk::ImageType::TYPE_2D, vk::ImageTiling::OPTIMAL, usage, vk::ImageCreateFlags::empty()
+            ).map_err(vk_error("query a display image format"))?;
+            (properties, device.instance.get_physical_device_memory_properties(device.physical))
+        };
+        if w == 0 || h == 0 || w > properties.max_extent.width || h > properties.max_extent.height {
+            return Err("unsupported display image extent".into());
+        }
+        let allocator = Allocator { device: &device.device, memory_types: &memory_types };
+        let target = allocator.create_image(w, h, 1, COLOR_FORMAT, usage, vk::ImageAspectFlags::COLOR)?;
+        Ok(Self { device, target, size })
+    }
+
+    /// RGBA8 in UNDEFINED layout when created.
+    pub fn handle(&self) -> u64 {
+        use ash::vk::Handle;
+        self.target.image.as_raw()
+    }
+
+    /// # Safety
+    /// The renderer must have initialized the texture to SHADER_READ_ONLY_OPTIMAL
+    /// on this queue and must finish all pending reads and writes before drop.
+    pub unsafe fn queued(&self) -> crate::PresentImage<'_> {
+        crate::PresentImage {
+            device: &self.device, image: self.target.image, size: self.size,
+            queued: true, storage: Some(self.target.view),
+        }
+    }
+}
+
+impl Drop for DisplayTexture {
+    fn drop(&mut self) {
+        // SAFETY: users of the external handles have finished by the contract above.
+        unsafe {
+            self.device.device.destroy_image_view(self.target.view, None);
+            self.device.device.destroy_image(self.target.image, None);
+            self.device.device.free_memory(self.target.memory, None);
+        }
     }
 }
 
@@ -2112,70 +2235,20 @@ impl Hardware {
         usage: vk::ImageUsageFlags,
         aspect: vk::ImageAspectFlags,
     ) -> Result<Image, String> {
-        // safe bc it's plain object creation on our device, plus a barrier into the command buffer being recorded
+        let image = self.allocator().create_image(width, height, levels, format, usage, aspect)?;
+        let range = vk::ImageSubresourceRange::default().aspect_mask(aspect).level_count(levels).layer_count(1);
+        // SAFETY: this batch owns the new image. It has not been used yet.
         unsafe {
-            let image = self
-                .device
-                .create_image(
-                    &vk::ImageCreateInfo::default()
-                        .image_type(vk::ImageType::TYPE_2D)
-                        .format(format)
-                        .extent(vk::Extent3D { width, height, depth: 1 })
-                        .mip_levels(levels)
-                        .array_layers(1)
-                        .samples(vk::SampleCountFlags::TYPE_1)
-                        .tiling(vk::ImageTiling::OPTIMAL)
-                        .usage(usage)
-                        .sharing_mode(vk::SharingMode::EXCLUSIVE)
-                        .initial_layout(vk::ImageLayout::UNDEFINED),
-                    None,
-                )
-                .map_err(vk_error("create an image"))?;
-            let requirements = self.device.get_image_memory_requirements(image);
-            // what was made goes again when a later step fails
-            let memory = match self.allocator().allocate(requirements, vk::MemoryPropertyFlags::DEVICE_LOCAL) {
-                Ok((memory, _)) => memory,
-                Err(error) => {
-                    self.device.destroy_image(image, None);
-                    return Err(error);
-                }
-            };
-            let range = vk::ImageSubresourceRange::default().aspect_mask(aspect).level_count(levels).layer_count(1);
-            let view = self.device.bind_image_memory(image, memory, 0).map_err(vk_error("bind image memory")).and_then(|()| {
-                // Native-resolution staging images are only blitted or copied.
-                // Vulkan forbids creating a view for a transfer-only image.
-                if usage == (vk::ImageUsageFlags::TRANSFER_SRC | vk::ImageUsageFlags::TRANSFER_DST) {
-                    return Ok(vk::ImageView::null());
-                }
-                self.device
-                    .create_image_view(
-                        &vk::ImageViewCreateInfo::default()
-                            .image(image)
-                            .view_type(vk::ImageViewType::TYPE_2D)
-                            .format(format)
-                            .subresource_range(range),
-                        None,
-                    )
-                    .map_err(vk_error("create an image view"))
-            });
-            let view = match view {
-                Ok(view) => view,
-                Err(error) => {
-                    self.device.destroy_image(image, None);
-                    self.device.free_memory(memory, None);
-                    return Err(error);
-                }
-            };
             let barrier = [vk::ImageMemoryBarrier2::default()
                 .src_stage_mask(vk::PipelineStageFlags2::NONE)
                 .dst_stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
                 .dst_access_mask(vk::AccessFlags2::MEMORY_READ | vk::AccessFlags2::MEMORY_WRITE)
                 .old_layout(vk::ImageLayout::UNDEFINED)
                 .new_layout(vk::ImageLayout::GENERAL)
-                .image(image)
+                .image(image.image)
                 .subresource_range(range)];
             self.device.cmd_pipeline_barrier2(self.commands, &vk::DependencyInfo::default().image_memory_barriers(&barrier));
-            Ok(Image { image, memory, view })
+            Ok(image)
         }
     }
 
@@ -6017,7 +6090,7 @@ impl Drop for Hardware {
             for buffer in [&self.display.ui, &self.display.output, &self.display.reduced].into_iter().flatten() {
                 self.destroy_buffer(buffer);
             }
-            for compute in [&self.display.movie, &self.display.grid, &self.display.compose, &self.transfer, &self.depth, &self.upright, &self.upright_image]
+            for compute in [&self.display.movie, &self.display.grid, &self.display.compose, &self.display.direct, &self.transfer, &self.depth, &self.upright, &self.upright_image]
                 .into_iter()
                 .flatten()
             {

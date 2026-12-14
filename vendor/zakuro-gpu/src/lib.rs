@@ -28,6 +28,8 @@ pub use backend::{layout, place, GpuScreen, Overlay, OverlayMesh, OverlayTexture
 pub use renderer::{DrawCall, Renderer, RendererKind, SoftwareRenderer};
 #[cfg(feature = "vulkan")]
 pub use device::{PresentImage, SharedDevice};
+#[cfg(feature = "vulkan")]
+pub use raster::hardware::DisplayTexture;
 
 /// how the GPU reaches guest memory
 pub trait GpuMemory {
