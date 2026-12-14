@@ -113,6 +113,29 @@ impl Ui {
         alpha: f32,
         rotation: Option<(f32, i32, i32)>,
     ) {
+        if rotation.is_none() && dest[2] * dest[3] >= 256 {
+            if let Some((&name, _)) = self.art.sheets.get_key_value(key) {
+                return self.cached(
+                    Layer::Sprite(name, crop, tint, alpha.to_bits()),
+                    dest,
+                    |ui| {
+                        ui.paint_sprite(key, crop, dest, tint, alpha, None);
+                    },
+                );
+            }
+        }
+        self.paint_sprite(key, crop, dest, tint, alpha, rotation)
+    }
+
+    fn paint_sprite(
+        &mut self,
+        key: &str,
+        crop: [i32; 4],
+        dest: [i32; 4],
+        tint: u32,
+        alpha: f32,
+        rotation: Option<(f32, i32, i32)>,
+    ) {
         let Some(sheet) = self.art.sheets.get(key) else {
             return;
         };
@@ -248,17 +271,19 @@ impl Ui {
         );
     }
     fn crop_face(&mut self, id: u16, x: i32, y: i32, sz: i32, percent: u32, tint: u32) {
-        let Some(Some(pic)) = self.art.portraits.get(&id) else {
-            return;
-        };
-        let size = (pic.width().min(pic.height()) * percent / 100).max(1);
-        let Some(mut crop) = pic.as_ref().clone_rect(
-            IntRect::from_xywh(((pic.width() - size) / 2) as i32, 0, size, size).unwrap(),
-        ) else {
-            return;
-        };
-        Self::tint(&mut crop, tint);
-        Self::blit(&mut self.canvas, crop.as_ref(), [x, y, sz, sz], 1.);
+        self.cached(Layer::Portrait(id, percent, tint), [x, y, sz, sz], |ui| {
+            let Some(Some(pic)) = ui.art.portraits.get(&id) else {
+                return;
+            };
+            let size = (pic.width().min(pic.height()) * percent / 100).max(1);
+            let Some(mut crop) = pic.as_ref().clone_rect(
+                IntRect::from_xywh(((pic.width() - size) / 2) as i32, 0, size, size).unwrap(),
+            ) else {
+                return;
+            };
+            Self::tint(&mut crop, tint);
+            Self::blit(&mut ui.canvas, crop.as_ref(), [x, y, sz, sz], 1.);
+        });
     }
     pub(super) fn shade(&mut self, x: i32, y: i32, w: i32, h: i32, rgb: u32, a: u8) {
         if let Some(r) = Rect::from_xywh(x as f32, y as f32, w as f32, h as f32) {

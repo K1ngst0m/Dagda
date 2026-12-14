@@ -72,33 +72,35 @@ impl Ui {
         );
     }
     pub(super) fn party_frame(&mut self, x: i32, y: i32, w: i32, h: i32, active: bool) {
-        self.rect(x - 2, y - 2, w + 4, h + 4, 0x010204);
-        self.rect(x, y, w, h, 0x14171a);
-        self.art("party", [0, 0, 77, 39], [x, y, w, h], 0xffffff, 0.9);
-        self.art(
-            "war",
-            [77, 0, 18, 30],
-            [x + 2, y + 2, h - 4, h - 4],
-            0xc0c4c9,
-            0.85,
-        );
-        self.art(
-            "war",
-            [78, 32, 32, 33],
-            [x + 1, y + 1, h - 2, h - 2],
-            0xcfd3d7,
-            0.9,
-        );
-        self.rect(x + h, y + 1, w - h - 1, 29, 0x272934);
-        self.art(
-            "list",
-            [115, 109, 140, 19],
-            [x + h, y + 1, w - h - 1, 29],
-            0xeeeeff,
-            0.94,
-        );
-        self.rect(x + h, y + 29, w - h - 1, 2, 0x040506);
-        self.outline(x, y, w, h, 2, 0x72828c);
+        self.cached(Layer::Party, [x - 2, y - 2, w + 4, h + 4], |ui| {
+            ui.rect(x - 2, y - 2, w + 4, h + 4, 0x010204);
+            ui.rect(x, y, w, h, 0x14171a);
+            ui.art("party", [0, 0, 77, 39], [x, y, w, h], 0xffffff, 0.9);
+            ui.art(
+                "war",
+                [77, 0, 18, 30],
+                [x + 2, y + 2, h - 4, h - 4],
+                0xc0c4c9,
+                0.85,
+            );
+            ui.art(
+                "war",
+                [78, 32, 32, 33],
+                [x + 1, y + 1, h - 2, h - 2],
+                0xcfd3d7,
+                0.9,
+            );
+            ui.rect(x + h, y + 1, w - h - 1, 29, 0x272934);
+            ui.art(
+                "list",
+                [115, 109, 140, 19],
+                [x + h, y + 1, w - h - 1, 29],
+                0xeeeeff,
+                0.94,
+            );
+            ui.rect(x + h, y + 29, w - h - 1, 2, 0x040506);
+            ui.outline(x, y, w, h, 2, 0x72828c);
+        });
         if active {
             self.art(
                 "party",

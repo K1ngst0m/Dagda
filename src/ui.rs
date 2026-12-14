@@ -3,6 +3,8 @@
 mod anim;
 pub(crate) mod assets;
 mod battle;
+mod cache;
+use cache::Layer;
 mod database;
 mod field;
 mod fusion;
@@ -111,6 +113,7 @@ pub struct Ui {
     pub canvas: Pixmap,
     fonts: [FontArc; 2],
     plates: metal::Plates,
+    cache: cache::Cache,
     art: assets::Art,
     hints: hints::Hints,
     camera: field::Camera,
@@ -162,6 +165,7 @@ impl Ui {
         Ok(Self {
             edges: false,
             plates: Default::default(),
+            cache: Default::default(),
             art: assets::Art::new(title, codec),
             hints: Default::default(),
             camera: Default::default(),
@@ -186,6 +190,7 @@ impl Ui {
         if let Some(canvas) = Pixmap::new(w, h) {
             self.canvas = canvas;
             self.plates = Default::default();
+            self.cache = Default::default();
             self.invalidate();
             self.generation = self.generation.wrapping_add(1);
         }
@@ -261,34 +266,23 @@ impl Ui {
         };
 
         let (sx, sy) = self.density();
-        let (width, height) = (self.canvas.width() as i32, self.canvas.height() as i32);
         let size = ab_glyph::PxScale {
             x: size * sx,
             y: size * sy,
         };
         let mut pen = point(x as f32 * sx, baseline as f32 * sy);
-        let pixels = self.canvas.data_mut();
         for c in s.chars() {
             let font = select(c);
             let scale = font.as_scaled(size);
             let id = scale.glyph_id(c);
-            if let Some(outline) = font.outline_glyph(id.with_scale_and_position(size, pen)) {
-                let b = outline.px_bounds();
-                outline.draw(|i, j, coverage| {
-                    let (x, y) = (b.min.x as i32 + i as i32, b.min.y as i32 + j as i32);
-                    if !(0..width).contains(&x) || !(0..height).contains(&y) {
-                        return;
-                    }
-                    let at = (y as usize * width as usize + x as usize) * 4;
-                    let a = pixels[at + 3] as f32;
-                    pixels[at + 3] = (a + (255. - a) * coverage) as u8;
-                    for k in 0..3 {
-                        let old = pixels[at + k] as f32;
-                        let next = ((col >> (16 - 8 * k)) & 255) as f32;
-                        pixels[at + k] = (old + (next - old) * coverage) as u8;
-                    }
-                });
-            }
+            self.cache.glyphs.paint(
+                &mut self.canvas,
+                font,
+                id.with_scale_and_position(size, pen),
+                c,
+                bold,
+                col,
+            );
             pen.x += scale.h_advance(id)
         }
     }
