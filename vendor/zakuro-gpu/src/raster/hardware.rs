@@ -22,6 +22,7 @@ use ash::vk;
 mod depth_scale;
 mod display;
 mod staging;
+mod warm;
 
 use super::{BoundTexture, DepthMap, DrawnTexture, Pass, Screen, Wrap, TEXTURE_UNIT_BASES};
 use crate::blend::LogicOp;
@@ -1386,6 +1387,7 @@ enum Translation {
 enum Job {
     /// a program to translate
     Translate(ProgramKey, Arc<Program>),
+    Warm(ProgramKey, Arc<warm::Seed>),
     /// a pipeline to compile, w/ its vertex shader's module
     Compile(PipelineKey, vk::ShaderModule),
 }
@@ -1394,6 +1396,7 @@ enum Job {
 enum Made {
     /// the SPIR-V and the source it came from, programs that run the same share a module by it
     Translated(ProgramKey, Result<(Vec<u32>, String), String>),
+    Warmed(ProgramKey, Result<(Vec<u32>, String), String>),
     Compiled(PipelineKey, Result<vk::Pipeline, String>),
 }
 
@@ -1479,6 +1482,7 @@ impl Compiler {
         match job {
             Job::Translate(..) => waiting.translations.push_back(job),
             Job::Compile(..) => waiting.compiles.push(job),
+            Job::Warm(..) => waiting.compiles.insert(0, job),
         }
         ready.notify_one();
         self.outstanding += 1;
@@ -1556,6 +1560,30 @@ fn compile(
     }
 }
 
+fn translate_vertex(key: ProgramKey, program: Arc<Program>) -> Result<(Vec<u32>, String), String> {
+    let started = std::time::Instant::now();
+    // a panic is a bug in the translation, the interpreter can cover for it
+    let source = std::panic::catch_unwind(|| glsl::translate(&program, key.1, &key.2, key.3))
+        .unwrap_or_else(|_| Err("the translation panicked".to_owned()));
+    let made = source.and_then(|source| Ok((glsl::compile(&source)?, source)));
+    match &made {
+        Ok(_) => log::debug!(
+            target: "zakuro_gpu::programs",
+            "translated program {:016X} from {} in {:.1} ms",
+            key.0,
+            key.1,
+            started.elapsed().as_secs_f64() * 1000.0
+        ),
+        Err(error) => log::debug!(
+            target: "zakuro_gpu::programs",
+            "program {:016X} from {} stays interpreted, {error}",
+            key.0,
+            key.1
+        ),
+    }
+    made
+}
+
 /// a job done, on the compiler thread or, when waiting for it, on the caller's
 fn work(
     job: Job,
@@ -1568,28 +1596,8 @@ fn work(
 ) -> Made {
     let started = std::time::Instant::now();
     match job {
-        Job::Translate(key, program) => {
-            // a panic is a bug in the translation, the interpreter can cover for it
-            let source = std::panic::catch_unwind(|| glsl::translate(&program, key.1, &key.2, key.3))
-                .unwrap_or_else(|_| Err("the translation panicked".to_owned()));
-            let made = source.and_then(|source| Ok((glsl::compile(&source)?, source)));
-            match &made {
-                Ok(_) => log::debug!(
-                    target: "zakuro_gpu::programs",
-                    "translated program {:016X} from {} in {:.1} ms",
-                    key.0,
-                    key.1,
-                    started.elapsed().as_secs_f64() * 1000.0
-                ),
-                Err(error) => log::debug!(
-                    target: "zakuro_gpu::programs",
-                    "program {:016X} from {} stays interpreted, {error}",
-                    key.0,
-                    key.1
-                ),
-            }
-            Made::Translated(key, made)
-        }
+        Job::Translate(key, program) => Made::Translated(key, translate_vertex(key, program)),
+        Job::Warm(key, seed) => Made::Warmed(key, translate_vertex(key, seed.prepare())),
         Job::Compile(key, module) => {
             let modules = [module, fragment_module(fragments, &key)];
             let made = compile_pipeline(device, cache, layout, modules, &key, vk::PipelineCreateFlags::empty(), dynamic, depth_format);
@@ -1772,6 +1780,7 @@ pub struct Hardware {
     scratch: Vec<u8>,
     /// the programs seen and how far their translation got
     translated: QuickMap<ProgramKey, Translation>,
+    warm: warm::Warm,
     variants: QuickMap<(u64, u32), u32>,
     /// the last draw's program and how far its translation got, the next draw mostly shares it till the compiler brings anything in
     last_translation: Option<(ProgramKey, Translation)>,
@@ -2082,6 +2091,7 @@ impl Hardware {
                 translates: std::env::var_os("ZAKURO_INTERPRET_SHADERS").is_none(),
                 scratch: Vec::new(),
                 translated: QuickMap::default(),
+                warm: warm::Warm::default(),
                 variants: QuickMap::default(),
                 last_translation: None,
                 modules: HashMap::new(),
@@ -2204,6 +2214,11 @@ impl Hardware {
             )?;
             // the generic pipelines, while the title starts, a draw that needs one b4 it's made makes it itself, like b4
             hardware.warm_generic(false);
+            if !hardware.waits && hardware.translates && !hardware.generic && !hardware.compiler.threads.is_empty() {
+                if let Some(path) = hardware.kept_pipelines.as_deref() {
+                    hardware.warm = warm::Warm::open(path, &mut hardware.compiler);
+                }
+            }
             // One 480x400 colour target and both depth planes fit in 2 MiB.
             // Reserve the cached mapping before play. On constrained hosts
             // run() can still request just the bytes it needs on demand.
@@ -3695,7 +3710,11 @@ impl Hardware {
         match unit.prepared() {
             Some(program) => {
                 self.translated.insert(key, Translation::Pending);
-                self.hand(Job::Translate(key, program));
+                if let Some(compiled) = self.warm.request(key, unit) {
+                    self.take(Made::Translated(key, Ok(compiled)));
+                } else {
+                    self.hand(Job::Translate(key, program));
+                }
             }
             None => {
                 self.translated.insert(key, Translation::Failed);
@@ -3738,6 +3757,13 @@ impl Hardware {
         // a translation may have come in or gone back to the interpreter
         self.last_translation = None;
         match made {
+            Made::Warmed(key, result) => {
+                if let Ok(compiled) = result {
+                    if !self.translated.contains_key(&key) {
+                        self.warm.completed(key, compiled);
+                    }
+                }
+            }
             Made::Translated(key, Ok((words, source))) => {
                 let module = match self.modules.get(&source) {
                     Some(&module) => module,
@@ -6188,6 +6214,7 @@ impl Drop for Hardware {
             let _ = self.device.device_wait_idle();
             if let Some(path) = &self.kept_pipelines {
                 save_pipeline_cache(&self.device, self.pipeline_cache, path);
+                self.warm.save();
             }
             self.device.destroy_pipeline_cache(self.pipeline_cache, None);
             for texture in self.textures.values() {
