@@ -11,6 +11,7 @@ use crate::lighting::{Lighting, Tables};
 #[cfg(feature = "vulkan")]
 pub(crate) mod hardware;
 mod tiles;
+pub(crate) use tiles::halve_565;
 use crate::texture::TextureFormat;
 use crate::shader::{self, ShaderUnit, Vec4};
 use crate::{format::ColorFormat, GpuMemory};

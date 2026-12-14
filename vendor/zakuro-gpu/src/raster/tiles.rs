@@ -68,10 +68,90 @@ pub(super) fn encode_565_flipped(src: &[Pixel], stride: usize, bytes: &mut [u8])
     }
 }
 
+// Four consecutive Morton samples make one pixel in the next mip.
+// Expand before averaging: averaging five-bit values would change the
+// rounding of highlights and those errors compound at the next level.
+pub(crate) fn halve_565(
+    input: &[u8],
+    input_width: u32,
+    output: &mut [u8],
+    output_width: u32,
+    (width, height): (u32, u32),
+) {
+    #[cfg(target_arch = "x86_64")]
+    if std::is_x86_feature_detected!("avx2") {
+        // SAFETY: AVX2 is available, and every tile is a checked subslice.
+        return unsafe { avx::halve(input, input_width, output, output_width, (width, height)) };
+    }
+    for y in (0..height).step_by(4) {
+        for x in (0..width).step_by(4) {
+            let from = crate::morton(x * 2, y * 2, input_width, 2);
+            let to = crate::morton(x, y, output_width, 2);
+            let src = input[from..from + 128].as_chunks::<8>().0;
+            for (four, out) in src.iter().zip(output[to..to + 32].as_chunks_mut::<2>().0) {
+                let (mut r, mut g, mut b) = (2u16, 2u16, 2u16);
+                for sample in four.as_chunks::<2>().0 {
+                    let v = u16::from_le_bytes(*sample);
+                    let (x, y, z) = (v >> 11, (v >> 5) & 63, v & 31);
+                    r += (x << 3) | (x >> 2);
+                    g += (y << 2) | (y >> 4);
+                    b += (z << 3) | (z >> 2);
+                }
+                *out = (((r >> 5) << 11) | ((g >> 4) << 5) | (b >> 5)).to_le_bytes();
+            }
+        }
+    }
+}
+
 #[cfg(target_arch = "x86_64")]
 mod avx {
     use super::*;
     use std::arch::x86_64::*;
+
+    // A tile contains 16 consecutive 2x2 blocks. Horizontal adds keep
+    // 128-bit lanes separate until we put the final pairs back in order.
+    #[target_feature(enable = "avx2")]
+    pub(super) unsafe fn halve(
+        input: &[u8],
+        input_width: u32,
+        output: &mut [u8],
+        output_width: u32,
+        (width, height): (u32, u32),
+    ) {
+        for y in (0..height).step_by(4) {
+            for x in (0..width).step_by(4) {
+                let from = crate::morton(x * 2, y * 2, input_width, 2);
+                let to = crate::morton(x, y, output_width, 2);
+                let src = &input[from..from + 128];
+                let dst = &mut output[to..to + 32];
+                // SAFETY: four disjoint 32-byte reads and one 32-byte store.
+                let words = [0, 32, 64, 96]
+                    .map(|offset| unsafe { _mm256_loadu_si256(src.as_ptr().add(offset).cast()) });
+                let sum = |[a, b, c, d]: [__m256i; 4]| {
+                    let ab = _mm256_hadd_epi16(a, b);
+                    let cd = _mm256_hadd_epi16(c, d);
+                    _mm256_add_epi16(_mm256_hadd_epi16(ab, cd), _mm256_set1_epi16(2))
+                };
+                let expand5 =
+                    |n| _mm256_or_si256(_mm256_slli_epi16::<3>(n), _mm256_srli_epi16::<2>(n));
+                let r = sum(words.map(|v| expand5(_mm256_srli_epi16::<11>(v))));
+                let b = sum(words.map(|v| expand5(_mm256_and_si256(v, _mm256_set1_epi16(31)))));
+                let g = sum(words.map(|v| {
+                    let n = _mm256_and_si256(_mm256_srli_epi16::<5>(v), _mm256_set1_epi16(63));
+                    _mm256_or_si256(_mm256_slli_epi16::<2>(n), _mm256_srli_epi16::<4>(n))
+                }));
+                let r = _mm256_slli_epi16::<11>(_mm256_srli_epi16::<5>(r));
+                let g = _mm256_slli_epi16::<5>(_mm256_srli_epi16::<4>(g));
+                let b = _mm256_srli_epi16::<5>(b);
+                let pixels = _mm256_or_si256(r, _mm256_or_si256(g, b));
+                let order = _mm256_setr_epi32(0, 4, 1, 5, 2, 6, 3, 7);
+                let result = _mm256_permutevar8x32_epi32(pixels, order);
+                unsafe {
+                    _mm256_storeu_si256(dst.as_mut_ptr().cast(), result);
+                }
+            }
+        }
+    }
 
     // Rearrange each 4x2 block to two rows of four 16-bit pixels, then
     // concatenate each row with its right half and expand eight pixels at once.

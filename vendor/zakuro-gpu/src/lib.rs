@@ -1499,29 +1499,7 @@ fn halve_tiles(input: &[u8], input_width: u32, output: &mut [u8], output_width: 
     }
 }
 
-// Four consecutive Morton samples make one pixel in the next mip.
-// Expand before averaging: averaging five-bit values would change the
-// rounding of highlights and those errors compound at the next level.
-fn halve_565(input: &[u8], input_width: u32, output: &mut [u8], output_width: u32, (width, height): (u32, u32)) {
-    for y in (0..height).step_by(4) {
-        for x in (0..width).step_by(4) {
-            let from = morton(x * 2, y * 2, input_width, 2);
-            let to = morton(x, y, output_width, 2);
-            let src = input[from..from + 128].as_chunks::<8>().0;
-            for (four, out) in src.iter().zip(output[to..to + 32].as_chunks_mut::<2>().0) {
-                let (mut r, mut g, mut b) = (2u16, 2u16, 2u16);
-                for sample in four.as_chunks::<2>().0 {
-                    let v = u16::from_le_bytes(*sample);
-                    let (x, y, z) = (v >> 11, (v >> 5) & 63, v & 31);
-                    r += (x << 3) | (x >> 2);
-                    g += (y << 2) | (y >> 4);
-                    b += (z << 3) | (z >> 2);
-                }
-                *out = (((r >> 5) << 11) | ((g >> 4) << 5) | (b >> 5)).to_le_bytes();
-            }
-        }
-    }
-}
+use raster::halve_565;
 
 /// turns a GSP register offset into an index into our external register file
 fn external_index(gsp_offset: u32) -> Option<usize> {
