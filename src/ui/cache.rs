@@ -18,7 +18,7 @@ type Key = (Layer, [i32; 4]);
 
 struct Tile {
     used: u64,
-    before: Pixmap,
+    before: Option<Pixmap>,
     after: Pixmap,
 }
 
@@ -28,37 +28,46 @@ pub(super) struct Cache {
     bytes: usize,
     drawing: bool,
     pub(super) glyphs: Glyphs,
+    pub(super) glows: super::glow::Glows,
 }
 
 impl Ui {
     pub(super) fn cached(&mut self, layer: Layer, dest: [i32; 4], draw: impl FnOnce(&mut Self)) {
         let [x, y, w, h] = dest;
-        if self.cache.drawing || w <= 0 || h <= 0 {
+        if self.cache.drawing
+            || w < 4
+            || h < 4
+            || (matches!(layer, Layer::Party) && (w < h || h < 35))
+        {
             return draw(self);
         }
         let key = (layer, dest);
         let (sx, sy) = self.density();
-        // Include the antialiased fringe, even at fractional DPI.
-        let l = ((x as f32 * sx).floor() as i32 - 1).max(0);
-        let t = ((y as f32 * sy).floor() as i32 - 1).max(0);
-        let r = (((x + w) as f32 * sx).ceil() as i32 + 1).min(self.canvas.width() as i32);
-        let b = (((y + h) as f32 * sy).ceil() as i32 + 1).min(self.canvas.height() as i32);
+        // At integral density these three painters always overwrite the
+        // entire tile with an opaque base. Other draws depend on the backdrop.
+        let integral = sx.fract() == 0. && sy.fract() == 0.;
+        let opaque = integral && matches!(layer, Layer::Panel | Layer::Row | Layer::Party);
+        let fringe = i32::from(!integral);
+        let l = ((x as f32 * sx).floor() as i32 - fringe).max(0);
+        let t = ((y as f32 * sy).floor() as i32 - fringe).max(0);
+        let r = (((x + w) as f32 * sx).ceil() as i32 + fringe).min(self.canvas.width() as i32);
+        let b = (((y + h) as f32 * sy).ceil() as i32 + fringe).min(self.canvas.height() as i32);
         if l >= r || t >= b {
             return draw(self);
         }
         let stride = self.canvas.width() as usize * 4;
         let first = t as usize * stride + l as usize * 4;
         let pitch = (r - l) as usize * 4;
-        let bytes = pitch * (b - t) as usize * 2;
+        let bytes = pitch * (b - t) as usize * if opaque { 1 } else { 2 };
         if let Some(tile) = self.cache.tiles.get_mut(&key) {
             let pixels = &mut self.canvas.data_mut()[first..];
-            if tile
-                .before
-                .data()
-                .chunks_exact(pitch)
-                .zip(pixels.chunks(stride))
-                .all(|(a, b)| a == &b[..pitch])
-            {
+            if tile.before.as_ref().is_none_or(|image| {
+                image
+                    .data()
+                    .chunks_exact(pitch)
+                    .zip(pixels.chunks(stride))
+                    .all(|(a, b)| a == &b[..pitch])
+            }) {
                 tile.used = self.generation;
                 for (src, dst) in tile
                     .after
@@ -88,14 +97,14 @@ impl Ui {
                 .cache
                 .tiles
                 .values()
-                .map(|t| 2 * t.before.data().len())
+                .map(|t| t.after.data().len() + t.before.as_ref().map_or(0, |p| p.data().len()))
                 .sum();
             if self.cache.bytes + bytes > LIMIT {
                 return draw(self);
             }
         }
         let rect = IntRect::from_ltrb(l, t, r, b).unwrap();
-        let before = self.canvas.clone_rect(rect).unwrap();
+        let before = (!opaque).then(|| self.canvas.clone_rect(rect).unwrap());
         self.cache.drawing = true;
         draw(self);
         self.cache.drawing = false;

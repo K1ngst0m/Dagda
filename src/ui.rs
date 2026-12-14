@@ -8,6 +8,7 @@ use cache::Layer;
 mod database;
 mod field;
 mod fusion;
+mod glow;
 mod hints;
 mod inventory;
 pub mod layout;
@@ -206,6 +207,24 @@ impl Ui {
         Transform::from_scale(sx, sy)
     }
     fn rect(&mut self, x: i32, y: i32, w: i32, h: i32, col: u32) {
+        let (sx, sy) = self.density();
+        if sx.fract() == 0. && sy.fract() == 0. {
+            let width = self.canvas.width() as usize;
+            let left = x.max(0) as usize * sx as usize;
+            let right = (x + w).min(W as i32).max(0) as usize * sx as usize;
+            let top = y.max(0) as usize * sy as usize;
+            let bottom = (y + h).min(H as i32).max(0) as usize * sy as usize;
+            if left >= right || top >= bottom {
+                return;
+            }
+            let [_, r, g, b] = col.to_be_bytes();
+            let fill = tiny_skia::PremultipliedColorU8::from_rgba(r, g, b, 255).unwrap();
+            let pixels = self.canvas.pixels_mut();
+            for row in top..bottom {
+                pixels[row * width + left..row * width + right].fill(fill);
+            }
+            return;
+        }
         if let Some(r) = Rect::from_xywh(x as f32, y as f32, w as f32, h as f32) {
             let mut paint = Paint::default();
             paint.set_color(color(col));

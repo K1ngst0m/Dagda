@@ -18,6 +18,10 @@ fn portrait_tint(ailments: u16) -> u32 {
     }
 }
 
+fn party_glow(key: &str, crop: [i32; 4]) -> bool {
+    key == "party" && crop == [162, 30, 86, 49]
+}
+
 impl Ui {
     pub fn prepare(&mut self, game: &Game, title: &zakuro_fs::Title) {
         if let Some(m) = game.map.as_ref().filter(|m| m.world.is_some()) {
@@ -113,6 +117,9 @@ impl Ui {
         alpha: f32,
         rotation: Option<(f32, i32, i32)>,
     ) {
+        if party_glow(key, crop) && rotation.is_none() {
+            return self.paint_sprite(key, crop, dest, tint, alpha, None);
+        }
         if rotation.is_none() && dest[2] * dest[3] >= 256 {
             if let Some((&name, _)) = self.art.sheets.get_key_value(key) {
                 return self.cached(
@@ -198,6 +205,14 @@ impl Ui {
                 None,
             );
         } else {
+            if party_glow(key, crop)
+                && self
+                    .cache
+                    .glows
+                    .paint(&mut self.canvas, &piece, tint, dest, alpha)
+            {
+                return;
+            }
             Self::blit(&mut self.canvas, piece.as_ref(), dest, alpha);
         }
     }
@@ -271,6 +286,9 @@ impl Ui {
         );
     }
     fn crop_face(&mut self, id: u16, x: i32, y: i32, sz: i32, percent: u32, tint: u32) {
+        if !matches!(self.art.portraits.get(&id), Some(Some(_))) {
+            return;
+        }
         self.cached(Layer::Portrait(id, percent, tint), [x, y, sz, sz], |ui| {
             let Some(Some(pic)) = ui.art.portraits.get(&id) else {
                 return;
@@ -286,6 +304,12 @@ impl Ui {
         });
     }
     pub(super) fn shade(&mut self, x: i32, y: i32, w: i32, h: i32, rgb: u32, a: u8) {
+        if a == 0 {
+            return;
+        }
+        if a == 255 {
+            return self.rect(x, y, w, h, rgb);
+        }
         if let Some(r) = Rect::from_xywh(x as f32, y as f32, w as f32, h as f32) {
             let mut p = Paint::default();
             p.set_color_rgba8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, a);
