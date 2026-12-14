@@ -12,8 +12,7 @@ pub(super) struct Damage {
     // The selection pulse is periodic. Conditions and the golden portrait
     // have independent clocks, so keep painting them even on a cache hit.
     live: Vec<[u32; 4]>,
-    pulses: std::collections::HashMap<u32, Vec<Pixmap>>,
-    bytes: usize,
+    pulses: Pulses,
     phase: u32,
     hit: bool,
     active: usize,
@@ -105,18 +104,141 @@ fn sparse_bands_include_edges_and_partial_rows() {
     }
 }
 
-impl Damage {
-    fn copy_cycle(&self, canvas: &mut Pixmap) {
-        let parts = &self.pulses[&self.phase];
-        let (width, height) = (canvas.width(), canvas.height());
-        for (&a, part) in self.regions.iter().zip(parts) {
-            let [l, t, r, b] = pixels(a, width, height);
-            for (y, src) in (t..b).zip(part.pixels().chunks_exact((r - l) as usize)) {
-                let pos = y * width;
-                canvas.pixels_mut()[(pos + l) as usize..(pos + r) as usize].copy_from_slice(src);
+// The animated halo spans an entire portrait or selected row, but most of
+// its interior is opaque text and artwork. Keep one full reference and just
+// the changed runs of each subsequent phase. Compare the final pixels rather
+// than assuming that even a custom atlas has a transparent centre.
+#[derive(Default)]
+struct Pulses {
+    base: Frame,
+    frames: std::collections::HashMap<u32, Frame>,
+    last: Option<u32>,
+    bytes: usize,
+}
+
+#[derive(Default)]
+struct Frame {
+    runs: Vec<Run>,
+    data: Vec<u8>,
+}
+
+struct Run {
+    canvas: usize,
+    base: usize,
+    len: usize,
+}
+
+impl Frame {
+    fn bytes(&self) -> usize {
+        self.data.capacity() + self.runs.capacity() * std::mem::size_of::<Run>()
+    }
+
+    fn push(&mut self, src: &[u8], canvas: usize, base: usize) {
+        self.runs.push(Run {
+            canvas,
+            base,
+            len: src.len(),
+        });
+        self.data.extend_from_slice(src);
+    }
+
+    fn difference(&self, canvas: &[u8]) -> Self {
+        let mut out = Self::default();
+        for row in &self.runs {
+            let current = &canvas[row.canvas..][..row.len];
+            let original = &self.data[row.base..][..row.len];
+            if current == original {
+                continue;
+            }
+            const BLOCK: usize = 64;
+            let mut start = None;
+            let (blocks, tail) = current.as_chunks::<BLOCK>();
+            let (base, rest) = original.as_chunks::<BLOCK>();
+            for (n, (a, b)) in blocks.iter().zip(base).enumerate() {
+                let at = n * BLOCK;
+                if a != b {
+                    start.get_or_insert(at);
+                } else if let Some(l) = start.take() {
+                    out.push(&current[l..at], row.canvas + l, row.base + l);
+                }
+            }
+            if let Some(l) = start {
+                out.push(&current[l..], row.canvas + l, row.base + l);
+            } else if tail != rest {
+                let l = blocks.len() * BLOCK;
+                out.push(tail, row.canvas + l, row.base + l);
             }
         }
+        out.data.shrink_to_fit();
+        out.runs.shrink_to_fit();
+        out
     }
+}
+
+impl Pulses {
+    fn remember(&mut self, phase: u32, image: &Pixmap, regions: &[[u32; 4]], live: &[[u32; 4]]) {
+        const LIMIT: usize = 64 << 20;
+        self.last = None;
+        if self.bytes >= LIMIT {
+            return;
+        }
+        let next = if self.frames.is_empty() {
+            for &area in regions {
+                // Live overlays are repainted on every hit, even when they
+                // overlap a cached pulse. They need no reference of their own.
+                if live.contains(&area) {
+                    continue;
+                }
+                let [l, t, r, b] = pixels(area, image.width(), image.height());
+                let len = (r - l) as usize * 4;
+                if self.base.data.len() + len * (b - t) as usize > LIMIT {
+                    self.base = Frame::default();
+                    self.bytes = LIMIT;
+                    return;
+                }
+                for y in t..b {
+                    let start = (y * image.width() + l) as usize * 4;
+                    self.base
+                        .push(&image.data()[start..][..len], start, self.base.data.len());
+                }
+            }
+            self.base.data.shrink_to_fit();
+            self.bytes = self.base.bytes();
+            Frame::default()
+        } else {
+            self.base.difference(image.data())
+        };
+        if self.bytes + next.bytes() <= LIMIT {
+            self.bytes += next.bytes();
+            self.frames.insert(phase, next);
+            self.last = Some(phase);
+        } else {
+            if self.frames.is_empty() {
+                self.base = Frame::default();
+            }
+            self.bytes = LIMIT;
+        }
+    }
+
+    fn apply(&mut self, phase: u32, image: &mut Pixmap) {
+        // The previous phase and this phase can touch disjoint pixels.
+        // An uncached predecessor requires restoring the entire reference.
+        let canvas = image.data_mut();
+        let old = self.last.map_or(&self.base, |k| &self.frames[&k]);
+        for r in &old.runs {
+            canvas[r.canvas..][..r.len].copy_from_slice(&self.base.data[r.base..][..r.len]);
+        }
+        let next = &self.frames[&phase];
+        let mut src = next.data.as_slice();
+        for r in &next.runs {
+            canvas[r.canvas..][..r.len].copy_from_slice(&src[..r.len]);
+            src = &src[r.len..];
+        }
+        self.last = Some(phase);
+    }
+}
+
+impl Damage {
     pub fn replaying(&self) -> bool {
         self.replay
     }
@@ -319,10 +441,10 @@ impl Ui {
         }
         damage.active = 0;
         damage.phase = self.motion.pulse().to_bits();
-        damage.hit = damage.replay && damage.pulses.contains_key(&damage.phase);
+        damage.hit = damage.replay && damage.pulses.frames.contains_key(&damage.phase);
         damage.tracking = track;
         if damage.hit && damage.live.is_empty() {
-            damage.copy_cycle(&mut self.canvas);
+            damage.pulses.apply(damage.phase, &mut self.canvas);
             damage.replay = false;
             damage.partial = true;
             return false;
@@ -341,8 +463,7 @@ impl Ui {
         damage.regions.clear();
         damage.backdrops.clear();
         damage.live.clear();
-        damage.pulses.clear();
-        damage.bytes = 0;
+        damage.pulses = Pulses::default();
         damage.hit = false;
         if let Some(areas) = &damage.occupied {
             let stride = self.canvas.width() as usize * 4;
@@ -383,23 +504,13 @@ impl Ui {
             std::mem::swap(damage.scratch.as_mut().unwrap(), &mut self.canvas);
             let image = damage.scratch.as_ref().unwrap();
             let (width, height) = (self.canvas.width(), self.canvas.height());
-            let extra: usize = damage.backdrops.iter().map(|im| im.data().len()).sum();
-            if !damage.hit && damage.bytes + extra <= 64 << 20 {
-                let parts = damage
-                    .regions
-                    .iter()
-                    .map(|&a| {
-                        let [l, t, r, b] = pixels(a, width, height);
-                        let rect = tiny_skia::IntRect::from_xywh(l as i32, t as i32, r - l, b - t)
-                            .unwrap();
-                        image.clone_rect(rect).unwrap()
-                    })
-                    .collect();
-                damage.pulses.insert(damage.phase, parts);
-                damage.bytes += extra;
+            if !damage.hit {
+                damage
+                    .pulses
+                    .remember(damage.phase, image, &damage.regions, &damage.live);
             }
             let area = if damage.hit {
-                damage.copy_cycle(&mut self.canvas);
+                damage.pulses.apply(damage.phase, &mut self.canvas);
                 &damage.live
             } else {
                 &damage.regions
@@ -417,4 +528,38 @@ impl Ui {
         }
         true
     }
+}
+
+#[test]
+fn pulse_deltas_restore_overlapping_rows_and_partial_blocks() {
+    // The regions overlap and the right edge isn't on a cache line.
+    let (w, h) = (127, 39);
+    let areas = [[0, 0, 840, 600], [400, 180, W, H]];
+    let mut phases = Pulses::default();
+    let mut frames = Vec::new();
+    for (k, (begin, end)) in [(0, 0), (15, 44), (91, 127), (2, 9), (35, 126)]
+        .into_iter()
+        .enumerate()
+    {
+        let mut img = Pixmap::new(w, h).unwrap();
+        for y in 10..22 {
+            for x in begin..end {
+                let i = ((y * w + x) * 4) as usize;
+                img.data_mut()[i..i + 4].copy_from_slice(&[x as u8, y as u8, k as u8, 255]);
+            }
+        }
+        phases.remember(k as u32, &img, &areas, &[]);
+        frames.push(img);
+    }
+    let mut out = frames.last().unwrap().clone();
+    for k in [3, 4, 1, 2, 2, 0, 3] {
+        phases.apply(k, &mut out);
+        assert!(out.data() == frames[k as usize].data());
+    }
+    phases.bytes = 64 << 20;
+    out = frames[2].clone();
+    phases.remember(5, &out, &areas, &[]);
+    assert!(!phases.frames.contains_key(&5));
+    phases.apply(0, &mut out);
+    assert!(out.data() == frames[0].data());
 }
