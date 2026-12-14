@@ -125,11 +125,15 @@ impl Ui {
         // the plate behind the artwork. Badges are drawn afterwards.
         self.damage
             .track(&mut self.canvas, [x, y, size, size], true);
+        let alpha = self.motion.smirk(unit.id);
+        if add_light(&mut self.canvas, [x, y, size, size], alpha) {
+            return;
+        }
         let mut light = Paint {
             blend_mode: tiny_skia::BlendMode::Plus,
             ..Default::default()
         };
-        light.set_color_rgba8(255, 178, 20, self.motion.smirk(unit.id));
+        light.set_color_rgba8(255, 178, 20, alpha);
         if let Some(tile) = Rect::from_xywh(x as f32, y as f32, size as f32, size as f32) {
             let tf = self.transform();
             self.canvas.fill_rect(tile, &light, tf, None);
@@ -1014,4 +1018,72 @@ impl Ui {
             self.action_footer(game);
         }
     }
+}
+
+// The portrait's additive highlight is a saturated sum of premultiplied
+// bytes. Leave partial pixel coverage to the antialiased painter.
+fn add_light(canvas: &mut Pixmap, [x, y, w, h]: [i32; 4], alpha: u8) -> bool {
+    let sx = canvas.width() as f32 / W as f32;
+    let sy = canvas.height() as f32 / H as f32;
+    let edges = [
+        x as f32 * sx,
+        y as f32 * sy,
+        (x + w) as f32 * sx,
+        (y + h) as f32 * sy,
+    ];
+    if edges.iter().any(|v| v.fract() != 0.) {
+        return false;
+    }
+    let [l, t, r, b] = edges.map(|v| v as usize);
+    let stride = canvas.width() as usize;
+    let bottom = b.min(canvas.height() as usize);
+    let right = r.min(stride);
+    if l >= right || t >= bottom {
+        return true;
+    }
+    let mul = |c: u16| ((u16::from(alpha) * c + 127) / 255) as u8;
+    let src = [alpha, mul(178), mul(20), alpha];
+    let pixels = canvas.data_mut().as_chunks_mut::<4>().0;
+    for row in t..bottom {
+        for dst in &mut pixels[row * stride + l..row * stride + right] {
+            for c in 0..4 {
+                dst[c] = dst[c].saturating_add(src[c]);
+            }
+        }
+    }
+    true
+}
+
+#[test]
+fn portrait_overlay_matches_additive_painter() {
+    let mut image = Pixmap::new(W, H).unwrap();
+    for a in 0..=255u8 {
+        for (i, px) in image.data_mut()[..4 * W as usize]
+            .chunks_exact_mut(4)
+            .enumerate()
+        {
+            px.copy_from_slice(&[i as u8, (i * 11) as u8, (i * 7) as u8, 255]);
+        }
+        let mut target = image
+            .clone_rect(tiny_skia::IntRect::from_xywh(0, 0, W, 1).unwrap())
+            .unwrap();
+        let mut paint = Paint {
+            blend_mode: tiny_skia::BlendMode::Plus,
+            ..Default::default()
+        };
+        paint.set_color_rgba8(255, 178, 20, a);
+        target.fill_rect(
+            Rect::from_xywh(7., 0., 511., 1.).unwrap(),
+            &paint,
+            Transform::identity(),
+            None,
+        );
+        assert!(add_light(&mut image, [7, 0, 511, 1], a));
+        assert_eq!(&image.data()[..4 * W as usize], target.data(), "alpha={a}");
+    }
+    assert!(!add_light(
+        &mut Pixmap::new(1920, 1080).unwrap(),
+        [25, 28, 90, 90],
+        70
+    ));
 }
