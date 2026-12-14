@@ -28,6 +28,7 @@ if [[ ! -f "$archive" ]]; then
 fi
 icon="$out/dagda-icon.o"
 "$host-windres" -I "$PWD/scripts" "$PWD/scripts/dagda.rc" -O coff -o "$icon"
+export CMAKE="$PWD/scripts/cmake-sdl"
 cargo +stable rustc --locked --release --features bundled-sdl --target "$target" --bin dagda "$@" -- -L "native=$(dirname "$archive")" -C "link-arg=$icon"
 exe="$out/$target/release/dagda.exe"
 imports=$("$host-objdump" -p "$exe" | awk '/DLL Name:/ {print $3}')

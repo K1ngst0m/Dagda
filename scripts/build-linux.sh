@@ -9,7 +9,7 @@ mkdir -p "$out"
 cargo +stable fetch --locked --target x86_64-unknown-linux-gnu
 podman build -t localhost/dagda-build:22.04 -f scripts/Containerfile scripts
 mounts=()
-for source in src vendor profiles examples Cargo.lock Cargo.toml build.rs; do
+for source in scripts src vendor profiles examples Cargo.lock Cargo.toml build.rs; do
     mounts+=(-v "$PWD/$source:/src/$source:ro")
 done
 podman run --rm --network=none "${mounts[@]}" -v "$out:/out:rw" -v "$toolchain:/toolchain:ro" \

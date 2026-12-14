@@ -7,4 +7,5 @@ RUN apt-get update && apt-get install -y --no-install-recommends build-essential
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 ENV PATH=/toolchain/bin:$PATH
+ENV CMAKE=/src/scripts/cmake-sdl
 ENTRYPOINT ["cargo","build","--locked","--offline","--release","--features","bundled-sdl"]
