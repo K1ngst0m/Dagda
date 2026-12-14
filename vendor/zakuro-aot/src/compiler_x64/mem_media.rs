@@ -350,6 +350,49 @@ impl FnEmitter<'_> {
         true
     }
 
+    /// Plain adjacent LDRs or STRs in one block can share the page lookup.
+    /// Only combine ascending addresses so the existing crossing and slow
+    /// paths still perform individual bus transactions in program order.
+    /// Return the number of additional instructions already emitted.
+    pub(crate) fn adjacent_words(&mut self, op: u32, insns: &[u32], observe: &[(u32, u32)]) -> usize {
+        let base = (op >> 16) & 15;
+        if base == 15 || insns.len() < 2 {
+            return 0;
+        }
+        let load = op & (1 << 20) != 0;
+        let offset = |op: u32| {
+            let magnitude = (op & 4095) as i32;
+            if op & (1 << 23) != 0 { magnitude } else { -magnitude }
+        };
+        let first = offset(op);
+        let mut regs = [SpanWord::Gpr(0); 16];
+        let mut count = 0;
+        for (i, &a) in insns.iter().take(regs.len()).enumerate() {
+            let word = if i == 0 {
+                op
+            } else {
+                let Some(word) = self.text.read32(a) else { break };
+                if (word ^ op) & 0xff7f_0000 != 0 || offset(word) != first + 4 * i as i32
+                    || a != insns[0].wrapping_add(i as u32 * 4) || self.labels.contains(&a)
+                    || observe.iter().any(|&(at, _)| at == a)
+                {
+                    break;
+                }
+                word
+            };
+            let rd = (word >> 12) & 15;
+            if rd == 15 { break; }
+            regs[i] = SpanWord::Gpr(rd as u8);
+            count += 1;
+            if load && rd == base { break; }
+        }
+        if count < 2 { return 0; }
+        let addr = self.read_gpr(base, 0, R10);
+        self.buf.lea_r32_mem(R10, addr, first);
+        self.emit_words_span(load, &regs[..count]);
+        count - 1
+    }
+
     /// Emits a fast single-page span transfer with per-word fallback for `LDM`/`STM`/`VPUSH`/`VPOP`.
     /// `r10d` must hold starting guest address `p`. `r10` is preserved across both fast and slow paths.
     pub(crate) fn emit_words_span(&mut self, load: bool, regs: &[SpanWord]) {

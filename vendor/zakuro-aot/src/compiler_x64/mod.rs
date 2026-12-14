@@ -1834,6 +1834,7 @@ fn emit_function_pass(
     let mut label_map: BTreeMap<u32, u32> = BTreeMap::new();
     let mut spans: Vec<(u32, u32)> = Vec::new();
 
+    let mut transferred = 0;
     for (i, &address) in insns.iter().enumerate() {
         if em.labels.contains(&address) {
             em.flush_vfp_cache();
@@ -1861,9 +1862,16 @@ fn emit_function_pass(
             let second = program.text.read16(address + 2).unwrap_or(0) as u32;
             let sz = decode_thumb(op as u16, Some(second as u16), address).1;
             (em.lower_thumb(address, op, second), sz)
+        } else if transferred > 0 {
+            // Count every original instruction for spans and guest budgeting.
+            transferred -= 1;
+            (true, 4)
         } else {
             let op = program.text.read32(address).unwrap_or(0);
-            (em.lower_arm(address, op), 4)
+            if op & 0xff60_0000 == 0xe500_0000 {
+                transferred = em.adjacent_words(op, &insns[i..], options.observe);
+            }
+            (transferred != 0 || em.lower_arm(address, op), 4)
         };
         em.current_live_flags = FLAG_ALL;
 

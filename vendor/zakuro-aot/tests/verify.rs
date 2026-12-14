@@ -583,6 +583,54 @@ fn alu_shifts_and_flags_match_interpreter() {
 }
 
 #[test]
+fn adjacent_words_keep_page_boundaries_base_aliases_and_entry_points() {
+    let words = [
+        0xe500_2004, // str r2, [r0, #-4]
+        0xe580_3000, // str r3, [r0]
+        0xe580_4004, // str r4, [r0, #4]
+        0xe580_5008, // str r5, [r0, #8]
+        0xe510_6004, // ldr r6, [r0, #-4]
+        0xe590_7000, // ldr r7, [r0]
+        0xe590_8004, // ldr r8, [r0, #4]
+        0xe590_0008, // ldr r0, [r0, #8] changes the base
+        0xe590_900c, // ldr r9, [r0, #12]
+        0xe12f_ff1e,
+    ];
+    for split in [false, true] {
+        let mut seeds = vec![(BASE, Source::Entry)];
+        if split { seeds.push((BASE + 8, Source::Entry)); }
+        let (text, aot) = compile_snippet(&words, &seeds);
+        for start in [HEAP, UNMAPPED_SCRATCH] {
+            for offset in [8, 9, 0xff7, 0xffc, 0x1000, 0x1001] {
+                verify_compiled("adjacent", &text, &aot, true, |cpu, _| {
+                    cpu.regs[0] = start + offset;
+                    cpu.regs[2..6].copy_from_slice(&[0x1234_5678, 3, 4, HEAP + 24]);
+                });
+            }
+        }
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn adjacent_loads_expose_the_original_intermediate_registers() {
+    let words = [0xe590_1000u32, 0xe590_2004, 0xe590_3008, 0xe12f_ff1e];
+    let bytes: Vec<_> = words.into_iter().flat_map(u32::to_le_bytes).collect();
+    let code = Program {
+        text: Segment { base: BASE, bytes: bytes.clone() },
+        seeds: vec![(BASE, Source::Entry)],
+        slots: None,
+    };
+    let options = CompileOptions { observe: &[(BASE + 4, 1), (BASE + 4, 2)], ..Default::default() };
+    let mut compiled = compile_program(0, 0x1234, &code, &[], options, |_, _| {}).into_loaded_exec().unwrap();
+    verify_compiled("probed loads", &bytes, &compiled, true, |cpu, _| {
+        cpu.regs[0] = HEAP;
+        cpu.regs[2] = 0x1234;
+    });
+    assert_eq!(&compiled.take_observations()[..2], &[0x5a5a_5a5a, 0x1234]);
+}
+
+#[test]
 fn memory_cross_page_slow_path_exclusives_and_block_transfers_match() {
     let words = [
         // Unaligned & cross-page loads/stores at HEAP + 0xFFD, plus slow-path UNMAPPED_SCRATCH!
