@@ -720,17 +720,54 @@ pub fn terminal(m: &Memory) -> Option<List> {
     Some(list)
 }
 
+// The dungeon teleporter shares the command grid with terminals and
+// sorting, but has no terminal task. The controller omits the current
+// location, so never derive the row from a passage or map number.
+fn is_teleport_grid(kind: u8, keys: &[u8]) -> bool {
+    kind == 3 && !keys.is_empty() && keys.iter().all(|&id| matches!(id, 78..=88 | 90))
+}
+
+#[test]
+fn teleport_grid_excludes_sorting_and_the_allies_command() {
+    assert!(is_teleport_grid(3, &[78, 80, 81, 82]));
+    assert!(is_teleport_grid(3, &[79]));
+    assert!(!is_teleport_grid(3, &[]));
+    assert!(!is_teleport_grid(2, &[78, 80]));
+    assert!(!is_teleport_grid(3, &[78, 89]));
+    assert!(!is_teleport_grid(3, &[77, 78]));
+}
+
+pub fn teleporter(m: &Memory) -> Option<List> {
+    let grid = command_grid(m)?;
+    let n = word(&grid, 0x10) as usize;
+    if n > 20 || !is_teleport_grid(grid[10], &grid[0x14..0x14 + n]) {
+        return None;
+    }
+    let mut list = command_list(m, &grid)?;
+    list.mode = TERMINAL;
+    list.heading = crate::i18n::DESTINATION.into();
+    Some(list)
+}
+
 pub fn sort_menu(m: &Memory) -> Option<List> {
+    command_list(m, &command_grid(m)?)
+}
+
+fn command_grid(m: &Memory) -> Option<[u8; 0xb0]> {
     let ptr = m.plain_read32(0x57f280)?;
     let work = words::<0xb0>(m, ptr.checked_add(0x744)?)?;
     let state = word(&work, 0);
     if !(1..=3).contains(&state) {
         return None;
     }
-    let n = word(&work, 0x10) as usize;
-    let row = word(&work, 0x64) as usize;
-    let start = word(&work, 0x68) as usize;
-    if n > 20 || row + start >= n {
+    Some(work)
+}
+
+fn command_list(m: &Memory, work: &[u8; 0xb0]) -> Option<List> {
+    let n = word(work, 0x10) as usize;
+    let row = word(work, 0x64) as usize;
+    let start = word(work, 0x68) as usize;
+    if n > 20 || start >= n || row >= n - start {
         return None;
     }
     let t = table(m, 0x38, 0)?;
@@ -762,7 +799,7 @@ pub fn sort_menu(m: &Memory) -> Option<List> {
         start: start as u16,
         total: n as u16,
         entries,
-        ready: state == 2,
+        ready: word(work, 0) == 2,
         help: crate::menu::help(m),
         ..Default::default()
     })

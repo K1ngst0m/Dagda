@@ -306,6 +306,7 @@ catalog! {
     MAIN_QUESTS => "Main quests", "メインクエスト", "主线任务";
     MAP => "Map", "マップ", "地图";
     MAPPER => "Mapper", "マッパー", "地图";
+    DESTINATION => "Destination", "移動先", "目的地";
     MAPPER_DESTINATION_UNKNOWN => "Mapper Destination Unknown", "目的地不明", "目的地未知";
     MASTER_VOLUME => "Master volume", "全体音量", "主音量";
     MENU => "Menu", "メニュー", "菜单";

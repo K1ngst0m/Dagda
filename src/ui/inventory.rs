@@ -469,7 +469,12 @@ impl Ui {
                 );
             }
             self.floating_help(x - 10, y + height + 22, w + 20, &list.help);
-            self.command_strip(Some(crate::i18n::EXIT), crate::i18n::OK, list.ready);
+            let back = if list.heading == crate::i18n::DESTINATION {
+                crate::i18n::BACK
+            } else {
+                crate::i18n::EXIT
+            };
+            self.command_strip(Some(back), crate::i18n::OK, list.ready);
             return;
         }
         if (crate::shop::APPRAISE..=139).contains(&list.mode) {

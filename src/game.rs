@@ -446,6 +446,7 @@ impl Game {
         }
         if next.page == Page::Hidden {
             let list = crate::inventory::terminal(mem)
+                .or_else(|| crate::inventory::teleporter(mem))
                 .or_else(|| crate::inventory::mikado(mem))
                 .or_else(|| crate::results::replacement(mem))
                 .or_else(|| crate::shop::read(mem));
