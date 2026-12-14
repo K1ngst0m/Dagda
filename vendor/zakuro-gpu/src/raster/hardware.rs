@@ -2076,6 +2076,11 @@ impl Hardware {
             };
             let range = vk::ImageSubresourceRange::default().aspect_mask(aspect).level_count(levels).layer_count(1);
             let view = self.device.bind_image_memory(image, memory, 0).map_err(vk_error("bind image memory")).and_then(|()| {
+                // Native-resolution staging images are only blitted or copied.
+                // Vulkan forbids creating a view for a transfer-only image.
+                if usage == (vk::ImageUsageFlags::TRANSFER_SRC | vk::ImageUsageFlags::TRANSFER_DST) {
+                    return Ok(vk::ImageView::null());
+                }
                 self.device
                     .create_image_view(
                         &vk::ImageViewCreateInfo::default()
@@ -2491,6 +2496,8 @@ impl Hardware {
         {
             Some(index) => index,
             None => {
+                // The initial image layout transition must be outside rendering.
+                self.end_rendering();
                 let (format, usage, aspect) = surface_image(kind, self.depth_format);
                 let image = self.image(width * self.scale, height * self.scale, format, usage, aspect)?;
                 let native = match self.scale {
@@ -5013,7 +5020,7 @@ impl Hardware {
             false => self.surfaces[index].upright.is_some(),
         };
         if !made {
-            let usage = vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::SAMPLED;
+            let usage = vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_SRC;
             self.end_rendering();
             let image = self.image(width, height, COLOR_FORMAT, usage, vk::ImageAspectFlags::COLOR)?;
             let upright = Some(Upright { image, batch: 0, current: false });
@@ -5075,7 +5082,8 @@ impl Hardware {
         };
         let image = upright.ok_or("nothing upright")?.image.image;
         let (width, height) = (rows * self.scale, row_pixels * self.scale);
-        let buffer = self.buffer(u64::from(width * height * 4), vk::BufferUsageFlags::TRANSFER_DST, true)?;
+        self.reserve_output(u64::from(width * height * 4))?;
+        let dst = self.display.output.as_ref().unwrap().buffer;
         self.begin()?;
         self.end_rendering();
         self.unfenced = true;
@@ -5090,20 +5098,19 @@ impl Hardware {
             .dst_access_mask(vk::AccessFlags2::HOST_READ)];
         // safe bc we're recording, outside rendering, into a buffer the image fits
         unsafe {
-            self.device.cmd_copy_image_to_buffer(self.commands, image, vk::ImageLayout::GENERAL, buffer.buffer, &[region]);
+            self.device.cmd_copy_image_to_buffer(self.commands, image, vk::ImageLayout::GENERAL, dst, &[region]);
             self.device.cmd_pipeline_barrier2(self.commands, &vk::DependencyInfo::default().memory_barriers(&to_host));
         }
         self.submit()?;
         self.wait()?;
-        // safe bc the GPU is done w/ the buffer, which is mapped and goes right after
+        let buffer = self.display.output.as_ref().unwrap();
+        // The host copy finishes while we still exclusively own the mapped buffer.
         unsafe {
             if buffer.incoherent {
                 let range = [vk::MappedMemoryRange::default().memory(buffer.memory).offset(0).size(vk::WHOLE_SIZE)];
                 self.device.invalidate_mapped_memory_ranges(&range).map_err(vk_error("invalidate memory"))?;
             }
             let pixels = std::slice::from_raw_parts(buffer.mapped, (width * height * 4) as usize).to_vec();
-            self.device.destroy_buffer(buffer.buffer, None);
-            self.device.free_memory(buffer.memory, None);
             Ok((pixels, width))
         }
     }

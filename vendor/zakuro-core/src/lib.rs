@@ -1271,6 +1271,14 @@ impl System {
         Some((image, width * scale, height * scale))
     }
 
+    /// The readback presenter has a one-refresh delay. Remember the buffer
+    /// immediately preceding a capture, even if that refresh was not drawn.
+    pub fn track_top(&mut self) {
+        if !self.gpu.shows_directly() {
+            self.showing[0] = self.screen_ref(zakuro_common::Screen::Top, false);
+        }
+    }
+
     /// Match the native presentation clock. A shared device shows the latest
     /// transfer (or its interpolated twin). Readback presents one refresh later,
     /// as in scaled_screen. Advance the latch only if we can supply a picture.

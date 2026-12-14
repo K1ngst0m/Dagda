@@ -71,8 +71,8 @@ fn all_font_sheets_are_ui() {
     assert!(glyph_pages(&bytes[..79], &mut keys).is_none());
 }
 
-/// Render once on the final pixel grid, including the optional host UI.
-/// Leave the existing SDL and movie path intact for native presentation.
+/// Compose at window resolution before reading back the game and HUD.
+/// Native HD needs neither material tags nor the filter's source grid.
 pub fn render<'a>(
     system: &'a mut zakuro_core::System,
     ui: &crate::ui::Ui,

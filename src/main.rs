@@ -683,6 +683,12 @@ fn play(
         let draw = desktop
             .as_mut()
             .map_or(dump, |d| d.draw_frame(frame, dump, movie, started));
+        if !options.console
+            && !draw
+            && (desktop.is_some() || options.dump.contains(&frame.saturating_add(1)))
+        {
+            system.track_top();
+        }
         if !options.console && draw {
             let ui = ui.as_mut().unwrap();
             let pointer = desktop.as_ref().and_then(|d| d.pointer);
@@ -715,7 +721,11 @@ fn play(
                     dump_size,
                 )?;
             }
-            let filtered = if prefs.filtered() && !movie {
+            // Compose once at window resolution for SDL. Unfiltered sparse
+            // captures need the retained picture from the preceding readback,
+            // which can already be gone from the live GPU surface. Movies
+            // need the original texels for replication checks.
+            let composited = if !movie && (desktop.is_some() || prefs.filtered()) {
                 display::render(
                     &mut system,
                     ui,
@@ -728,7 +738,7 @@ fn play(
             } else {
                 None
             };
-            if let Some(pixels) = filtered {
+            if let Some(pixels) = composited {
                 if let Some(host) = &mut desktop {
                     host.present(
                         creator.as_ref().unwrap(),

@@ -12,6 +12,18 @@ pub(super) struct Display {
 }
 
 impl Hardware {
+    // Both upright_pixels and display wait for their copy to finish. Their
+    // results are owned or tied to an exclusive borrow of this device.
+    pub(super) fn reserve_output(&mut self, bytes: u64) -> Result<(), String> {
+        if self.display.output.as_ref().is_none_or(|b| b.size < bytes) {
+            let next = self.buffer(bytes, vk::BufferUsageFlags::TRANSFER_DST, true)?;
+            if let Some(old) = self.display.output.replace(next) {
+                self.destroy_buffer(&old);
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn set_layers(&mut self, active: bool) {
         self.end_rendering();
         self.layered = active;
@@ -52,7 +64,8 @@ impl Hardware {
         between: bool,
         params: &crate::DisplayParams<'_>,
     ) -> Result<Option<&[u8]>, String> {
-        if !self.layered {
+        let filtered = params.style != 0 && params.mask != 0;
+        if filtered && !self.layered {
             return Ok(None);
         }
         // A newer transfer may already have reused the previous buffer.
@@ -65,7 +78,7 @@ impl Hardware {
                     && (s.width, s.height) == screen.size
                     && s.kind == Kind::Color(screen.format)
                     && !s.tiled
-                    && s.layers[0].is_some()
+                    && (!filtered || s.layers[0].is_some())
                     && (self.direct || s.screen.as_ref().is_some_and(|c| c.batch == screen.batch && c.current))
             })?;
             Some((screen, i))
@@ -74,11 +87,21 @@ impl Hardware {
         let twin =
             between && self.surfaces[index].twinned && self.surfaces[index].twin_upright.as_ref().is_some_and(|u| u.batch == screen.batch);
         let source = self.surface_view(index, twin);
-        let Some(tag) = self.surfaces[index].layers[twin as usize].as_ref().map(|i| i.view) else { return Ok(None) };
+        // Both bindings are read-only rgba8. With the filter off the shader
+        // ignores the role value, so no coverage attachment or grid is needed.
+        let tag = if filtered {
+            let Some(layer) = self.surfaces[index].layers[twin as usize].as_ref() else { return Ok(None) };
+            layer.view
+        } else {
+            source
+        };
         let [w, h] = params.size;
         let [cw, ch] = params.canvas;
         let bytes = u64::from(w) * u64::from(h) * 4;
         let ui_bytes = (params.pixels.len() as u64).max(4);
+        if !filtered && (bytes > 128 << 20 || ui_bytes > 128 << 20) {
+            return Ok(None);
+        }
         if w == 0
             || h == 0
             || w > 16384
@@ -110,7 +133,7 @@ impl Hardware {
             params.opacity.to_bits(),
         ];
         let constants = args.map(u32::to_ne_bytes);
-        if self.display.grid.is_none() {
+        if filtered && self.display.grid.is_none() {
             self.display.grid = Some(self.compute(include_bytes!("../../../shaders/grid.comp.spv"), &bindings, 56)?);
         }
         if self.display.compose.is_none() {
@@ -118,16 +141,13 @@ impl Hardware {
         }
         // The preceding display submission is complete before these mapped
         // buffers are reused. No per-frame Vulkan allocation or guest write.
-        for (size, read) in [(bytes, true), (ui_bytes, false)] {
-            let slot = if read { &self.display.output } else { &self.display.ui };
-            if slot.as_ref().is_none_or(|b| b.size < size) {
-                let usage = if read { vk::BufferUsageFlags::TRANSFER_DST } else { vk::BufferUsageFlags::STORAGE_BUFFER };
-                let next = self.buffer(size, usage, read)?;
-                let slot = if read { &mut self.display.output } else { &mut self.display.ui };
-                if let Some(old) = slot.replace(next) {
-                    self.destroy_buffer(&old);
-                }
+        self.reserve_output(bytes)?;
+        if self.display.ui.as_ref().is_none_or(|b| b.size < ui_bytes) {
+            let next = self.buffer(ui_bytes, vk::BufferUsageFlags::STORAGE_BUFFER, false)?;
+            if let Some(old) = self.display.ui.replace(next) {
+                self.destroy_buffer(&old);
             }
+            self.display.uploaded = None;
         }
         let grid_size = 400 * 240 * 16 * 2;
         // Scatter writes from 8x8 workgroups stay in VRAM. A single linear
@@ -160,7 +180,9 @@ impl Hardware {
                 self.display.uploaded = Some(revision);
             }
             self.unfenced = true;
-            for (pass, x, y) in [(self.display.grid.as_ref().unwrap(), 400, 240), (self.display.compose.as_ref().unwrap(), w, h)] {
+            let grid = self.display.grid.as_ref().filter(|_| filtered).map(|pass| (pass, 400, 240));
+            let compose = (self.display.compose.as_ref().unwrap(), w, h);
+            for (pass, x, y) in grid.into_iter().chain([compose]) {
                 let compute = vk::PipelineBindPoint::COMPUTE;
                 self.device.cmd_bind_pipeline(self.commands, compute, pass.pipeline);
                 self.push.cmd_push_descriptor_set(self.commands, compute, pass.layout, 0, &writes);
