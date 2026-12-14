@@ -6609,6 +6609,66 @@ mod tests {
         assert!(a == b, "the transfer read what the GPU drew under the fill");
     }
 
+    #[cfg(feature = "vulkan")]
+    #[test]
+    fn queued_movie_frames_keep_new_colors_and_subpixel_edges() {
+        use crate::format::ColorFormat::Rgba8;
+        let Ok(device) = hardware::own_device() else { return };
+        let mut hardware = hardware::Hardware::with_device(std::sync::Arc::new(device), true, None).unwrap();
+        let scale = hardware.set_scale(3);
+        hardware.movie_playback(true);
+        let mut resources = Resources { hardware: Some(hardware), ..Default::default() };
+        let mut registers = target_registers();
+        registers[REG_VIEWPORT_WIDTH] = float24(120.0);
+        registers[REG_VIEWPORT_HEIGHT] = float24(200.0);
+        registers[REG_DEPTH_BUFFER_ADDRESS] = 0x8_0000 >> 3;
+        registers[REG_FRAMEBUFFER_DIMENSIONS] = 240 | (399 << 12) | 1 << 24;
+        let mut memory = ConsoleMemory::default();
+        let transfer = hardware::Transfer {
+            input: COLOR,
+            output: 0x10_0000,
+            input_width: 240,
+            output_width: 240,
+            output_height: 400,
+            copy: (240, 400),
+            scale: (1, 1),
+            flip: false,
+            input_linear: false,
+            output_tiled: false,
+            input_format: Rgba8,
+            output_format: Rgba8,
+        };
+        // Reuse the same target past the queue depth, then draw an
+        // oblique edge on it which requires the original 3x texels.
+        for i in 0..6 {
+            let color = [if i % 2 == 0 { 1.0 } else { 0.0 }, 0.0, 0.0, 1.0];
+            let vertex = |x, y| Vertex {
+                clip: [x, y, -0.5, 1.0], color, texcoords: [[0.0; 2]; 3],
+                quaternion: [0.0, 0.0, 0.0, 1.0], view: [0.0; 3], texcoord0_w: 1.0,
+            };
+            let quad = [
+                vertex(-1.0, -1.0), vertex(1.0, -1.0), vertex(1.0, 1.0),
+                vertex(-1.0, -1.0), vertex(1.0, 1.0), vertex(-1.0, 1.0),
+            ];
+            let edge = i == 5;
+            rasterize_shaded(&registers, &mut memory, &mut resources, if edge { &quad[..3] } else { &quad });
+            let hardware = resources.hardware.as_mut().unwrap();
+            assert!(hardware.display_transfer(&mut memory, &transfer).unwrap());
+            let screen = hardware.screen(transfer.output, (240, 400), 240, Rgba8, &[]).unwrap();
+            let (pixels, factor) = hardware.movie_view(screen, false).unwrap();
+            if edge {
+                assert_eq!(factor, scale);
+                let detailed = pixels.to_vec();
+                assert!(detailed == hardware.upright_view(screen, false).unwrap().0);
+            } else {
+                assert_eq!(factor, 1);
+                assert_eq!(pixels.len(), 400 * 240 * 4);
+                let expected = [(color[0] * 255.0) as u8, 0, 0, 255];
+                assert!(pixels.chunks_exact(4).all(|p| p == expected));
+            }
+        }
+    }
+
     /// a screen shown straight from the GPU's image is the picture the host gets a copy of otherwise,
     /// where the image says the screen lies in it,
     /// for a screen some rows into a buffer w/ longer rows than it shows

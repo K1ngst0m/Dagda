@@ -997,6 +997,8 @@ fn pixel_offset(tiled: bool, x: u32, y: u32, width: u32, bpp: u32) -> usize {
 /// so no picture gets drawn over while one shows it
 struct Upright {
     image: Image,
+    /// Only speculate on a surface previously read by the movie presenter.
+    playback_source: bool,
     batch: u64,
     /// nothing changed the surface since
     current: bool,
@@ -5248,7 +5250,7 @@ impl Hardware {
             let usage = vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_SRC;
             self.end_rendering();
             let image = self.image(width, height, COLOR_FORMAT, usage, vk::ImageAspectFlags::COLOR)?;
-            let upright = Some(Upright { image, batch: 0, current: false });
+            let upright = Some(Upright { image, batch: 0, current: false, playback_source: false });
             match twin {
                 true => self.surfaces[index].twin_upright = upright,
                 false => self.surfaces[index].upright = upright,
@@ -5289,6 +5291,16 @@ impl Hardware {
             self.unfenced = true;
             self.device.cmd_dispatch(self.commands, width.div_ceil(8), height.div_ceil(8), 1);
         }
+        // Start the lossless movie check in the transfer batch. The
+        // front buffer may not be selected until a later guest refresh.
+        if upright.playback_source && self.display.playing && (2..=4).contains(&self.scale)
+            && surface.height == 400 && surface.width == 240
+        {
+            let view = upright.image.view;
+            if let Err(err) = self.queue_movie(view) {
+                log::debug!("skipping movie prefetch: {err}");
+            }
+        }
         Ok(())
     }
 
@@ -5302,10 +5314,14 @@ impl Hardware {
         let (row_pixels, rows) = screen.size;
         let index = self.surfaces.iter().position(|s| s.addr == screen.addr && s.width == row_pixels && s.height == rows).ok_or("no surface")?;
         let upright = match twin {
-            true => self.surfaces[index].twin_upright.as_ref().filter(|upright| upright.batch == screen.batch),
-            false => self.surfaces[index].upright.as_ref(),
+            true => self.surfaces[index].twin_upright.as_mut().filter(|upright| upright.batch == screen.batch),
+            false => self.surfaces[index].upright.as_mut(),
         };
         let upright = upright.ok_or("nothing upright")?;
+        if movie && !twin {
+            upright.playback_source = true;
+        }
+        let batch = upright.batch;
         let (image, view) = (upright.image.image, upright.image.view);
         // A landscape image stores the screen's buffer rows as columns.
         // Copy the exact visible rectangle directly into a packed buffer.
@@ -5323,14 +5339,17 @@ impl Hardware {
             y: ((row_pixels - columns) * self.scale) as i32,
             z: 0,
         };
-        if movie && (2..=4).contains(&self.scale) && count <= 400 && columns <= 240
-            && self.compact_movie(view, offset, count, columns)?
-        {
-            let out = self.display.reduced.as_ref().unwrap();
-            // The compact dispatch has finished. Only expose its pixels,
-            // keeping the workgroup flags private and borrowing the device.
-            let data = unsafe { std::slice::from_raw_parts(out.mapped, (count * columns * 4) as usize) };
-            return Ok((data, count));
+        if movie && (2..=4).contains(&self.scale) && count <= 400 && columns <= 240 {
+            if let Some(slot) = self.compact_movie(view, batch, offset, count, columns)? {
+                let out = match slot {
+                    display::MovieSource::Queued(i) => &self.display.movies[i].2,
+                    display::MovieSource::Immediate => self.display.reduced.as_ref().unwrap(),
+                };
+                // The compact dispatch has finished. Only expose its pixels,
+                // keeping the workgroup flags private and borrowing the device.
+                let data = unsafe { std::slice::from_raw_parts(out.mapped, (count * columns * 4) as usize) };
+                return Ok((data, count));
+            }
         }
         self.reserve_output(u64::from(width * height * 4))?;
         let dst = self.display.output.as_ref().unwrap().buffer;
@@ -6121,6 +6140,9 @@ impl Drop for Hardware {
             for buffer in buffers.chain(captures) {
                 self.device.destroy_buffer(buffer.buffer, None);
                 self.device.free_memory(buffer.memory, None);
+            }
+            for (_, _, buffer) in &self.display.movies {
+                self.destroy_buffer(buffer);
             }
             for buffer in [&self.display.ui, &self.display.output, &self.display.reduced].into_iter().flatten() {
                 self.destroy_buffer(buffer);

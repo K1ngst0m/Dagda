@@ -888,6 +888,14 @@ impl Gpu {
         None
     }
 
+    /// Prepare lossless movie readbacks as part of the next transfer.
+    #[cfg(feature = "vulkan")]
+    pub fn movie_playback(&mut self, active: bool) {
+        if let Some(hardware) = self.resources.hardware.as_mut() {
+            hardware.movie_playback(active);
+        }
+    }
+
     /// As upright_view, but omit exact integer replication for playback.
     /// Native-resolution detail in any channel retains the original scale.
     pub fn movie_view(&mut self, screen: ScreenRef, between: bool) -> Option<(&[u8], u32)> {

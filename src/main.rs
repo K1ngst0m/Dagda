@@ -748,6 +748,7 @@ fn play(
         }
         let movie =
             !options.console && (desktop.is_some() || dump) && film::playing(&system.memory);
+        system.gpu.movie_playback(movie && desktop.is_some());
         let draw = desktop
             .as_mut()
             .map_or(dump, |d| d.draw_frame(frame, bench || dump, movie, started));
