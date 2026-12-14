@@ -20,6 +20,83 @@ pub(super) struct Damage {
     tracking: bool,
     replay: bool,
     partial: bool,
+    field: bool,
+    occupied: Option<Vec<[u32; 4]>>,
+    changes: Option<Vec<[u32; 4]>>,
+}
+
+// A moving minimap may change every frame, but most of the window
+// stays fully transparent. Derive coverage from the actual pixels so
+// labels, moving prompts and the antialiased fringe are all included.
+fn coverage(canvas: &Pixmap) -> Vec<[u32; 4]> {
+    const ROWS: usize = 32;
+    // Find the first nonempty 64-pixel chunk. Keep the last short
+    // chunk too, including at fractional scales and odd window widths.
+    fn first(bytes: &[u8], reverse: bool) -> Option<usize> {
+        const BLOCK: usize = 64 * 4;
+        let zero = &[0; BLOCK];
+        let start = if reverse {
+            bytes.rchunks_exact(BLOCK).position(|b| b != zero)
+        } else {
+            bytes.chunks_exact(BLOCK).position(|b| b != zero)
+        };
+        if let Some(i) = start {
+            return Some(i * BLOCK);
+        }
+        let aligned = bytes.len() / BLOCK * BLOCK;
+        let tail = if reverse {
+            &bytes[..bytes.len() - aligned]
+        } else {
+            &bytes[aligned..]
+        };
+        tail.iter().any(|&b| b != 0).then_some(aligned)
+    }
+    let stride = canvas.width() as usize * 4;
+    let mut boxes = Vec::new();
+    for (band, lines) in canvas.data().chunks(ROWS * stride).enumerate() {
+        let (mut left, mut right) = (stride, 0);
+        for row in lines.chunks_exact(stride) {
+            // No need to inspect the part we already know will be sent.
+            if let Some(l) = first(&row[..left], false) {
+                left = l;
+            } else if right == 0 {
+                continue;
+            }
+            if let Some(r) = first(&row[right.max(left)..], true) {
+                right = stride - r;
+            }
+        }
+        if left < right {
+            let y = band * ROWS;
+            boxes.push([
+                (left / 4) as u32,
+                y as u32,
+                (right / 4) as u32,
+                (y + lines.len() / stride) as u32,
+            ]);
+        }
+    }
+    boxes
+}
+
+#[test]
+fn sparse_bands_include_edges_and_partial_rows() {
+    for w in [1, 63, 64, 65, 129, 191, 192, 193, 3840] {
+        let mut page = Pixmap::new(w, 71).unwrap();
+        assert!(coverage(&page).is_empty());
+        for (x, y) in [(w / 2, 7), (w - 1, 9), (0, 31), (w - 1, 70)] {
+            page.data_mut()[((y * w + x) * 4 + 3) as usize] = 1;
+            let mut restored = page.clone();
+            for [l, t, r, b] in coverage(&page) {
+                assert!(l < r && r <= w && t < b && b <= 71 && (t == 0 || t == 64));
+                for row in t..b {
+                    restored.data_mut()[((row * w + l) * 4) as usize..((row * w + r) * 4) as usize]
+                        .fill(0);
+                }
+            }
+            assert!(restored.data().iter().all(|v| *v == 0));
+        }
+    }
 }
 
 impl Damage {
@@ -164,6 +241,9 @@ fn pixels([l, t, r, b]: [u32; 4], width: u32, height: u32) -> [u32; 4] {
 
 impl Ui {
     pub fn damage(&self) -> Option<Vec<[u32; 4]>> {
+        if let Some(changes) = &self.damage.changes {
+            return Some(changes.clone());
+        }
         self.damage.partial.then(|| {
             self.damage
                 .regions
@@ -212,6 +292,11 @@ impl Ui {
         let damage = &mut self.damage;
         damage.replay = track && damage.tracking && same;
         damage.partial = false;
+        damage.changes = None;
+        damage.field = !keyboard
+            && game.view.page == Page::Field
+            && game.map.as_ref().is_some_and(|map| !map.open)
+            && self.canvas.height() >= 900;
         damage.active = 0;
         damage.phase = self.motion.pulse().to_bits();
         damage.hit = damage.replay && damage.pulses.contains_key(&damage.phase);
@@ -239,12 +324,37 @@ impl Ui {
         damage.pulses.clear();
         damage.bytes = 0;
         damage.hit = false;
-        self.canvas.data_mut().fill(0);
+        if let Some(areas) = &damage.occupied {
+            let stride = self.canvas.width() as usize * 4;
+            for &[l, t, r, b] in areas {
+                for y in t..b {
+                    let row = y as usize * stride;
+                    self.canvas.data_mut()[row + l as usize * 4..row + r as usize * 4].fill(0);
+                }
+            }
+        } else {
+            self.canvas.data_mut().fill(0);
+        }
+        if !damage.field {
+            damage.occupied = None;
+        }
         true
     }
 
     pub(super) fn finish_paint(&mut self) -> bool {
         let damage = &mut self.damage;
+        if damage.field {
+            let current = coverage(&self.canvas);
+            if let Some(previous) = damage.occupied.replace(current) {
+                let mut changes = previous;
+                for &area in damage.occupied.as_ref().unwrap() {
+                    if !changes.contains(&area) {
+                        changes.push(area);
+                    }
+                }
+                damage.changes = Some(changes);
+            }
+        }
         if damage.replay {
             if !damage.tracking || damage.active != damage.regions.len() {
                 *damage = Damage::default();
