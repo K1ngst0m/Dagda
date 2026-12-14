@@ -666,9 +666,9 @@ impl Ui {
             let focus = b.party_focus();
             for (i, unit) in b.party.iter().enumerate() {
                 if let Some(u) = unit {
-                    let group = b.mode == 35 && u.hp != 0;
-                    self.vitals(23, y, u, group || focus == Some(i));
-                    if group {
+                    let fixed = b.fixed_target(i);
+                    self.vitals(23, y, u, fixed || focus == Some(i));
+                    if fixed {
                         self.shade(
                             25,
                             y + 2,
@@ -698,8 +698,8 @@ impl Ui {
                 }
             }
         }
-        if b.mode == 35 {
-            // All-ally actions have Back and OK but no selectable rows.
+        if matches!(b.mode, 35 | 36) {
+            // Group and self actions have Back and OK but no selectable rows.
             if b.item.is_some() || b.skill.is_some() {
                 self.metal_row(868, 548, 366, 53);
             }

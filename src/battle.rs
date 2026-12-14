@@ -556,6 +556,15 @@ impl Battle {
             self.impacts[i] = amount;
         }
     }
+    // These confirmations have no movable cursor. The controller fixes
+    // the recipient to the living party (35) or just the caster (36).
+    pub fn fixed_target(&self, slot: usize) -> bool {
+        (self.mode == 35 || self.mode == 36 && usize::from(self.actor) == slot)
+            && self
+                .party
+                .get(slot)
+                .is_some_and(|u| u.as_ref().is_some_and(|u| u.hp != 0))
+    }
     pub fn party_focus(&self) -> Option<usize> {
         // The portrait follows the ally cursor, even when the acting
         // demon occupies a different slot. Never highlight the caster
@@ -573,7 +582,7 @@ impl Battle {
     pub fn visible(&self) -> bool {
         !self.rows.is_empty()
             || (self.party.iter().any(Option::is_some)
-                && matches!(self.mode, 1..=25 | 28..=32 | 34 | 35 | 40 | 41 | 45))
+                && matches!(self.mode, 1..=25 | 28..=32 | 34..=36 | 40 | 41 | 45))
     }
     fn read_effects(&mut self, m: &Memory, save: u32) -> Option<()> {
         let hud = m.plain_read32(0x57a9c8)?;
@@ -797,9 +806,9 @@ impl Battle {
             }
             _ => {}
         }
-        // The group confirmation has no enemy cursor. It retains the
+        // Group and self confirmations have no cursor. It retains the
         // selected command and pending cost just like an enemy target.
-        if matches!(mode, 19 | 35) && word(list, 0x48) == 0 {
+        if matches!(mode, 19 | 35 | 36) && word(list, 0x48) == 0 {
             if let (Some(user), Some((rows, ids, gun))) = (slots[actor], skills()) {
                 b.skill = rows.get(selected as usize).cloned();
                 b.skill_icon = match selected {
@@ -978,6 +987,31 @@ mod tests {
             other.follow_attack(&b);
             assert_eq!(other.enemy_targets, 0);
         }
+    }
+
+    #[test]
+    fn fixed_skill_targets_follow_the_actor_and_exclude_empty_and_fallen_slots() {
+        let mut b = super::Battle {
+            mode: 36,
+            actor: 2,
+            ..Default::default()
+        };
+        assert!(!b.visible());
+        for (i, hp) in [(0, 595), (1, 0), (2, 522)] {
+            b.party[i] = Some(super::Unit {
+                hp,
+                ..Default::default()
+            });
+        }
+        assert!(b.visible() && b.rows.is_empty());
+        let targets = |b: &super::Battle| std::array::from_fn(|i| b.fixed_target(i));
+        assert_eq!(targets(&b), [false, false, true, false]);
+        b.actor = 0;
+        assert_eq!(targets(&b), [true, false, false, false]);
+        b.mode = 35;
+        assert_eq!(targets(&b), [true, false, true, false]);
+        b.mode = 34;
+        assert_eq!(targets(&b), [false; 4]);
     }
 
     #[test]
