@@ -178,6 +178,7 @@ fn sparse_bands_include_edges_and_partial_rows() {
 struct Pulses {
     base: Frame,
     frames: std::collections::HashMap<u32, Frame>,
+    spares: Vec<Frame>,
     last: Option<u32>,
     bytes: usize,
 }
@@ -208,8 +209,9 @@ impl Frame {
         self.data.extend_from_slice(src);
     }
 
-    fn difference(&self, canvas: &[u8]) -> Self {
-        let mut out = Self::default();
+    fn difference(&self, canvas: &[u8], mut out: Self) -> Self {
+        out.data.clear();
+        out.runs.clear();
         for row in &self.runs {
             let current = &canvas[row.canvas..][..row.len];
             let original = &self.data[row.base..][..row.len];
@@ -242,6 +244,24 @@ impl Frame {
 }
 
 impl Pulses {
+    // Changing the cursor invalidates every pixel, but the following
+    // selection needs similarly sized deltas. Recycle just their storage
+    // for this battle. Never carry a phase across a layout change.
+    fn reset(&mut self, battle: bool) {
+        if !battle {
+            *self = Self::default();
+            return;
+        }
+        self.last = None;
+        self.spares.extend(
+            self.frames
+                .drain()
+                .filter_map(|(_, frame)| (frame.bytes() != 0).then_some(frame)),
+        );
+        self.base = Frame::default();
+        self.bytes = 0;
+    }
+
     fn remember(&mut self, phase: u32, image: &Pixmap, regions: &[[u32; 4]], live: &[[u32; 4]]) {
         const LIMIT: usize = 64 << 20;
         self.last = None;
@@ -272,8 +292,18 @@ impl Pulses {
             self.bytes = self.base.bytes();
             Frame::default()
         } else {
-            self.base.difference(image.data())
+            self.base
+                .difference(image.data(), self.spares.pop().unwrap_or_default())
         };
+        // Cached phases take priority over empty storage within the same cap.
+        let mut used =
+            self.bytes + next.bytes() + self.spares.iter().map(Frame::bytes).sum::<usize>();
+        while used > LIMIT {
+            let Some(spare) = self.spares.pop() else {
+                break;
+            };
+            used -= spare.bytes();
+        }
         if self.bytes + next.bytes() <= LIMIT {
             self.bytes += next.bytes();
             self.frames.insert(phase, next);
@@ -291,10 +321,21 @@ impl Pulses {
         // An uncached predecessor requires restoring the entire reference.
         let canvas = image.data_mut();
         let old = self.last.map_or(&self.base, |k| &self.frames[&k]);
+        let next = &self.frames[&phase];
+        // Runs are ordered in the packed reference even if the canvas
+        // rectangles overlap. Do not restore a span that will be completely
+        // overwritten by the incoming phase.
+        let mut upcoming = next.runs.iter().peekable();
         for r in &old.runs {
+            while upcoming.next_if(|n| n.base + n.len <= r.base).is_some() {}
+            if upcoming
+                .peek()
+                .is_some_and(|n| n.base <= r.base && r.base + r.len <= n.base + n.len)
+            {
+                continue;
+            }
             canvas[r.canvas..][..r.len].copy_from_slice(&self.base.data[r.base..][..r.len]);
         }
-        let next = &self.frames[&phase];
         let mut src = next.data.as_slice();
         for r in &next.runs {
             canvas[r.canvas..][..r.len].copy_from_slice(&src[..r.len]);
@@ -569,7 +610,9 @@ impl Ui {
         damage.regions.clear();
         damage.backdrops.clear();
         damage.live.clear();
-        damage.pulses = Pulses::default();
+        damage
+            .pulses
+            .reset(game.view.page == Page::Battle && !keyboard);
         damage.hit = false;
         if let Some(areas) = &damage.occupied {
             let stride = self.canvas.width() as usize * 4;
@@ -673,4 +716,39 @@ fn pulse_deltas_restore_overlapping_rows_and_partial_blocks() {
     assert!(!phases.frames.contains_key(&5));
     phases.apply(0, &mut out);
     assert!(out.data() == frames[0].data());
+}
+
+#[test]
+fn recycled_pulses_follow_the_new_layout_and_reference() {
+    let mut pulses = Pulses::default();
+    let mut canvas = Pixmap::new(257, 49).unwrap();
+    for left in [0, 611, 1044, 13] {
+        pulses.reset(true);
+        assert!(pulses.frames.is_empty() && pulses.last.is_none());
+        let areas = [[left, 0, W, 500], [left + 10, 100, W - 1, 600]];
+        let mut expected = Vec::new();
+        for (phase, n) in [0, 77, 41, 168, 5].into_iter().enumerate() {
+            canvas.data_mut().fill(left as u8);
+            for y in 0..30 {
+                let end = (y + 1) * 257 * 4;
+                canvas.data_mut()[end - n..end].fill(255);
+            }
+            // A narrower layout can leave untouched bytes outside the
+            // tracked regions. Keep those bytes constant for this cycle.
+            let l = (left * 257 / W) as usize;
+            for row in canvas.data_mut().chunks_exact_mut(257 * 4) {
+                row[..4 * l].fill(left as u8);
+            }
+            pulses.remember(phase as u32, &canvas, &areas, &[]);
+            expected.push(canvas.clone());
+        }
+        for phase in [3, 2, 0, 1, 1, 4, 3] {
+            pulses.apply(phase, &mut canvas);
+            assert_eq!(canvas.data(), expected[phase as usize].data());
+        }
+        pulses.reset(true);
+        assert!(!pulses.spares.is_empty());
+    }
+    pulses.reset(false);
+    assert!(pulses.spares.is_empty());
 }
