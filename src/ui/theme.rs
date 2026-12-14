@@ -214,7 +214,10 @@ impl Ui {
                 None,
             );
         } else {
-            let pulse = party_glow(key, crop).then_some(Layer::Sprite("party", crop, tint, 0));
+            // A moving bar changes size each tick. Sample just its visible
+            // border instead of retaining every intermediate full-size tile.
+            let cache_pulse = party_glow(key, crop) && self.cache.scaled.covered.is_none();
+            let pulse = cache_pulse.then_some(Layer::Sprite("party", crop, tint, 0));
             let clip = self.damage.clip(&self.canvas);
             if w * h >= 256
                 && self

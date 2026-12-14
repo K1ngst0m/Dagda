@@ -128,6 +128,18 @@ impl Ui {
         let p = self.motion.pulse();
         let line = if raised { 3 } else { 2 };
         self.shade(x - 3, y - 3, w + 6, h + 7, 0x030609, 245);
+        // The opaque centre is painted immediately after the halo.
+        // Fractional edges still need the original antialiased background.
+        let previous = self.cache.scaled.covered;
+        let (sx, sy) = self.density();
+        if self.motion.slide() < 1. && sx.fract() == 0. && sy.fract() == 0. {
+            self.cache.scaled.covered = Some([
+                x.max(0) as usize * sx as usize,
+                y.max(0) as usize * sy as usize,
+                (x + w).max(0) as usize * sx as usize,
+                (y + h).max(0) as usize * sy as usize,
+            ]);
+        }
         self.art(
             "party",
             [162, 30, 86, 49],
@@ -135,6 +147,7 @@ impl Ui {
             0xccffff,
             0.65 + 0.31 * p,
         );
+        self.cache.scaled.covered = previous;
         self.rect(x, y, w, h, 0x02060a);
         let bloom = (w * 2 / 5).clamp(12, 155);
         self.art(
