@@ -61,10 +61,11 @@ exclude = ["Backgrounds", "Font"]
 prewarm = true
 ```
 
-## Roadmap
+## Playthrough status and roadmap
 
-- **Full Playthrough Verification**: Completing end-to-end single-screen and console-accurate save verification through the late game and endings.
-- **Release & Hardware Testing**: RecompLauncher catalog listing, community mod & translation index, and physical hardware validation on Windows and Apple Silicon macOS.
+The Bonds route has been completed on Skirmish in recorded chapters, including the final battle, credits, and both New Game Plus restarts. Single-screen and dual-screen replays produced matching saves for each chapter tested in both modes.
+
+Next steps include testing alternate endings and optional quests, verifying the port on Windows PCs and Apple Silicon Macs, and indexing community mods and translations.
 
 ## Building from Source
 
