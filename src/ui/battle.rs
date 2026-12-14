@@ -660,7 +660,7 @@ impl Ui {
             }
             return;
         }
-        if matches!(b.mode, 19 | 28 | 29) && b.enemy_targets != 0 {
+        if game.view.horizontal_party {
             self.target_party(b);
         } else if b.mode != 6 {
             let mut y = 26;

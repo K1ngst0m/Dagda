@@ -396,8 +396,12 @@ pub fn actions(v: View) -> impl Iterator<Item = (i32, i32, Pad, &'static str)> {
         369
     } else if v.mode == 6 {
         660
+    } else if v.mode == 29 && v.horizontal_party {
+        // An attack can show its name followed by a resistance message
+        // at the bottom. The horizontal party layout frees the upper left.
+        7
     } else if v.mode == 29 && v.count == 0 {
-        // Spells and items put their name across the lower centre of the scene.
+        // Ally effects keep the vertical portraits on the left.
         653
     } else if v.count == 0 {
         // The partner occupies the fifth slot through y=512 even before
@@ -571,7 +575,7 @@ mod tests {
     }
 
     #[test]
-    fn casting_moves_the_action_strip_and_its_clicks_below_the_skill_name() {
+    fn ally_casts_keep_the_strip_below_the_skill_name() {
         use crate::controls::{hit_test, Intent};
         use crate::game::{Page, View};
         let v = View {
@@ -589,6 +593,35 @@ mod tests {
             assert!(hit_test(v, (px, 545.)).is_none());
             let intent = hit_test(v, (px, (y + 18) as f32));
             if key == zakuro_core::services::hid::PadState::A {
+                assert!(matches!(intent, Some(Intent::Confirm)));
+            } else {
+                assert!(matches!(intent, Some(Intent::Shortcut(k)) if k == key));
+            }
+        }
+    }
+
+    #[test]
+    fn enemy_casts_leave_the_resistance_caption_and_skill_name_clear() {
+        use crate::controls::{hit_test, Intent};
+        use crate::game::{Page, View};
+        use zakuro_core::services::hid::PadState as Pad;
+        let v = View {
+            page: Page::Battle,
+            mode: 29,
+            horizontal_party: true,
+            shortcuts: 0x227,
+            ready: true,
+            ..Default::default()
+        };
+        let buttons: Vec<_> = super::actions(v).collect();
+        assert_eq!(buttons.len(), 5);
+        for (x, y, key, _) in buttons {
+            assert!(x >= 0 && x + super::KEY_WIDTH < 900 && y + 47 < 60);
+            let px = (x + 20) as f32;
+            assert!(hit_test(v, (px, 545.)).is_none());
+            assert!(hit_test(v, (px, 671.)).is_none());
+            let intent = hit_test(v, (px, (y + 18) as f32));
+            if key == Pad::A {
                 assert!(matches!(intent, Some(Intent::Confirm)));
             } else {
                 assert!(matches!(intent, Some(Intent::Shortcut(k)) if k == key));
