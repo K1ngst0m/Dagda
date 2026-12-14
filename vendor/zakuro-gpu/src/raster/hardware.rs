@@ -3353,42 +3353,42 @@ impl Hardware {
     /// the interpreter's w/ the same fragment stages when there's one, otherwise the generic fragment shader's,
     /// made right away once per blend function and such
     /// a program still being translated doesn't get its interpreted pipeline asked for, it wouldn't be used for long
-    fn pipeline_for(&mut self, key: PipelineKey, translating: bool) -> Result<vk::Pipeline, String> {
+    fn pipeline_for(&mut self, key: PipelineKey, translating: bool) -> Result<(vk::Pipeline, VertexStage), String> {
         let vertex = match key.vertex {
             VertexStage::Placed => VertexStage::Placed,
             _ => VertexStage::Interpreted,
         };
         let generic = PipelineKey { vertex, fragment: generic(&key.fragment), ..key };
         if self.generic {
-            return self.pipeline(generic);
+            return Ok((self.pipeline(generic)?, generic.vertex));
         }
         if let Some((last, pipeline)) = self.last_pipeline {
             if last == key {
-                return Ok(pipeline);
+                return Ok((pipeline, key.vertex));
             }
         }
         if let Some(&pipeline) = self.pipelines.get(&key) {
             self.last_pipeline = Some((key, pipeline));
-            return Ok(pipeline);
+            return Ok((pipeline, key.vertex));
         }
         if !translating && self.compiler.asked.insert(key) {
             if let Some(pipeline) = self.cached(key) {
-                return Ok(pipeline);
+                return Ok((pipeline, key.vertex));
             }
             // made right here when waiting for it
             self.hand(Job::Compile(key, self.vertex_module(key.vertex)));
             if let Some(&pipeline) = self.pipelines.get(&key) {
-                return Ok(pipeline);
+                return Ok((pipeline, key.vertex));
             }
         }
         // meanwhile, or for good when the driver turned it down
         if let VertexStage::Translated(_) = key.vertex {
             let interpreted = PipelineKey { vertex: VertexStage::Interpreted, ..key };
             if self.waits || self.pipelines.contains_key(&interpreted) {
-                return self.pipeline(interpreted);
+                return Ok((self.pipeline(interpreted)?, interpreted.vertex));
             }
         }
-        self.pipeline(generic)
+        Ok((self.pipeline(generic)?, generic.vertex))
     }
 
     /// raster.frag leaving depth to the rasterizer, and working it out
@@ -3777,15 +3777,9 @@ impl Hardware {
         }
     }
 
-    /// copies what the vertex shader reads into the batch, and says where the program, the rest of what it reads,
-    /// the inputs and the indices went
-    fn stage_shading<M: GpuMemory>(
-        &mut self,
-        memory: &mut M,
-        shading: &Shading,
-        depth_map: DepthMap,
-    ) -> Result<ShadingStaged, String> {
-        let unit = shading.unit;
+    /// Binding 5 is only read by the vertex interpreter. Decide after
+    /// choosing the pipeline, including its on-demand fallback.
+    fn stage_program(&mut self, unit: &ShaderUnit) -> Result<u64, String> {
         let fingerprint = unit.fingerprint();
         let program = match self.programs.get(&fingerprint) {
             Some(&offset) => offset,
@@ -3807,6 +3801,19 @@ impl Hardware {
         // only the input registers the program reads get worked out, the others read zero
         // for each, the byte its attribute starts at in the first vertex, the bytes from one vertex to the next,
         // and offset | type << 8 | count << 16, no count reading the default
+        Ok(program)
+    }
+
+    /// Stage uniforms, inputs and indices. Leave a valid aligned descriptor
+    /// at offset zero for translated stages which never read guest code.
+    fn stage_shading<M: GpuMemory>(
+        &mut self,
+        memory: &mut M,
+        shading: &Shading,
+        depth_map: DepthMap,
+    ) -> Result<ShadingStaged, String> {
+        let unit = shading.unit;
+        let program = 0;
         let read = unit.inputs_read();
         let mut reads = [0usize; INPUT_REGISTERS];
         let mut count = 0;
@@ -4149,7 +4156,7 @@ impl Hardware {
         let (width, height) = (draw.width as f32, draw.height as f32);
         let depth_map = draw.depth_map;
         self.collect();
-        let (vertex_count, (vertex_offset, index_offset), shaded, (vertex, translating)) = match draw.geometry {
+        let (vertex_count, (vertex_offset, index_offset), mut shaded, (vertex, translating)) = match draw.geometry {
             Geometry::Placed { vertices, indices } => {
                 let offsets = self.place(vertices, indices, (width, height), depth_map)?;
                 (indices.len(), offsets, None, (VertexStage::Placed, false))
@@ -4257,7 +4264,10 @@ impl Hardware {
             vertex,
             fragment,
         };
-        let pipeline = self.pipeline_for(key, translating)?;
+        let (pipeline, selected) = self.pipeline_for(key, translating)?;
+        if let (VertexStage::Interpreted, Geometry::Shaded(shading), Some(staged)) = (selected, &draw.geometry, &mut shaded) {
+            staged.ranges[0].0 = self.stage_program(shading.unit)?;
+        }
 
         self.mark(Work::Draw, false);
         if self.uploads {
