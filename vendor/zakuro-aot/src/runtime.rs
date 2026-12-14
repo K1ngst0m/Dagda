@@ -1254,6 +1254,13 @@ impl LoadedAot {
         found
     }
 
+    /// Conservative upper limit for a sequential interpreter run.
+    /// Even a stale or opposite-mode entry ends the skipped lookup range.
+    pub fn next_entry(&self, key: u32) -> u32 {
+        let index = self.entries.partition_point(|&(pc, _)| pc < key);
+        self.entries.get(index).map_or(u32::MAX, |&(pc, _)| pc)
+    }
+
     pub fn has_code(&self, key: u32) -> bool {
         self.lookup(key).is_some()
     }

@@ -339,7 +339,7 @@ impl System {
         // not again when the next frame's first step sees it passed
         let deadline = self.next_frame_boundary;
         while self.cpu.cycles < deadline {
-            match self.step(Some(deadline)) {
+            match self.step_inner(Some(deadline), true) {
                 StepOutcome::Ran => {}
                 StepOutcome::Exited => return FrameOutcome::Exited,
                 StepOutcome::Faulted => return FrameOutcome::Faulted,
@@ -352,6 +352,10 @@ impl System {
 
     /// moves the machine one instr forward, doing any due scheduling first
     pub fn step(&mut self, deadline: Option<u64>) -> StepOutcome {
+        self.step_inner(deadline, false)
+    }
+
+    fn step_inner(&mut self, deadline: Option<u64>, batch: bool) -> StepOutcome {
         if self.exited {
             return StepOutcome::Exited;
         }
@@ -458,7 +462,37 @@ impl System {
                     }
                 }
                 self.sync_gpu_for_cpu();
-                let exit = self.cpu.step(&mut self.memory);
+                let mut exit = self.cpu.step(&mut self.memory);
+                // A partially executed block cannot return to compiled code
+                // until its next entry. Avoid a trip through the scheduler
+                // per instruction, without moving any of its boundaries.
+                if batch && exit.is_none() && !thumb && self.hints.is_none() && self.profile.is_none() {
+                    if let Some(lib) = &self.recompiled {
+                        let limit = self.next_preempt.min(self.next_audio_frame).min(self.next_frame_boundary)
+                            .min(deadline.unwrap_or(u64::MAX));
+                        let mut next = pc.wrapping_add(4);
+                        let mut entry = next;
+                        let mut run = 0;
+                        while self.cpu.cycles < limit && !self.kernel.reschedule_pending && !self.idle.due(self.cpu.cycles)
+                            && !self.cpu.cpsr.thumb && self.cpu.regs[15] == next && next > pc && next != THREAD_EXIT_MAGIC
+                            && self.memory.is_executable(next)
+                        {
+                            if next >= entry {
+                                if run == 8 {
+                                    entry = lib.next_entry(next);
+                                }
+                                if next >= entry && lib.has_code(next) { break; }
+                            }
+                            self.history[self.history_index] = next;
+                            self.history_index = (self.history_index + 1) % HISTORY_LENGTH;
+                            self.interpreted_instructions += 1;
+                            run += 1;
+                            exit = self.cpu.step(&mut self.memory);
+                            if exit.is_some() { break; }
+                            next = next.wrapping_add(4);
+                        }
+                    }
+                }
                 self.memory.clear_gpu_sync();
                 exit
             }
@@ -2536,6 +2570,53 @@ mod tests {
         assert!(ticked > 50_000, "the code read {ticked} ticks itself");
         let held = HELD.load(std::sync::atomic::Ordering::Relaxed);
         assert!(held > 50_000, "the code took and let go of the mutex {held} times itself");
+    }
+
+    #[test]
+    fn straight_line_fallback_stops_at_audio_preemption_and_compiled_entries() {
+        use zakuro_aot::discover::{Program, Segment, Source};
+        const START: u32 = 0x0010_0600;
+        const END: u32 = START + 64 * 4;
+        let make = || {
+            let mut system = polling_system(false, &[(START, 0, 0x30)], None);
+            system.idle = idle::IdleLoops::new(false);
+            system.next_preempt = 23;
+            system.next_audio_frame = 39;
+            let mut words = vec![0xe280_0001u32; 64]; // add r0, r0, #1
+            words.extend([0xe280_0040, 0xe12f_ff1e]); // add r0, r0, #64 then bx lr
+            for (i, &word) in words.iter().enumerate() {
+                system.memory.write32(START + 4 * i as u32, word);
+            }
+            let program = Program {
+                text: Segment { base: START, bytes: words.into_iter().flat_map(u32::to_le_bytes).collect() },
+                seeds: vec![(START, Source::Entry), (END, Source::Entry)],
+                slots: None,
+            };
+            let image = zakuro_aot::compile_program(0, 0, &program, &[], Default::default(), |_, _| {});
+            let lib = recompiled::Library::direct(image.into_loaded_exec().unwrap());
+            assert_eq!(lib.next_entry(START + 4), END);
+            system.recompiled = Some(lib);
+            system
+        };
+        let (mut slow, mut fast) = (make(), make());
+        for end in [12, 23, 39, 64, 66] {
+            // The first block is larger than the first slice. At 23 and
+            // 39, preemption and audio interrupt the remaining interval.
+            let deadline = if end == 12 { end } else { 66 };
+            assert_eq!(fast.step_inner(Some(deadline), true), StepOutcome::Ran);
+            assert_eq!(fast.cpu.cycles, end);
+            while slow.cpu.cycles < end {
+                assert_eq!(slow.step(Some(deadline)), StepOutcome::Ran);
+            }
+            assert!(fast.cpu.snapshot() == slow.cpu.snapshot());
+            assert_eq!(fast.recent_instructions(), slow.recent_instructions());
+            assert_eq!(fast.kernel.reschedule_pending, slow.kernel.reschedule_pending);
+            assert_eq!(fast.next_audio_frame, slow.next_audio_frame);
+            assert_eq!(fast.recompiled_instructions, slow.recompiled_instructions);
+            assert_eq!(fast.interpreted_instructions, slow.interpreted_instructions);
+        }
+        assert_eq!(fast.cpu.regs[0], 128);
+        assert_eq!(fast.interpreted_instructions, 64);
     }
 
     /// runs steps till the run reaches tick or steps run out, returns how many it took

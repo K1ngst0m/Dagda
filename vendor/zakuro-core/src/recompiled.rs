@@ -529,6 +529,13 @@ impl Library {
         }
     }
 
+    pub(crate) fn next_entry(&self, pc: u32) -> u32 {
+        match &self.code {
+            Backend::Module(_) => pc,
+            Backend::Direct(aot) => aot.next_entry(pc),
+        }
+    }
+
     pub fn has_code(&self, address: u32) -> bool {
         match &self.code {
             Backend::Module(_) => self.lookup(address).is_some(),
