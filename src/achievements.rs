@@ -168,9 +168,11 @@ impl Progress {
             s.skills[i] = (read(0xc4 + (i as u32 / 2) * 4)? >> ((i % 2) * 16)) as u16;
             s.ranks[i] = (read(0xd4 + (i as u32 / 4) * 4)? >> ((i % 4) * 8)) as u8;
         }
-        // Same registration flag as the Cathedral, never the "seen" flag.
-        // Stop as soon as the last collection goal is satisfied.
-        for id in 1..=0x500 {
+        // The last USA v2 Compendium species is 666. Later IDs include the
+        // second team and training copies (1019, 1020) whose registration
+        // flags survive in the save even after the borrowed party is gone.
+        // Use the Cathedral's registration bit, not the battle analysis bit.
+        for id in 1..=666 {
             if read(0x5f40 + 80 * id)? & 0x20000 != 0 {
                 s.registered += 1;
                 if s.registered == 25 {
@@ -196,6 +198,7 @@ struct Tracker {
     loaded: bool,
     resuming: bool,
     clear_cycle: Option<u16>,
+    training_level: Option<u16>,
     fired: std::collections::BTreeSet<&'static CStr>,
 }
 
@@ -203,6 +206,7 @@ impl Tracker {
     fn reset(&mut self) {
         self.last = None;
         self.loaded = false;
+        self.training_level = None;
         self.resuming = false;
         self.clear_cycle = None;
     }
@@ -227,6 +231,7 @@ impl Tracker {
         // A preview temporarily copies other slots into live RAM. File
         // operations can continue under a confirmation or completion dialog.
         if file_busy || matches!(page, Page::Title | Page::Load | Page::Save) {
+            self.training_level = None;
             self.last = None;
             return true;
         }
@@ -321,13 +326,20 @@ impl Tracker {
         if a.explored < 20 && b.explored >= 20 {
             award(c"tokyo_map");
         }
-        // Godslayer Training temporarily replaces the protagonist, skills
-        // and Compendium with a preset party. Its quest still counts above.
-        if a.training || b.training {
-            return;
-        }
-        if a.level < 50 && b.level >= 50 {
-            award(c"level_fifty");
+        // A training battle lends a different protagonist. Compare against
+        // the real level on entry, including XP gained as the party returns.
+        // A real Whisper can arrive before the challenge is marked Done.
+        if !a.training && b.training {
+            self.training_level = Some(a.level);
+        } else if !b.training {
+            let before = if a.training {
+                self.training_level.take()
+            } else {
+                Some(a.level)
+            };
+            if before.is_some_and(|level| level < 50) && b.level >= 50 {
+                award(c"level_fifty");
+            }
         }
         if a.fusions < b.fusions {
             award(c"fusion");
@@ -466,13 +478,48 @@ mod tests {
         let mut borrowed = sample(&[(112, 0x23)]);
         borrowed.skills[0] = 103;
         borrowed.level = 50;
-        borrowed.registered = 25;
         events(&mut t, normal);
         assert!(events(&mut t, borrowed).is_empty());
         assert_eq!(
             events(&mut t, sample(&[(112, 0x8003d)])),
             [c"training", c"first_request"]
         );
+    }
+
+    #[test]
+    fn training_rewards_count_only_after_the_real_party_returns() {
+        let mut t = Tracker::default();
+        let mut p = sample(&[(124, 0x21)]);
+        p.level = 49;
+        events(&mut t, p);
+        p.training = true;
+        p.level = 45;
+        assert!(events(&mut t, p).is_empty());
+        p.level = 50;
+        assert!(events(&mut t, p).is_empty());
+        p.training = false;
+        assert_eq!(events(&mut t, p), [c"level_fifty"]);
+    }
+
+    #[test]
+    fn borrowed_and_second_team_members_leave_persistent_flags() {
+        let p = Progress::decode(0x8000000, |off| {
+            Some(match off {
+                0xf0 => 44 << 16,
+                0xac => 250,
+                0x5f40..=0x1ef40
+                    if matches!(
+                        (off - 0x5f40) / 80,
+                        32 | 607 | 669 | 671 | 672 | 673 | 1019 | 1020
+                    ) =>
+                {
+                    0x20000
+                }
+                _ => 0,
+            })
+        })
+        .unwrap();
+        assert_eq!(p.registered, 2);
     }
 
     #[test]
