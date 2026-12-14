@@ -16,7 +16,7 @@ pub const ORDER: u8 = 153;
 pub const QUICK: u8 = 156;
 pub const VIEW_HERO: u8 = 157;
 
-fn skill(m: &Memory, user: Option<i16>, id: u16) -> inventory::SkillInfo {
+pub(crate) fn skill(m: &Memory, user: Option<i16>, id: u16) -> inventory::SkillInfo {
     let base = inventory::base_cost(m, id).unwrap_or_default();
     let cost = if base == 0 {
         0

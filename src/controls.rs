@@ -2391,6 +2391,29 @@ mod tests {
         assert!(hit_test(view, (710., 683.)).is_none());
     }
     #[test]
+    fn discard_message_blocks_skill_rows_until_the_answers_are_live() {
+        let mut v = View {
+            page: Page::List,
+            mode: crate::results::REPLACE,
+            confirming: true,
+            count: 7,
+            row: 1,
+            shortcuts: 18944,
+            ..Default::default()
+        };
+        assert!(hit_test(v, (997., 159.)).is_none());
+        assert!(hit_test(v, (568., 431.)).is_none());
+        assert!(matches!(hit_test(v, (1031., 676.)), Some(Intent::Confirm)));
+        assert!(matches!(hit_test(v, (824., 676.)), Some(Intent::Back)));
+        v.choice = Some(0);
+        v.count = 2;
+        assert!(hit_test(v, (568., 431.)).is_none());
+        v.ready = true;
+        assert!(matches!(hit_test(v, (568., 431.)), Some(Intent::Row(1))));
+        assert!(hit_test(v, (997., 159.)).is_none());
+    }
+
+    #[test]
     fn evolution_confirmations_keep_the_skills_visible_but_block_their_clicks() {
         let mut v = View {
             page: Page::List,

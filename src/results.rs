@@ -277,8 +277,8 @@ pub const REPLACE: u8 = 140;
 // On evolution (previous result state 13) discarded skills are offered
 // again in sequence. The first one occupies the head of the future-skill
 // queue. Ordinary level-ups also stage a separate skill at +0x5cc.
-fn offered(s: &[u8; 0x78], evolution: bool) -> Option<u16> {
-    let offset = if evolution { 0x20 } else { 0x30 };
+fn offered(s: &[u8; 0x78], from_queue: bool) -> Option<u16> {
+    let offset = if from_queue { 0x20 } else { 0x30 };
     let id = crate::data::half(s, offset);
     (!matches!(id, 0 | 0xffff)).then_some(id)
 }
@@ -312,19 +312,44 @@ fn stage_skills(m: &Memory, status: u32, list: &mut crate::inventory::List) -> O
                     ..Default::default()
                 };
             }
+            if species == u16::MAX {
+                return crate::status::skill(m, Some(-1), entry.id);
+            }
             crate::inventory::preview_skill(m, species, entry.id).unwrap_or_default()
         })
         .collect();
     Some(())
 }
 
-/// While an inherited skill is being replaced the status widget holds a
-/// staged copy. The persistent demon still has the previous skills.
-pub fn replacement(m: &Memory) -> Option<crate::inventory::List> {
-    use crate::inventory::{skill_icon, Entry, List};
-    let p = m
-        .plain_read32(ROOT)
-        .filter(|p| (0x100000..0x40000000).contains(p))?;
+// A story event can offer a skill to the protagonist outside a battle.
+// The skill sheet owns input, then waits for the discard question.
+fn story_phase(task: u32, origin: u32, owner: u32, count: u32) -> Option<bool> {
+    if origin != 0x20 || !(2..=9).contains(&count) || owner != (count << 16) | 0xffff {
+        return None;
+    }
+    match task {
+        7 => Some(true),
+        10 => Some(false),
+        _ => None,
+    }
+}
+
+#[test]
+fn story_skill_is_bound_to_the_active_hero_sheet() {
+    let hero = 0x0007_ffff;
+    assert_eq!(story_phase(7, 32, hero, 7), Some(true));
+    assert_eq!(story_phase(10, 32, hero, 7), Some(false));
+    assert_eq!(story_phase(7, 32, 0x0009_ffff, 9), Some(true));
+    assert_eq!(story_phase(7, 32, 0x0007_0000, 7), None);
+    assert_eq!(story_phase(7, 3, hero, 7), None);
+    assert_eq!(story_phase(12, 32, hero, 7), None);
+    assert_eq!(story_phase(7, 32, hero, 6), None);
+}
+
+fn result_phase(m: &Memory, p: u32) -> Option<(bool, bool)> {
+    if !(0x100000..0x40000000).contains(&p) {
+        return None;
+    }
     if m.plain_read32(p + 0x4364)? != 15 {
         return None;
     }
@@ -341,7 +366,28 @@ pub fn replacement(m: &Memory) -> Option<crate::inventory::List> {
     if id >= 24 {
         return None;
     }
-    let status = m.plain_read32(0x588fe8)?;
+    Some((phase == 6, evolution))
+}
+
+/// The sheet stages a copy. The persistent roster still has the previous skills.
+pub fn replacement(m: &Memory) -> Option<crate::inventory::List> {
+    use crate::inventory::{skill_icon, Entry, List};
+    let p = m.plain_read32(ROOT)?;
+    let status = m
+        .plain_read32(0x588fe8)
+        .filter(|p| (0x100000..0x40000000).contains(p))?;
+    let story = p == 0;
+    let (ready, from_queue) = if story {
+        let ready = story_phase(
+            m.plain_read32(status + 0x518)?,
+            m.plain_read32(status + 0x520)?,
+            m.plain_read32(status + 0x598)?,
+            m.plain_read32(status + 0x608)?,
+        )?;
+        (ready, true)
+    } else {
+        result_phase(m, p)?
+    };
     let s = words::<0x78>(m, status.checked_add(0x59c)?)?;
     let count = word(&s, 0x6c);
     let row = word(&s, 0x70);
@@ -356,7 +402,7 @@ pub fn replacement(m: &Memory) -> Option<crate::inventory::List> {
             crate::data::half(&s, i * 2)
         };
         let new = skill == 0;
-        let skill = if new { offered(&s, evolution)? } else { skill };
+        let skill = if new { offered(&s, from_queue)? } else { skill };
         if skill == 0 || skill == 0xffff || (new && i + 1 != count as usize) {
             return None;
         }
@@ -369,6 +415,9 @@ pub fn replacement(m: &Memory) -> Option<crate::inventory::List> {
         });
     }
     let pending = count == 9 || crate::data::half(&s, 2 * (count as usize - 1)) == 0;
+    if story && !pending {
+        return None;
+    }
     let mut list = List {
         mode: REPLACE,
         heading: if pending {
@@ -380,7 +429,8 @@ pub fn replacement(m: &Memory) -> Option<crate::inventory::List> {
         entries,
         row: row as u8,
         total: count as u16,
-        ready: phase == 6,
+        ready,
+        confirming: story && !ready,
         learnable: if pending {
             (1..8)
                 .map(|i| crate::data::half(&s, 0x20 + 2 * i))

@@ -492,7 +492,8 @@ impl Ui {
             for (i, e) in list.entries.iter().enumerate() {
                 let top = y + i as i32 * h;
                 let new = i + 1 == list.entries.len() && !list.secondary.is_empty();
-                let active = (list.ready || game.choices.is_some()) && list.row as usize == i;
+                let active = (list.ready || list.confirming || game.choices.is_some())
+                    && list.row as usize == i;
                 if active {
                     self.focus_bar(x, top, w, h - 1, false)
                 } else {

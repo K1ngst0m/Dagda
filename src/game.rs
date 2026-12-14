@@ -100,6 +100,10 @@ impl View {
     // These controllers queue the answers while the question still
     // waits for a separate button press. Only the strip can take input.
     pub fn reading_question(self) -> bool {
+        if self.page == Page::List && self.mode == crate::results::REPLACE && self.confirming {
+            // Discarding a story skill can wait for OK before the answers exist.
+            return !self.ready;
+        }
         self.choice.is_some()
             && !self.ready
             && matches!(
