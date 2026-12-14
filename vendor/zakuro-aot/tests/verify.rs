@@ -3286,10 +3286,12 @@ fn torture_adversarial_override_wrapper_abi_and_nested_reentry() {
             let enter: OverrideFn = unsafe { std::mem::transmute((*ec).aot_enter_ptr) };
             unsafe {
                 (*ec).ctx.r[0] = r0_arg + 10;
+                (*ec).ctx.r[2] += 10;
                 (*ec).ctx.r[15] = ret_lr & !1;
                 (*ec).ctx.thumb = 0;
                 (*ec).ctx.depth += 1;
                 enter(ec, orig_body);
+                (*ec).ctx.r[2] += 20;
                 (*ec).ctx.depth -= 1;
                 (*ec).ctx.r[15] = ret_lr & !1;
                 (*ec).ctx.thumb = (ret_lr & 1) as u8;
@@ -3313,14 +3315,17 @@ fn torture_adversarial_override_wrapper_abi_and_nested_reentry() {
         let outer = b.addr();
         b.emit_arm(dp_reg_imm(AL, OP_MOV, false, 0, 4, 14, LSL, 0)); // MOV R4, LR (save RETURN)
         b.emit_arm(mov_imm(AL, false, 0, 5, 0));
+        b.emit_arm(mov_imm(AL, false, 2, 9, 0));
         let bl_pos = b.emit_arm(0);
         b.emit_arm(add_imm(AL, false, 0, 0, 1, 0));
+        b.emit_arm(add_imm(AL, false, 2, 2, 1, 0));
         b.emit_arm(bx(AL, 4));
         while b.addr() < BASE + 0x20 {
             b.emit_arm(dp_reg_imm(AL, OP_MOV, false, 0, 0, 0, LSL, 0));
         }
         let target_fn = b.addr();
         b.emit_arm(add_imm(AL, false, 0, 0, 100, 0)); // orig_body: R0 += 100
+        b.emit_arm(add_imm(AL, false, 2, 2, 100, 0));
         b.emit_arm(bx(AL, 14));
         b.patch_arm(bl_pos, bl_cond(AL, bl_pos, target_fn));
         let words = b.finish();
@@ -3362,9 +3367,11 @@ fn torture_adversarial_override_wrapper_abi_and_nested_reentry() {
         assert_eq!(ENTRY_RSP_MOD16.load(Ordering::Relaxed), 8, "OverrideFn entry via DirectCall saw misaligned RSP!");
         assert_eq!(BAD_RSP_MOD16.load(Ordering::Relaxed), 0xFF);
         assert_eq!(ctx.r[0], 5 + 10 + 100 + 1, "override + nested orig_body + caller continuation failed");
+        assert_eq!(ctx.r[2], 9 + 10 + 100 + 20 + 1, "nested override lost r2");
 
         // Also enter overridden target_fn directly via LoadedAot::enter -> invoke_r11 -> override body!
         cpu.regs[0] = 5;
+        cpu.regs[2] = 7;
         cpu.regs[15] = target_fn;
         store_ctx(&cpu, &mut ctx);
         let stop2 = unsafe { run_aot(&aot, &mut run, &mut ctx, LIMIT, LIMIT) };
@@ -3373,6 +3380,7 @@ fn torture_adversarial_override_wrapper_abi_and_nested_reentry() {
         assert_eq!(ENTRY_RSP_MOD16.load(Ordering::Relaxed), 8, "OverrideFn entry via invoke_r11 saw misaligned RSP!");
         assert_eq!(BAD_RSP_MOD16.load(Ordering::Relaxed), 0xFF);
         assert_eq!(ctx.r[0], 5 + 10 + 100, "direct invoke_r11 override + nested orig_body failed");
+        assert_eq!(ctx.r[2], 7 + 10 + 100 + 20, "direct override lost r2");
 
         // Also test recursion depth cap (infinite BL loop)
         let mut b2 = CodeBuilder::new();
