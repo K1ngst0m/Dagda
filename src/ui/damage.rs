@@ -398,7 +398,11 @@ impl Ui {
                     && !crate::actions::assist_strip(v)
                     && game.battle.as_ref().is_some_and(|b| {
                         b.visible()
-                            && matches!(b.mode, 1 | 8 | 18 | 19)
+                            // With no command grid the only moving parts are
+                            // the tracked portraits and assist meter. During
+                            // a team switch the whole party strip also fades.
+                            && (matches!(b.mode, 1 | 8 | 18 | 19)
+                                || (b.rows.is_empty() && !matches!(b.mode, 35 | 36 | 46..=48)))
                             && b.spent_mp == 0
                             && b.impacts.iter().all(|&v| v == 0)
                     })
@@ -438,6 +442,13 @@ impl Ui {
         if damage.replay {
             damage.sparse = false;
             damage.occupied = None;
+        }
+        if damage.replay && damage.regions.is_empty() {
+            // A fresh revision still paints normally. A stable screen with
+            // no animated regions only needs the compositor transform.
+            damage.replay = false;
+            damage.partial = true;
+            return false;
         }
         damage.active = 0;
         damage.phase = self.motion.pulse().to_bits();
