@@ -1,5 +1,5 @@
 //! Bilinear UI artwork on the device pixel grid. Keep the painter's
-//! order of operations even on transparent edges. Rotated or fractional
+//! order of operations even on transparent edges. Rotated
 //! rectangles still use tiny-skia's path rasterizer.
 use super::*;
 use rayon::prelude::*;
@@ -121,20 +121,26 @@ impl Scaled {
         }
         let sx = dst.width() as f32 / W as f32;
         let sy = dst.height() as f32 / H as f32;
-        let edges = [x as f32 * sx, y as f32 * sy, w as f32 * sx, h as f32 * sy];
-        if edges.iter().any(|n| n.fract() != 0.) {
+        let transform = Transform::from_scale(
+            w as f32 / src.width() as f32,
+            h as f32 / src.height() as f32,
+        )
+        .post_translate(x as f32, y as f32)
+        .post_scale(sx, sy);
+        if transform.is_translate() || transform.is_identity() {
             return false;
         }
-        // Clip the destination only. Sample positions still refer to the
-        // original transform, including artwork extending past the viewport.
-        let [left, top, _, _] = edges.map(|v| v as usize);
+        // Match tiny-skia's non-antialiased path edges. The scaled far
+        // corner can land immediately below half a pixel even when the
+        // nominal logical size is exact. The sampler still uses the
+        // original inverse matrix, including artwork outside the canvas.
+        let edge = |p: f32| (((p * 64.) as i32).saturating_add(32) >> 6).max(0) as usize;
+        let (left, top) = (edge(transform.tx), edge(transform.ty));
         let stride = dst.width() as usize;
-        let right = (((x + w) as f32 * sx) as usize).min(stride);
-        let bottom = (((y + h) as f32 * sy) as usize).min(dst.height() as usize);
-        if right <= left
-            || bottom <= top
-            || (edges[2] == src.width() as f32 && edges[3] == src.height() as f32)
-        {
+        let right = edge(transform.tx + src.width() as f32 * transform.sx).min(stride);
+        let bottom =
+            edge(transform.ty + src.height() as f32 * transform.sy).min(dst.height() as usize);
+        if right <= left || bottom <= top {
             return false;
         }
         let (width, height) = (right - left, bottom - top);
@@ -143,12 +149,6 @@ impl Scaled {
             &mut dst.data_mut().as_chunks_mut::<4>().0[top * stride..(top + height) * stride];
         let key = layer.map(|id| (id, dest));
         let sample = |output: &mut [[u8; 4]], cached: Option<&mut [[f32; 4]]>| {
-            let transform = Transform::from_scale(
-                w as f32 / src.width() as f32,
-                h as f32 / src.height() as f32,
-            )
-            .post_translate(x as f32, y as f32)
-            .post_scale(sx, sy);
             let Some(inv) = transform.invert() else {
                 return false;
             };
@@ -225,7 +225,7 @@ fn pulse_matches_bilinear_on_translucent_and_opaque_pixels() {
         let a = (i * 79) as u8;
         *p = [a / 3, a / 2, a, a];
     }
-    for height in [720, 1080, 1440, 2160] {
+    for height in [720, 800, 900, 1080, 1440, 2160] {
         let mut dst = Pixmap::new(height * 16 / 9, height).unwrap();
         dst.fill(tiny_skia::Color::from_rgba8(9, 34, 66, 183));
         let mut reference = dst.clone();
@@ -234,6 +234,11 @@ fn pulse_matches_bilinear_on_translucent_and_opaque_pixels() {
             ([16, 20, 302, 108], 0.77),
             ([16, 20, 302, 108], 0.91),
             ([810, 294, 408, 70], 1.),
+            ([35, 561, 263, 131], 0.73),
+            ([35, 561, 263, 131], 0.91),
+            ([1031, -11, 265, 187], 0.84),
+            ([9, 139, 207, 88], 1.),
+            ([-17, 217, 113, 503], 1.),
             ([-50, 530, 1380, 194], 1.),
         ] {
             let layer = if alpha == 1. {
