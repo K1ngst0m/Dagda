@@ -1,5 +1,6 @@
 //! Host options are consumed outside the emulated clock. A settings edit
 //! never touches the game's options, save slots or replay input stream.
+mod import;
 mod textures;
 use crate::{projection, Result};
 use sdl3::{gamepad::Button, keyboard::Scancode as Key};
@@ -250,7 +251,12 @@ impl Rows {
         };
         Self {
             x: 639 - w * columns as i32 / 2,
-            y: 377 - per_column as i32 * h / 2 + if page == Page::Restore { 138 } else { 0 },
+            y: 377 - per_column as i32 * h / 2
+                + if matches!(page, Page::Restore | Page::Import) {
+                    138
+                } else {
+                    0
+                },
             w,
             h,
             per_column,
@@ -290,6 +296,8 @@ pub enum Page {
     ApplyMods,
     Restart,
     Backups,
+    Sources,
+    Import,
     Restore,
     Quit,
 }
@@ -308,6 +316,7 @@ pub enum Restart {
     Choose,
     Mods,
     Restore(String),
+    Import(Box<crate::saves::emulator::Import>),
 }
 
 const BACKUP_PAGE: usize = 7;
@@ -326,6 +335,8 @@ pub struct Menu {
     pub prefs: Preferences,
     pub staged: Preferences,
     pub pick_donor: bool,
+    pub pick_save: bool,
+    sources: import::Sources,
     pub data: PathBuf,
     pub open: bool,
     pub row: usize,
@@ -381,6 +392,8 @@ impl Menu {
         Self {
             staged: prefs.clone(),
             pick_donor: false,
+            pick_save: false,
+            sources: Default::default(),
             prefs,
             data,
             open: false,
@@ -443,6 +456,7 @@ impl Menu {
             self.touch();
             return;
         }
+        self.sources = Default::default();
         self.open = !self.open;
         self.notice.clear();
         self.listening = false;
@@ -499,7 +513,10 @@ impl Menu {
                     },
                 ),
                 (crate::i18n::RESTART_GAME.into(), String::new()),
-                (crate::i18n::SAVE_BACKUPS.into(), String::new()),
+                (
+                    crate::i18n::SAVE_BACKUPS.into(),
+                    crate::i18n::IMPORT_SAVES.into(),
+                ),
                 (crate::i18n::QUIT_GAME.into(), String::new()),
                 (
                     crate::i18n::LANGUAGES.into(),
@@ -621,8 +638,14 @@ impl Menu {
                 if self.offset > 0 {
                     list.push((crate::i18n::NEWER_BACKUPS.into(), String::new()));
                 }
+                list.push((crate::i18n::IMPORT_SAVES.into(), "Citra / Azahar".into()));
                 list
             }
+            Page::Sources => self.source_rows(),
+            Page::Import => vec![
+                (crate::i18n::GO_BACK.into(), String::new()),
+                (crate::i18n::IMPORT_AND_RESTART.into(), String::new()),
+            ],
             Page::Restore => vec![
                 (crate::i18n::GO_BACK.into(), String::new()),
                 (
@@ -721,6 +744,13 @@ impl Menu {
                 } else if self.page == Page::ApplyMods {
                     self.page = Page::Mods;
                     self.row = 0;
+                } else if self.page == Page::Import {
+                    self.page = Page::Sources;
+                    self.row = 0;
+                } else if self.page == Page::Sources {
+                    self.page = Page::Backups;
+                    self.sources = Default::default();
+                    self.row = self.rows().len() - 1;
                 } else if self.page == Page::Restore {
                     self.page = Page::Backups;
                     self.row = self.selected - self.offset + 1;
@@ -925,6 +955,15 @@ impl Menu {
                 {
                     self.page = Page::ApplyMods
                 }
+                Page::Sources => self.source_action(d),
+                Page::Import if d == Accept => {
+                    return if self.row == 0 {
+                        self.action(Back)
+                    } else {
+                        self.confirm_import()
+                    };
+                }
+                Page::Backups if self.row + 1 == n && d == Accept => self.open_sources(),
                 Page::Backups if d == Accept => {
                     let index = self.offset + self.row.saturating_sub(1);
                     if self.row == 0 {

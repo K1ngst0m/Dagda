@@ -347,8 +347,10 @@ fn run_with(
         };
         // All guest handles and textures have now been dropped. Keep the
         // profile lock across the restore and through the following boot.
-        if let preferences::Restart::Restore(name) = restart {
-            saves::restore(&options.data, &name)?;
+        match restart {
+            preferences::Restart::Restore(name) => saves::restore(&options.data, &name)?,
+            preferences::Restart::Import(files) => files.install(&options.data)?,
+            _ => (),
         }
         options.resolution = prefs.resolution;
         options.aspect = prefs.ratio()?;

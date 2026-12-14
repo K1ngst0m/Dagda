@@ -448,6 +448,16 @@ catalog! {
     SMT_IV_SAVE_BONUSES_REQUIRE => "SMT IV save bonuses require the original 3DS transfer.", "前作の引き継ぎ特典には3DS本体での転送が必要です。", "前作存档奖励需要通过原版 3DS 转移数据。";
     STATUS => "STATUS", "ステータス", "状态";
     SAVE => "Save", "セーブ", "保存";
+    IMPORT_SAVES => "Import saves", "セーブデータを取り込む", "导入存档";
+    PREVIEW_SAVES => "Preview saves", "セーブデータを確認", "预览存档";
+    NEXT_SOURCE => "Next profile", "次のユーザー", "下一个用户";
+    CHOOSE_SAVE_FOLDER => "Choose emulator folder", "エミュレーターのフォルダーを選択", "选择模拟器目录";
+    PICK_SDMC => "Choose sdmc or the USA game's save folder", "sdmc または北米版のセーブフォルダーを選択", "请选择 sdmc 或美版游戏的原始存档目录";
+    BAD_SOURCE => "No valid USA saves, or a file is damaged", "北米版のデータがないか、破損しています", "未找到有效美版存档，或文件已损坏";
+    SOURCE_CHANGED => "Source changed. Preview again.", "データが変わりました。再度確認してください", "来源有变化，请重新预览";
+    REPLACE_SAVES => "Replace all five slots?", "全5スロットを上書きしますか？", "要替换全部五个存档槽吗？";
+    IMPORT_WARNING => "Local saves will be backed up. Unsaved progress will be lost.", "現在のセーブはバックアップされ、未保存の進行は失われます", "将自动备份本地存档，未保存的进度将丢失";
+    IMPORT_AND_RESTART => "Import and restart", "取り込んで再起動", "导入并重启";
     SAVE_BACKUPS => "Save backups", "セーブデータのバックアップ", "存档备份";
     SAVED_FILES_BACKED_UP => "Saved files backed up", "バックアップしました", "已备份存档";
     SAVES_MADE_WITH_MODS_MAY => "Saves made with mods may require the same packages.", "MOD使用時のセーブデータには同じ構成が必要な場合があります。", "使用模组时保存的存档可能需要相同的模组。";

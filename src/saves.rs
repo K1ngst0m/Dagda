@@ -1,5 +1,6 @@
 //! Save and ExtData share a generation. Backups are published only after
 //! both trees are copied and verified. A restore stages on the same volume.
+pub mod emulator;
 use crate::Result;
 use sha2::{Digest, Sha256};
 use std::{
@@ -210,9 +211,15 @@ pub fn restore(data: &Path, name: &str) -> Result<()> {
     if n == 0 || !name.ends_with(&sum) {
         return Err("Save backup checksum mismatch".into());
     }
+    publish(data, &candidate)?;
+    println!("restored={name} files={n}");
+    Ok(())
+}
+
+fn publish(data: &Path, candidate: &Path) -> Result<()> {
     let user = data.join("user");
     let old = data.join(".restore-old");
-    let had = user.exists();
+    let had = user.try_exists()?;
     if had {
         if let Some(id) = backup(data)? {
             println!("before_restore={id}");
@@ -228,7 +235,6 @@ pub fn restore(data: &Path, name: &str) -> Result<()> {
     if had {
         fs::remove_dir_all(old)?;
     }
-    println!("restored={name} files={n}");
     Ok(())
 }
 

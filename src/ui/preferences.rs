@@ -34,6 +34,8 @@ impl Ui {
             Tab::Mods => crate::i18n::MOD_PROFILE,
             Tab::ApplyMods => crate::i18n::APPLY_MODS_PROMPT,
             Tab::Restart => crate::i18n::RESTART_GAME_PROMPT,
+            Tab::Sources => crate::i18n::IMPORT_SAVES,
+            Tab::Import => crate::i18n::REPLACE_SAVES,
             Tab::Backups => crate::i18n::SAVE_BACKUPS,
             Tab::Restore => crate::i18n::RESTORE_BACKUP_PROMPT,
             Tab::Quit => crate::i18n::QUIT_GAME_PROMPT,
@@ -45,7 +47,7 @@ impl Ui {
         };
         let preview_height = match m.page {
             _ if summary.is_some() => 48,
-            Tab::Restore => 276,
+            Tab::Restore | Tab::Import => 276,
             Tab::ModFailure => 104,
             _ => 0,
         };
@@ -93,7 +95,7 @@ impl Ui {
                 );
             }
         }
-        if m.page == Tab::Restore {
+        if matches!(m.page, Tab::Restore | Tab::Import) {
             if let Some(preview) = &m.preview {
                 for (i, file) in preview.iter().enumerate() {
                     use crate::saves::Preview;
@@ -329,6 +331,7 @@ impl Ui {
                 return;
             }
         }
+        let source;
         let hint = if !m.notice.is_empty() {
             &m.notice
         } else if let Tab::Textures(s) = m.page {
@@ -349,6 +352,11 @@ impl Ui {
             crate::i18n::ENTER_TOGGLE_PACKAGE_ESC_DISCARD
         } else if m.page == Tab::ApplyMods {
             crate::i18n::RESTARTING_DISCARDS_UNSAVED_PROGRESS
+        } else if m.page == Tab::Sources {
+            source = m.source_hint();
+            &source
+        } else if m.page == Tab::Import {
+            crate::i18n::IMPORT_WARNING
         } else if m.page == Tab::Backups {
             crate::i18n::SELECT_A_DATE_TO_RESTORE
         } else if m.page == Tab::Restore {

@@ -510,6 +510,22 @@ impl Desktop {
                 }
                 self.menu.touch();
             }
+            if std::mem::take(&mut self.menu.pick_save) {
+                match crate::preferences::picker(
+                    &mut self.events,
+                    Some(self.canvas.window()),
+                    crate::preferences::Picker::Folder,
+                    &self.menu.prefs.ui_locale,
+                ) {
+                    Ok(Some(path)) => self.menu.choose_source(path),
+                    Ok(None) => (),
+                    Err(e) => {
+                        log::warn!("Save folder picker: {e}");
+                        self.menu.notice = crate::i18n::PICK_SDMC.into();
+                    }
+                }
+                self.menu.touch();
+            }
             if let Some(kind) = self.menu.textures.picker.take() {
                 match crate::preferences::picker(
                     &mut self.events,

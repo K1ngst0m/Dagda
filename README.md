@@ -47,7 +47,13 @@ dagda --game /path/to/smt4a-usa-v2.3ds \
 
 - Press **`F1`** (or `F6` / L3) anytime for settings, language, controls, mods, and save backups.
 - Use `--safe-mode` to start without mods or donor overrides, or `--data DIR` for a portable profile folder.
-- When backing up saves manually, always keep `user/savedata` and `user/extdata` together.
+- For manual backups, keep `user/savedata` and `user/extdata` together.
+
+### Import saves from Citra or Azahar
+
+Close the emulator and save your current progress. Open **F1 → Save backups → Import saves**. Preview a detected profile or choose the emulator’s `sdmc` folder or the original USA save directory. Dagda pairs the cartridge and SD slots from that profile.
+
+**Import and restart** replaces all five slots, including empty ones. The source stays untouched. To undo an import, open **Save backups**, select the previous backup by date and confirm **Restore and restart**.
 
 ### RecompLauncher
 
@@ -73,7 +79,6 @@ The Bonds route has been completed on Skirmish in recorded chapters, including t
 
 ## Roadmap
 
-- Import saves from Citra and Azahar.
 - Add adjustable game speed.
 - Improve frame rates and frame pacing in demanding scenes.
 - Improve Vulkan pipeline caching to reduce shader compilation stutter.
