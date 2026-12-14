@@ -164,6 +164,7 @@ catalog! {
     ATTACK => "Attack", "攻撃", "攻击";
     AUDIO_SETTINGS => "Audio Settings", "サウンド設定", "声音设置";
     AUTO => "Auto", "オート", "自动";
+    STOP_AUTO => "Stop Auto", "オート解除", "取消自动";
     AUTO_ITEM => "Auto-Item", "自動アイテム", "自动使用道具";
     AUTO_LIFE_AID => "Auto-Life Aid", "勝利の小息吹", "胜利小息吹";
     AUTO_MANA_AID => "Auto-Mana Aid", "勝利の小チャクラ", "胜利小查克拉";

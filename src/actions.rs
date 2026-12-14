@@ -358,6 +358,13 @@ pub fn assist_strip(v: View) -> bool {
 pub fn actions(v: View) -> impl Iterator<Item = (i32, i32, Pad, &'static str)> {
     let units = v.page == Page::Units;
     let talking = speaking(v);
+    // Auto replaces R with a lone B through attacks and turn changes.
+    // The same slot means Back when a command menu owns the cursor.
+    let stop_auto = v.page == Page::Battle
+        && v.count == 0
+        && v.choice.is_none()
+        && matches!(v.mode, 14 | 15 | 30 | 32 | 40)
+        && v.shortcuts == 1 << 5;
     const TALK: &[usize] = &[10, 11, 12, 13, 14, 9];
     const NORMAL: &[usize] = &[0, 1, 2, 3, 6, 4, 7, 8, 5, 9];
     let indices = if talking { TALK } else { NORMAL };
@@ -404,6 +411,11 @@ pub fn actions(v: View) -> impl Iterator<Item = (i32, i32, Pad, &'static str)> {
         .copied()
         .filter_map(move |i| {
             let (_, _, key, label) = COMMANDS[i];
+            let label = if stop_auto {
+                crate::i18n::STOP_AUTO
+            } else {
+                label
+            };
             let inline = placing
                 || talking
                 || v.page == Page::Battle && (v.mode == 19 || v.count == 0 || v.partner_line)
@@ -416,6 +428,32 @@ pub fn actions(v: View) -> impl Iterator<Item = (i32, i32, Pad, &'static str)> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn auto_cancel_tracks_the_live_b_button_during_both_turns() {
+        use super::*;
+        use crate::controls::{hit_test, Intent};
+        let mut v = View {
+            page: Page::Battle,
+            ready: true,
+            shortcuts: 1 << 5,
+            ..Default::default()
+        };
+        for mode in [14, 15, 30, 32, 40] {
+            v.mode = mode;
+            let (x, y, pad, label) = actions(v).next().unwrap();
+            assert_eq!((pad, label), (Pad::B, crate::i18n::STOP_AUTO));
+            assert!(matches!(
+                hit_test(v, ((x + 52) as f32, (y + 22) as f32)),
+                Some(Intent::Shortcut(Pad::B))
+            ));
+        }
+        v.mode = 6;
+        assert_eq!(actions(v).next().unwrap().3, crate::i18n::BACK);
+        v.mode = 30;
+        v.shortcuts = 1;
+        assert_eq!(actions(v).next().unwrap().3, crate::i18n::AUTO);
+    }
+
     #[test]
     fn swap_accepts_an_empty_party_slot_in_either_order() {
         use super::*;
