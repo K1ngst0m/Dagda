@@ -158,6 +158,70 @@ unsafe fn sample_pairs<const TILE: bool>(
     }
 }
 
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn enlarge(
+    output: &mut [[u8; 4]],
+    left: usize,
+    stride: usize,
+    cols: &[Axis],
+    ys: impl Fn(usize) -> Axis + Send + Sync,
+    pitch: usize,
+    area: usize,
+    alpha: f32,
+    colors: &[[u8; 4]],
+) {
+    use std::arch::x86_64::*;
+    let width = cols.len();
+    let (pairs, rest) = cols.as_chunks::<2>();
+    // For enlarged panels, expand each source texel and the horizontal
+    // weights once. Keep the four products in the same order as sample_pairs
+    // so translucent pixels round to the same byte.
+    let src: Vec<_> = colors.iter().map(|c| c.map(|v| v as f32 * UNIT)).collect();
+    let wx: Vec<_> = pairs
+        .iter()
+        .map(|[x, y]| {
+            let weights = |a, b| _mm256_set_m128(_mm_set1_ps(b), _mm_set1_ps(a));
+            let tap = |i: usize| (x[i].0, y[i].0, weights(x[i].1, y[i].1));
+            [tap(0), tap(1)]
+        })
+        .collect();
+    // SAFETY: AVX2 checked by the caller. The column and row indices
+    // come from clamped taps. Each load reads one complete RGBA texel.
+    rows(output, stride, area, |(j, row)| unsafe {
+        let [(a, wy), (b, wz)] = ys(j);
+        let top = &src[a * pitch..][..pitch];
+        let bottom = &src[b * pitch..][..pitch];
+        let dst = &mut row[left..left + width];
+        let sample = |line: &[[f32; 4]], (a, b, w): (usize, usize, __m256), v| {
+            let wa = _mm256_mul_ps(w, _mm256_set1_ps(v));
+            let px = _mm256_set_m128(
+                _mm_loadu_ps(line[b].as_ptr()),
+                _mm_loadu_ps(line[a].as_ptr()),
+            );
+            _mm256_mul_ps(wa, px)
+        };
+        for (p, &[x, y]) in dst.as_chunks_mut::<2>().0.iter_mut().zip(&wx) {
+            let mut s = sample(top, x, wy);
+            s = _mm256_add_ps(s, sample(top, y, wy));
+            s = _mm256_add_ps(s, sample(bottom, x, wz));
+            s = _mm256_add_ps(s, sample(bottom, y, wz));
+            blend_two(p, s, alpha);
+        }
+        if !rest.is_empty() {
+            sample_pairs::<false>(
+                colors,
+                pitch,
+                rest,
+                ys(j),
+                &mut dst[width - 1..],
+                &mut [],
+                alpha,
+            );
+        }
+    });
+}
+
 fn rows<T: Send>(
     data: &mut [T],
     stride: usize,
@@ -237,6 +301,13 @@ impl Scaled {
                     rows(tile, width, area, |(j, row)| unsafe {
                         sample_pairs::<true>(colors, pitch, &cols, ys(j), &mut [], row, alpha)
                     });
+                } else if area >= 8192
+                    && width >= pitch * 2
+                    && colors.len() <= (area / 4).min(131072)
+                {
+                    unsafe {
+                        enlarge(output, left, stride, &cols, ys, pitch, area, alpha, colors);
+                    }
                 } else {
                     rows(output, stride, area, |(j, row)| unsafe {
                         sample_pairs::<false>(
@@ -330,6 +401,8 @@ fn pulse_matches_bilinear_on_translucent_and_opaque_pixels() {
             ([16, 20, 302, 108], 0.77),
             ([16, 20, 302, 108], 0.91),
             ([810, 294, 408, 70], 1.),
+            ([211, 26, 501, 115], 0.65),
+            ([-19, 673, 440, 55], 0.85),
             ([35, 561, 263, 131], 0.73),
             ([35, 561, 263, 131], 0.91),
             ([1031, -11, 265, 187], 0.84),
@@ -337,7 +410,7 @@ fn pulse_matches_bilinear_on_translucent_and_opaque_pixels() {
             ([-17, 217, 113, 503], 1.),
             ([-50, 530, 1380, 194], 1.),
         ] {
-            let layer = if alpha == 1. {
+            let layer = if alpha == 1. || rect[0] == 211 || rect[0] == -19 {
                 None
             } else {
                 Some(Layer::Portrait(1, 53, 0))

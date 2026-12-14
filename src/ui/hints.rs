@@ -79,7 +79,13 @@ impl Ui {
         );
     }
     fn key_back(&mut self, x: i32, y: i32, w: i32, active: bool) {
-        let top = y - 30;
+        // Both layers lie on an opaque base. Cache the background as
+        // one tile and always draw the live binding and caption above it.
+        self.cached(Layer::KeyBack(active), [x, y - 30, w, 42], |ui| {
+            ui.paint_key_back(x, y - 30, w, active);
+        });
+    }
+    fn paint_key_back(&mut self, x: i32, top: i32, w: i32, active: bool) {
         self.rect(x, top, w, 42, 0x030407);
         self.art(
             "help",

@@ -11,6 +11,7 @@ pub(super) enum Layer {
     Panel,
     Row,
     Party,
+    KeyBack(bool),
     Sprite(&'static str, [i32; 4], u32, u32),
     Portrait(u16, u32, u32),
 }
@@ -47,12 +48,16 @@ impl Ui {
         }
         let key = (layer, dest);
         let (sx, sy) = self.density();
-        // At integral density these three painters always overwrite the
+        // At integral density these painters always overwrite the
         // entire tile with an opaque base. Other draws depend on the backdrop.
         let integral = sx.fract() == 0. && sy.fract() == 0.;
         // The title backdrop is the first painter on a clear canvas.
         let opaque = layer == Layer::TitleStrip
-            || integral && matches!(layer, Layer::Panel | Layer::Row | Layer::Party);
+            || integral
+                && matches!(
+                    layer,
+                    Layer::Panel | Layer::Row | Layer::Party | Layer::KeyBack(_)
+                );
         let fringe = i32::from(!integral);
         let l = ((x as f32 * sx).floor() as i32 - fringe).max(0);
         let t = ((y as f32 * sy).floor() as i32 - fringe).max(0);
