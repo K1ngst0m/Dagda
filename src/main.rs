@@ -366,6 +366,15 @@ fn play(
     let mut replay = options.replay.as_deref().map(Replay::open).transpose()?;
     let clock = replay.as_ref().map(Replay::clock).or(options.clock);
     let mut system = engine::boot(options, clock, &mut active)?;
+    if !options.headless {
+        println!(
+            "display gpu={} actual_scale={} interpolation_enabled={} filter={:?}",
+            system.gpu.draws_on_gpu(),
+            system.gpu.scale(),
+            system.gpu.interpolates(),
+            options.prefs.filter
+        );
+    }
     let mut desktop = (!options.headless)
         .then(|| desktop::Desktop::open(&options.prefs, &options.data, options.frames.is_some()))
         .transpose()?;
@@ -501,6 +510,7 @@ fn play(
                 if !host.menu.open {
                     break;
                 }
+                host.pause_audio()?;
                 look = look::Look::default();
                 let ui = ui.as_mut().unwrap();
                 ui.resize(host.canvas.output_size()?, 16. / 9.);
@@ -596,6 +606,7 @@ fn play(
             system.gpu.display_layers(layers);
             layered = needed;
         }
+        let started = std::time::Instant::now();
         system.set_input(input);
         let faults = system.memory.fault_summary().len();
         let outcome = system.run_frame();
@@ -667,8 +678,12 @@ fn play(
         if let Some(host) = &mut desktop {
             host.push_audio(&samples)?
         }
-        if !options.console && (dump || desktop.as_ref().is_some_and(|d| !d.fast || frame % 4 == 0))
-        {
+        let movie =
+            !options.console && (desktop.is_some() || dump) && film::playing(&system.memory);
+        let draw = desktop
+            .as_mut()
+            .map_or(dump, |d| d.draw_frame(frame, dump, movie, started));
+        if !options.console && draw {
             let ui = ui.as_mut().unwrap();
             let pointer = desktop.as_ref().and_then(|d| d.pointer);
             let keyboard = system
@@ -700,7 +715,7 @@ fn play(
                     dump_size,
                 )?;
             }
-            let filtered = if prefs.filtered() && !film::playing(&system.memory) {
+            let filtered = if prefs.filtered() && !movie {
                 display::render(
                     &mut system,
                     ui,
@@ -743,12 +758,11 @@ fn play(
                     .flatten()
                     .or_else(|| system.upright_screen(Screen::Top, false))
                     .unwrap_or_else(|| system.read_screen_scaled(Screen::Top));
-                let (pixels, w, h) =
-                    if options.aspect != projection::BASE && film::playing(&system.memory) {
-                        film.fit(&pixels, w, h, options.aspect)
-                    } else {
-                        (pixels.as_slice(), w, h)
-                    };
+                let (pixels, w, h) = if movie {
+                    film.fit(&pixels, w, h, options.aspect)
+                } else {
+                    (pixels.as_slice(), w, h)
+                };
                 if let Some(host) = &mut desktop {
                     host.present(
                         creator.as_ref().unwrap(),
@@ -763,7 +777,7 @@ fn play(
                     )?
                 }
                 if dump {
-                    let output = ui.capture(pixels, w, h, options.aspect, dump_height);
+                    let output = ui.capture(pixels, w, h, options.aspect, dump_height, movie);
                     save_ppm(
                         &capture.join(format!("screen-{frame}.ppm")),
                         output.data(),
@@ -789,6 +803,7 @@ fn play(
         }
     }
     if let Some(host) = &desktop {
+        host.playback_summary();
         println!(
             "presented={} audio_samples={} elapsed_ms={}",
             host.presented,

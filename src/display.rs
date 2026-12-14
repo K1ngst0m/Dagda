@@ -118,7 +118,7 @@ pub fn compare(
         if let Some((pixels, w, h)) =
             system.upright_screen(zakuro_common::Screen::Top, system.shows_between())
         {
-            let direct = ui.capture(&pixels, w, h, aspect, height);
+            let direct = ui.capture(&pixels, w, h, aspect, height, false);
             crate::save_ppm(
                 &dir.join(format!("{frame}-{height}-direct.ppm")),
                 direct.data(),

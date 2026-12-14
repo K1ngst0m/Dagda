@@ -1242,12 +1242,26 @@ impl Ui {
         }
     }
     /// Native offline capture composites on the CPU. Filtered output includes the UI on the GPU.
-    pub fn capture(&self, rgba: &[u8], w: u32, h: u32, aspect: f32, output_h: u32) -> Pixmap {
+    pub fn capture(
+        &self,
+        rgba: &[u8],
+        w: u32,
+        h: u32,
+        aspect: f32,
+        output_h: u32,
+        movie: bool,
+    ) -> Pixmap {
         let src = PixmapRef::from_bytes(rgba, w, h).unwrap();
         let output_w = (output_h as f32 * aspect).round() as u32;
         let mut out = Pixmap::new(output_w, output_h).unwrap();
-        let transform =
-            Transform::from_scale(output_w as f32 / w as f32, output_h as f32 / h as f32);
+        let transform = if movie {
+            let [left, top, width, height] = crate::film::crop(w, h, aspect);
+            let x = output_w as f32 / width;
+            let y = output_h as f32 / height;
+            Transform::from_row(x, 0., 0., y, -left * x, -top * y)
+        } else {
+            Transform::from_scale(output_w as f32 / w as f32, output_h as f32 / h as f32)
+        };
         let paint = PixmapPaint {
             quality: FilterQuality::Bilinear,
             ..Default::default()

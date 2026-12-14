@@ -25,10 +25,16 @@ use zakuro_core::{
 };
 
 const STEP: Duration = Duration::from_nanos(CYCLES_PER_FRAME * 1_000_000_000 / CPU_CLOCK_HZ);
+const STEREO_BYTES: usize = std::mem::size_of::<[i16; 2]>();
+// Four refreshes cover a slow present and a device callback. SDL reports
+// queued input in source bytes and available output in device bytes.
+const PREBUFFER: usize = (AUDIO_SAMPLE_RATE * 0.064) as usize;
+const MAX_BUFFER: usize = (AUDIO_SAMPLE_RATE * 0.14) as usize;
 
 fn open_sound(sdl: &sdl3::Sdl) -> Result<AudioStreamOwner> {
+    let hz = AUDIO_SAMPLE_RATE.round() as i32;
     let spec = AudioSpec {
-        freq: Some(AUDIO_SAMPLE_RATE.round() as i32),
+        freq: Some(hz),
         channels: Some(2),
         format: Some(AudioFormat::s16_sys()),
     };
@@ -36,13 +42,60 @@ fn open_sound(sdl: &sdl3::Sdl) -> Result<AudioStreamOwner> {
     let stream = audio
         .open_playback_device(&spec)?
         .open_device_stream(Some(&spec))?;
-    stream.resume()?;
+    println!(
+        "audio_driver={} source_hz={hz} prebuffer_samples={PREBUFFER}",
+        audio.current_audio_driver(),
+    );
     Ok(stream)
 }
 
-fn viewport((out_w, out_h): (u32, u32), (w, h): (u32, u32)) -> FRect {
-    let k = (out_w as f32 / w as f32).min(out_h as f32 / h as f32);
-    let (w, h) = (w as f32 * k, h as f32 * k);
+#[derive(Default)]
+struct Playback {
+    playing: bool,
+    starved: u64,
+    discarded: u64,
+    skipped: u64,
+    consecutive: u8,
+    started: Option<Instant>,
+    work: Duration,
+    low: bool,
+    films: u64,
+    movie: bool,
+    adjustment: f32,
+}
+
+impl Playback {
+    // Device and guest clocks run independently. Smooth over callback-sized
+    // steps in the queue and limit the resampler correction to one percent.
+    fn ratio(&mut self, queued: usize) -> f32 {
+        let error = queued as f32 / AUDIO_SAMPLE_RATE as f32 - 0.054;
+        self.adjustment += (error - self.adjustment) / 32.;
+        self.adjustment = self.adjustment.clamp(-0.01, 0.01);
+        1. + self.adjustment
+    }
+    // Measure time through the actual present, excluding sleep, diagnostic
+    // captures and disk writes. The game alternates heavy and light frames,
+    // so a late start alone does not imply that the host cannot keep up.
+    fn observe(&mut self, elapsed: Duration) {
+        self.work = (self.work * 7 + elapsed.min(STEP * 2)) / 8;
+    }
+    // Bound the gap between presentations. Input, simulation and audio
+    // advance on every tick even when a picture is already out of date.
+    fn draw(&mut self, late: Duration, required: bool) -> bool {
+        let budget = if self.low { STEP / 2 } else { STEP };
+        if !required && self.work >= STEP * 19 / 20 && late >= budget && self.consecutive < 2 {
+            self.skipped += 1;
+            self.consecutive += 1;
+            return false;
+        }
+        self.consecutive = 0;
+        true
+    }
+}
+
+fn viewport((out_w, out_h): (u32, u32), aspect: f32) -> FRect {
+    let h = (out_w as f32 / aspect).min(out_h as f32);
+    let w = h * aspect;
     FRect::new((out_w as f32 - w) / 2., (out_h as f32 - h) / 2., w, h)
 }
 fn stick(x: f32, y: f32) -> (f32, f32) {
@@ -88,6 +141,7 @@ pub struct Desktop {
     controllers: Option<GamepadSubsystem>,
     pad: Option<Gamepad>,
     sound: Option<AudioStreamOwner>,
+    playback: Playback,
     deadline: Instant,
     focus: bool,
     pub pointer: Option<(f32, f32)>,
@@ -167,6 +221,7 @@ impl Desktop {
             controllers,
             pad: None,
             sound,
+            playback: Playback::default(),
             deadline: Instant::now(),
             focus: true,
             pointer: None,
@@ -398,7 +453,7 @@ impl Desktop {
                 y,
                 ..
             } => {
-                let area = viewport(self.canvas.window().size(), (1280, 720));
+                let area = viewport(self.canvas.window().size(), 16. / 9.);
                 let x = (x - area.x) * 1280. / area.w;
                 let y = (y - area.y) * 720. / area.h;
                 let layout =
@@ -731,6 +786,7 @@ impl Desktop {
             if self.focus || self.bounded {
                 break;
             }
+            self.pause_audio()?;
             std::thread::sleep(Duration::from_millis(30));
             self.deadline = Instant::now();
         }
@@ -769,14 +825,84 @@ impl Desktop {
             && request.is_none();
         Ok(true)
     }
-    pub fn push_audio(&mut self, samples: &[[i16; 2]]) -> Result<()> {
-        if let Some(stream) = &self.sound {
-            if !self.fast && stream.queued_bytes()? < (AUDIO_SAMPLE_RATE * 4. * 0.14) as i32 {
-                stream.put_data_i16(samples.as_flattened())?;
-                self.audio_frames += samples.len() as u64;
+    pub fn pause_audio(&mut self) -> Result<()> {
+        self.playback.work = Duration::ZERO;
+        self.playback.started = None;
+        self.playback.low = false;
+        if self.playback.playing {
+            if let Some(stream) = &self.sound {
+                stream.pause()?;
             }
+            self.playback.playing = false;
         }
         Ok(())
+    }
+    pub fn push_audio(&mut self, samples: &[[i16; 2]]) -> Result<()> {
+        if self.fast {
+            self.pause_audio()?;
+            if let Some(stream) = &self.sound {
+                if stream.queued_bytes()? != 0 {
+                    stream.clear()?;
+                }
+            }
+            return Ok(());
+        }
+        let Some(stream) = &self.sound else {
+            return Ok(());
+        };
+        if samples.is_empty() {
+            return Ok(());
+        }
+        let queued = stream.queued_bytes()? as usize / STEREO_BYTES;
+        self.playback.low = self.playback.playing && queued < PREBUFFER / 2;
+        // The resampler retains a handful of input samples even when the
+        // device has run out of playable output.
+        if self.playback.playing && queued < PREBUFFER && stream.available_bytes()? == 0 {
+            self.playback.starved += 1;
+            stream.pause()?;
+            self.playback.playing = false;
+        }
+        if self.playback.playing {
+            let ratio = self.playback.ratio(queued);
+            // SDL synchronizes with its device thread. The owner outlives this call.
+            if !unsafe { sdl3::sys::audio::SDL_SetAudioStreamFrequencyRatio(stream.raw(), ratio) } {
+                return Err(sdl3::get_error().into());
+            }
+        }
+        if queued < MAX_BUFFER {
+            stream.put_data_i16(samples.as_flattened())?;
+            self.audio_frames += samples.len() as u64;
+        } else {
+            self.playback.discarded += samples.len() as u64;
+        }
+        if !self.playback.playing && queued + samples.len() >= PREBUFFER {
+            stream.resume()?;
+            self.playback.playing = true;
+        }
+        Ok(())
+    }
+    pub fn draw_frame(&mut self, frame: u64, dump: bool, movie: bool, started: Instant) -> bool {
+        self.playback.films += movie as u64;
+        let draw = if self.fast {
+            dump || frame.is_multiple_of(4)
+        } else {
+            self.playback.draw(
+                started.saturating_duration_since(self.deadline),
+                dump || self.presented == 0,
+            )
+        };
+        if draw {
+            self.playback.movie = movie;
+            self.playback.started = (!self.fast).then_some(started);
+        }
+        draw
+    }
+    pub fn playback_summary(&self) {
+        let p = &self.playback;
+        println!(
+            "playback movie_ticks={} late_skips={} audio_refills={} audio_dropped_samples={}",
+            p.films, p.skipped, p.starved, p.discarded
+        );
     }
     pub fn game_size(&self, aspect: f32) -> Result<(u32, u32)> {
         let (w, h) = self.canvas.output_size()?;
@@ -800,7 +926,9 @@ impl Desktop {
                 let q = t.query();
                 q.width != w || q.height != h
             }) {
-                *surface = Some(creator.create_texture_streaming(PixelFormat::RGBA32, w, h)?);
+                let mut picture = creator.create_texture_streaming(PixelFormat::RGBA32, w, h)?;
+                picture.set_scale_mode(sdl3::render::ScaleMode::Linear);
+                *surface = Some(picture);
             }
             surface
                 .as_mut()
@@ -814,9 +942,13 @@ impl Desktop {
         self.overlay_edges = ui.edges;
         let layout = crate::ui::layout::Layout::new(out, self.overlay_aspect, ui.edges);
         if let Some(t) = surface.as_ref() {
-            let h = t.query().height;
-            let main = viewport(out, ((h as f32 * aspect).round() as u32, h));
-            self.canvas.copy(t, None, main)?;
+            let size = t.query();
+            let main = viewport(out, aspect);
+            let crop = self.playback.movie.then(|| {
+                let [x, y, w, h] = crate::film::crop(size.width, size.height, aspect);
+                FRect::new(x, y, w, h)
+            });
+            self.canvas.copy(t, crop, main)?;
         }
         if ui.active && !composited {
             let (cw, ch) = (ui.canvas.width(), ui.canvas.height());
@@ -865,6 +997,9 @@ impl Desktop {
             }
         }
         self.canvas.present();
+        if let Some(started) = self.playback.started.take() {
+            self.playback.observe(started.elapsed());
+        }
         self.presented += 1;
         Ok(())
     }
@@ -881,6 +1016,43 @@ impl Desktop {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn audio_clock_tracks_drift_without_matching_individual_callback_jumps() {
+        let mut playback = Playback::default();
+        assert!((playback.ratio(PREBUFFER) - 1.).abs() < 0.001);
+        for _ in 0..100 {
+            playback.ratio(1);
+        }
+        assert_eq!(playback.ratio(1), 0.99);
+        for _ in 0..100 {
+            playback.ratio(MAX_BUFFER);
+        }
+        assert_eq!(playback.ratio(MAX_BUFFER), 1.01);
+    }
+    #[test]
+    fn shed_sustained_delay_but_keep_dumps_and_regular_updates() {
+        let mut p = Playback::default();
+        for _ in 0..40 {
+            p.observe(STEP * 3 / 2);
+            assert!(p.draw(STEP * 2, false));
+            p.observe(STEP / 10);
+        }
+        p.observe(STEP * 5);
+        assert!(p.draw(STEP * 2, false));
+        for _ in 0..16 {
+            p.observe(STEP * 3 / 2);
+        }
+        assert!(p.draw(STEP - Duration::from_nanos(1), false));
+        assert!(!p.draw(STEP, false));
+        assert!(p.draw(STEP * 2, true));
+        assert!(!p.draw(STEP, false));
+        assert!(!p.draw(STEP * 2, false));
+        assert!(p.draw(STEP * 3, false));
+        assert!(p.draw(Duration::ZERO, false));
+        assert_eq!(p.skipped, 3);
+        p.low = true;
+        assert!(!p.draw(STEP / 2, false));
+    }
     #[test]
     fn analog_deadzone_and_diagonal() {
         assert_eq!(stick(0.12, -0.09), (0., 0.));
