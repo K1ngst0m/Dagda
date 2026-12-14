@@ -1840,6 +1840,46 @@ fn packed_movie_math_preserves_flags_and_aliases() {
 }
 
 #[test]
+fn packed_movie_select_chains_respect_conditions_and_entry_points() {
+    use asm::*;
+    let mut b = CodeBuilder::new();
+    let mut entries = Vec::new();
+    for condition in [AL, EQ] {
+        for op in [0, 3, 4, 7] {
+            entries.push((b.addr(), Source::Entry));
+            b.emit_arm(media_parallel(condition, 5, op, 0, 0, 1));
+            b.emit_arm(sel(AL, 2, 5, 5));
+            b.emit_arm(sel(AL, 3, 12, 12));
+            b.emit_arm(sel(AL, 1, 6, 6));
+            b.emit_arm(sel(AL, 4, 7, 7));
+            b.emit_arm(sel(EQ, 7, 1, 3));
+            b.emit_arm(sel(AL, 7, 7, 1));
+            entries.push((b.addr(), Source::Entry));
+            b.emit_arm(sel(AL, 5, 0, 6));
+            b.emit_arm(sel(AL, 0, 3, 12));
+            b.emit_arm(bx(AL, 14));
+        }
+    }
+    let (text, compiled) = compile_snippet(&b.finish(), &entries);
+    for &(entry, _) in &entries {
+        for mask in 0..16u32 {
+            for z in [false, true] {
+                verify_compiled("select_chains", &text, &compiled, true, |cpu, _| {
+                    cpu.regs[15] = entry;
+                    for i in 0..13 {
+                        cpu.regs[i] = 0x1234_abcd_u32.wrapping_mul(i as u32 + 1);
+                    }
+                    cpu.regs[0] = (mask.wrapping_mul(0x0020_4081) & 0x0101_0101) * 255;
+                    cpu.regs[1] = 0x80ff_0180;
+                    cpu.cpsr.ge = 15 - mask as u8;
+                    cpu.cpsr.z = z;
+                });
+            }
+        }
+    }
+}
+
+#[test]
 fn torture_multiply_saturate_media() {
     use asm::*;
 

@@ -5,7 +5,7 @@
 use crate::runtime::offsets;
 use crate::x64::{AluOp, ShiftOp, cc, R10, R11, R12, R13, R15, RAX, RBX, RCX, RDX};
 
-use super::{pinned_gpr, ColdTail, FnEmitter, SpanWord, StubId};
+use super::{pinned_gpr, ColdTail, FnEmitter, SelectMask, SpanWord, StubId};
 
 impl FnEmitter<'_> {
     pub(crate) fn arm_single_transfer(&mut self, a: u32, op: u32) -> bool {
@@ -772,6 +772,9 @@ impl FnEmitter<'_> {
             self.buf.str_r8_mem(RCX, RBX, offsets::CTX_GE as i32);
             self.buf.movd_r32_xmm(RAX, 0);
             self.store_gpr(rd, RAX);
+            if op >> 28 == 0xe {
+                self.sel_mask = Some((self.buf.pos(), SelectMask::Packed { invert: !subtract }));
+            }
             return true;
         }
         self.flush_vfp_cache();
@@ -876,21 +879,38 @@ impl FnEmitter<'_> {
                 }
             }
             (0b000, 0b101) if op1 == 0b01000 => {
-                // SEL Rd, Rn, Rm: expand GE[3:0] to 4-byte mask, then `((n ^ m) & mask) ^ m`.
-                self.buf.ldr_u8_mem(RAX, RBX, offsets::CTX_GE as i32);
-                self.buf.alu_r32_imm32(AluOp::And, RAX, 0xF);
-                self.buf.mov_r32_imm32(RCX, 0x0020_4081);
-                self.buf.imul_r32_r32(RAX, RCX);
-                self.buf.alu_r32_imm32(AluOp::And, RAX, 0x0101_0101);
-                self.buf.mov_r32_r32(RCX, RAX);
-                self.buf.shift_r32_imm(ShiftOp::Shl, RCX, 8);
-                self.buf.alu_r32_r32(AluOp::Sub, RCX, RAX);
+                // Reuse a mask only on exact fallthrough. A label emits a
+                // budget check, a condition emits a guard and any other
+                // generated code moves the cursor past the saved position.
+                match self.sel_mask.take() {
+                    Some((end, mask)) if end == self.buf.pos() => {
+                        if let SelectMask::Packed { invert } = mask {
+                            self.buf.movd_r32_xmm(RCX, 2);
+                            if invert {
+                                self.buf.alu_r32_imm32(AluOp::Xor, RCX, -1);
+                            }
+                        }
+                    }
+                    _ => {
+                        self.buf.ldr_u8_mem(RAX, RBX, offsets::CTX_GE as i32);
+                        self.buf.alu_r32_imm32(AluOp::And, RAX, 0xF);
+                        self.buf.mov_r32_imm32(RCX, 0x0020_4081);
+                        self.buf.imul_r32_r32(RAX, RCX);
+                        self.buf.alu_r32_imm32(AluOp::And, RAX, 0x0101_0101);
+                        self.buf.mov_r32_r32(RCX, RAX);
+                        self.buf.shift_r32_imm(ShiftOp::Shl, RCX, 8);
+                        self.buf.alu_r32_r32(AluOp::Sub, RCX, RAX);
+                    }
+                }
                 self.load_gpr(RAX, rn, a + 8);
                 self.load_gpr(RDX, op & 0xF, a + 8);
                 self.buf.alu_r32_r32(AluOp::Xor, RAX, RDX);
                 self.buf.alu_r32_r32(AluOp::And, RAX, RCX);
                 self.buf.alu_r32_r32(AluOp::Xor, RAX, RDX);
                 self.store_gpr(rd, RAX);
+                if op >> 28 == 0xe {
+                    self.sel_mask = Some((self.buf.pos(), SelectMask::Expanded));
+                }
             }
             (0b011, 0b001) if op1 == 0b01011 => {
                 // REV

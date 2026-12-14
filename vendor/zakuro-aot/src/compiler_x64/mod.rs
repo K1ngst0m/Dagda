@@ -273,6 +273,12 @@ impl VfpCache {
     }
 }
 
+enum SelectMask {
+    // PCMPEQ produces GE directly on subtraction, its inverse on addition.
+    Packed { invert: bool },
+    Expanded,
+}
+
 pub(crate) struct FnEmitter<'a> {
     #[allow(dead_code)]
     pub text: &'a Segment,
@@ -293,6 +299,7 @@ pub(crate) struct FnEmitter<'a> {
     pub interpreted_addrs: Vec<u32>,
     pub folded_spans: Vec<(u32, u32)>,
     pub current_live_flags: u8,
+    sel_mask: Option<(usize, SelectMask)>,
     pub vfp_cache: VfpCache,
 }
 
@@ -1808,6 +1815,7 @@ fn emit_function_pass(
         interpreted_addrs: Vec::new(),
         folded_spans: Vec::new(),
         current_live_flags: FLAG_ALL,
+        sel_mask: None,
         vfp_cache: VfpCache::default(),
     };
 
