@@ -288,7 +288,7 @@ fn story_partner_sheet_checks_the_actual_skill_count_and_owner() {
     assert!(!offer_sheet(14, 6 << 16, 6));
 }
 
-pub fn partner_offer(m: &Memory) -> Option<List> {
+pub fn partner_offer(m: &Memory, introduction: bool) -> Option<List> {
     let status = root(m, 0x588fe8)?;
     if !offer_sheet(
         m.plain_read32(status + 0x518)?,
@@ -300,7 +300,9 @@ pub fn partner_offer(m: &Memory) -> Option<List> {
     let mut list = status_tab(m, status, 3)?;
     list.learnable = crate::inventory::learnable(m, status)?;
     list.ready = false;
-    list.help.clear();
+    if !introduction {
+        list.help.clear();
+    }
     // This sheet also displays a 0 MP badge for passive abilities.
     Some(list)
 }

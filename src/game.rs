@@ -728,13 +728,17 @@ impl Game {
                 self.help = help;
             }
         }
-        let offer = (next.page == Page::Hidden
-            && next.choice.is_some()
-            && next.count == 2
+        // The new partner shows their skills while speaking, before the
+        // prompt to change partners takes ownership of the controls.
+        let introduction = next.page == Page::Dialogue
+            && next.choice.is_none()
+            && next.mode < crate::dialogue::TUTORIAL;
+        let recruiting = next.page == Page::Hidden && next.choice.is_some() && next.count == 2;
+        let offer = ((introduction || recruiting)
             && !next.speakers
             && !next.field_prompt
             && !next.skill_change)
-            .then(|| crate::database::partner_offer(mem))
+            .then(|| crate::database::partner_offer(mem, introduction))
             .flatten();
         changed |= self.partner_offer != offer;
         self.partner_offer = offer;
