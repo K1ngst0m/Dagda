@@ -20,12 +20,12 @@ pub(super) struct Damage {
     tracking: bool,
     replay: bool,
     partial: bool,
-    field: bool,
+    sparse: bool,
     occupied: Option<Vec<[u32; 4]>>,
     changes: Option<Vec<[u32; 4]>>,
 }
 
-// A moving minimap may change every frame, but most of the window
+// A moving HUD may change every frame, but most of the window
 // stays fully transparent. Derive coverage from the actual pixels so
 // labels, moving prompts and the antialiased fringe are all included.
 fn coverage(canvas: &Pixmap) -> Vec<[u32; 4]> {
@@ -52,11 +52,17 @@ fn coverage(canvas: &Pixmap) -> Vec<[u32; 4]> {
         tail.iter().any(|&b| b != 0).then_some(aligned)
     }
     let stride = canvas.width() as usize * 4;
+    // Compare a complete empty row in one pass. For a partially
+    // drawn band discard only the pixels known to be inside its span.
+    static ZERO: [u8; 65536] = [0; 65536];
     let mut boxes = Vec::new();
     for (band, lines) in canvas.data().chunks(ROWS * stride).enumerate() {
         let (mut left, mut right) = (stride, 0);
         for row in lines.chunks_exact(stride) {
             // No need to inspect the part we already know will be sent.
+            if right == 0 && stride <= ZERO.len() && row == &ZERO[..stride] {
+                continue;
+            }
             if let Some(l) = first(&row[..left], false) {
                 left = l;
             } else if right == 0 {
@@ -293,10 +299,24 @@ impl Ui {
         damage.replay = track && damage.tracking && same;
         damage.partial = false;
         damage.changes = None;
-        damage.field = !keyboard
-            && game.view.page == Page::Field
-            && game.map.as_ref().is_some_and(|map| !map.open)
-            && self.canvas.height() >= 900;
+        damage.sparse = !keyboard
+            && self.canvas.height() >= 900
+            && match game.view.page {
+                Page::Field => game.map.as_ref().is_some_and(|map| !map.open),
+                Page::Title
+                | Page::Battle
+                | Page::Dialogue
+                | Page::Load
+                | Page::Save
+                | Page::Camp => true,
+                _ => false,
+            };
+        // Replayed animations already supply their own exact regions.
+        // Forget full-paint coverage before any pulse extends beyond it.
+        if damage.replay {
+            damage.sparse = false;
+            damage.occupied = None;
+        }
         damage.active = 0;
         damage.phase = self.motion.pulse().to_bits();
         damage.hit = damage.replay && damage.pulses.contains_key(&damage.phase);
@@ -335,7 +355,7 @@ impl Ui {
         } else {
             self.canvas.data_mut().fill(0);
         }
-        if !damage.field {
+        if !damage.sparse {
             damage.occupied = None;
         }
         true
@@ -343,7 +363,7 @@ impl Ui {
 
     pub(super) fn finish_paint(&mut self) -> bool {
         let damage = &mut self.damage;
-        if damage.field {
+        if damage.sparse {
             let current = coverage(&self.canvas);
             if let Some(previous) = damage.occupied.replace(current) {
                 let mut changes = previous;
