@@ -55,35 +55,106 @@ unsafe fn blend_pairs(out: &mut [[u8; 4]], image: &[[f32; 4]], alpha: f32) {
     use std::arch::x86_64::*;
     let (pairs, tail) = out.as_chunks_mut::<2>();
     let (src, rest) = image.as_chunks::<2>();
-    let scale = _mm256_set1_ps(alpha);
     for (pixels, layer) in pairs.iter_mut().zip(src) {
-        // Each load consumes exactly the current pair, 8 floats and 8 bytes.
-        // Transparent pixels are premultiplied, so the same math is identity.
+        // SAFETY: Each layer is exactly eight floats. AVX2 was checked
+        // before entering the row loop.
         unsafe {
-            let s = _mm256_mul_ps(_mm256_loadu_ps(layer.as_ptr().cast()), scale);
-            let inv = _mm256_sub_ps(_mm256_set1_ps(1.), _mm256_permute_ps::<255>(s));
-            let dst = _mm256_cvtepi32_ps(_mm256_cvtepu8_epi32(_mm_loadl_epi64(
-                pixels.as_ptr().cast(),
-            )));
-            let v = _mm256_add_ps(
-                _mm256_mul_ps(_mm256_mul_ps(dst, _mm256_set1_ps(UNIT)), inv),
-                s,
-            );
-            let words = _mm256_castps_si256(_mm256_add_ps(
-                _mm256_mul_ps(v, _mm256_set1_ps(255.)),
-                _mm256_set1_ps(12_582_912.),
-            ));
-            let bytes =
-                _mm256_shuffle_epi8(words, _mm256_set1_epi64x(0xffff_ffff_0c08_0400u64 as i64));
-            let pair = _mm_unpacklo_epi32(
-                _mm256_castsi256_si128(bytes),
-                _mm256_extracti128_si256::<1>(bytes),
-            );
-            _mm_storel_epi64(pixels.as_mut_ptr().cast(), pair);
+            blend_two(pixels, _mm256_loadu_ps(layer.as_ptr().cast()), alpha);
         }
     }
     if let ([dst], [src]) = (tail, rest) {
         over(dst, *src, alpha);
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[inline]
+unsafe fn blend_two(pixels: &mut [[u8; 4]; 2], value: std::arch::x86_64::__m256, alpha: f32) {
+    use std::arch::x86_64::*;
+    // SAFETY: two RGBA pixels occupy exactly eight bytes. Transparent
+    // pixels are premultiplied, so the same math is identity.
+    unsafe {
+        let s = _mm256_mul_ps(value, _mm256_set1_ps(alpha));
+        let inv = _mm256_sub_ps(_mm256_set1_ps(1.), _mm256_permute_ps::<255>(s));
+        let dst = _mm256_cvtepi32_ps(_mm256_cvtepu8_epi32(_mm_loadl_epi64(
+            pixels.as_ptr().cast(),
+        )));
+        let v = _mm256_add_ps(
+            _mm256_mul_ps(_mm256_mul_ps(dst, _mm256_set1_ps(UNIT)), inv),
+            s,
+        );
+        let words = _mm256_castps_si256(_mm256_add_ps(
+            _mm256_mul_ps(v, _mm256_set1_ps(255.)),
+            _mm256_set1_ps(12_582_912.),
+        ));
+        let bytes = _mm256_shuffle_epi8(words, _mm256_set1_epi64x(0xffff_ffff_0c08_0400u64 as i64));
+        let pair = _mm_unpacklo_epi32(
+            _mm256_castsi256_si128(bytes),
+            _mm256_extracti128_si256::<1>(bytes),
+        );
+        _mm_storel_epi64(pixels.as_mut_ptr().cast(), pair);
+    }
+}
+
+// Process a pair of adjacent pixels per vector. Do not interpolate the
+// horizontal pair separately: the reference multiplies the two weights
+// before touching the source colour, then accumulates in raster order.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn sample_pairs<const TILE: bool>(
+    src: &[[u8; 4]],
+    stride: usize,
+    xs: &[Axis],
+    ys: Axis,
+    pixels: &mut [[u8; 4]],
+    tile: &mut [[f32; 4]],
+    alpha: f32,
+) {
+    use std::arch::x86_64::*;
+    let row = |y: usize| &src[y * stride..][..stride];
+    let sample = |row: &[[u8; 4]], (i, u): (usize, f32), (j, v): (usize, f32), wy: f32| {
+        let px = _mm_set_epi32(0, 0, i32::from_ne_bytes(row[j]), i32::from_ne_bytes(row[i]));
+        let rgba = _mm256_cvtepi32_ps(_mm256_cvtepu8_epi32(px));
+        let wx = _mm256_set_m128(_mm_set1_ps(v), _mm_set1_ps(u));
+        let weight = _mm256_mul_ps(wx, _mm256_set1_ps(wy));
+        _mm256_mul_ps(weight, _mm256_mul_ps(rgba, _mm256_set1_ps(UNIT)))
+    };
+    let [(top, a), (bottom, b)] = ys;
+    let (top, bottom) = (row(top), row(bottom));
+    let pair = |&[x, y]: &[Axis; 2]| {
+        let mut s = sample(top, x[0], y[0], a);
+        s = _mm256_add_ps(s, sample(top, x[1], y[1], a));
+        s = _mm256_add_ps(s, sample(bottom, x[0], y[0], b));
+        _mm256_add_ps(s, sample(bottom, x[1], y[1], b))
+    };
+    let (pairs, tail) = xs.as_chunks::<2>();
+    if TILE {
+        for (xy, d) in pairs.iter().zip(tile.as_chunks_mut::<2>().0) {
+            // SAFETY: two pixels occupy exactly eight floats.
+            unsafe {
+                _mm256_storeu_ps(d.as_mut_ptr().cast(), pair(xy));
+            }
+        }
+    } else {
+        for (xy, d) in pairs.iter().zip(pixels.as_chunks_mut::<2>().0) {
+            // SAFETY: same AVX2 requirement and exactly two output pixels.
+            unsafe {
+                blend_two(d, pair(xy), alpha);
+            }
+        }
+    }
+    if let [x] = tail {
+        let mut s = [0.; 4];
+        // SAFETY: a clipped last column has just one complete RGBA pixel.
+        unsafe {
+            _mm_storeu_ps(s.as_mut_ptr(), _mm256_castps256_ps128(pair(&[*x, *x])));
+        }
+        if TILE {
+            tile[xs.len() - 1] = s;
+        } else {
+            over(&mut pixels[xs.len() - 1], s, alpha);
+        }
     }
 }
 
@@ -156,6 +227,31 @@ impl Scaled {
                 .map(|i| taps(i, src.width(), inv.sx, inv.tx))
                 .collect();
             let colors = src.data().as_chunks::<4>().0;
+            #[cfg(target_arch = "x86_64")]
+            if std::is_x86_feature_detected!("avx2") {
+                let ys = |j| taps(top + j, src.height(), inv.sy, inv.ty);
+                let pitch = src.width() as usize;
+                // SAFETY: AVX2 was detected above. The same clamped taps
+                // as the scalar sampler address the two source rows.
+                if let Some(tile) = cached {
+                    rows(tile, width, area, |(j, row)| unsafe {
+                        sample_pairs::<true>(colors, pitch, &cols, ys(j), &mut [], row, alpha)
+                    });
+                } else {
+                    rows(output, stride, area, |(j, row)| unsafe {
+                        sample_pairs::<false>(
+                            colors,
+                            pitch,
+                            &cols,
+                            ys(j),
+                            &mut row[left..left + width],
+                            &mut [],
+                            alpha,
+                        )
+                    });
+                }
+                return true;
+            }
             let sample_line = |j: usize| {
                 let ys = taps(top + j, src.height(), inv.sy, inv.ty);
                 cols.iter().map(move |xs| {
