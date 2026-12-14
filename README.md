@@ -55,6 +55,8 @@ Easy Setup checks your game files. Choose an optional Dagda mod ZIP or tick a bu
 
 The launcher and F1 share language, display and sound settings. **Follow Launcher** opens full screen in Big Picture. Press L3 and choose **Quit game** to return to the library.
 
+When RecompLauncher provides an achievement list, Dagda reports new milestones as you play. Loading an existing save skips past milestones. Mods that change gameplay put the session in Casual mode.
+
 ### Display and texture packs
 
 The PC interface renders at the window’s pixel density. Eligible 3D materials use up to 16× anisotropic filtering. In **F1 → Display preset**, Native HD skips post-processing. Handheld LCD and Retro CRT use 1.1× brightness compensation and leave UI and text sharp. Open **Custom** to set the filter, brightness, sharpness and three independent layers. UI and text includes both game HUD and PC controls.
