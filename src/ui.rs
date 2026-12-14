@@ -546,6 +546,8 @@ impl Ui {
         {
             let label = if game.view.mode == 2 {
                 crate::i18n::CASTER
+            } else if game.unit_source.is_some_and(|i| i < 4) {
+                crate::i18n::SWAP
             } else {
                 crate::i18n::SUMMON
             };
@@ -561,12 +563,20 @@ impl Ui {
             } else {
                 group & (1 << i) != 0
             };
-            if current || game.unit_source == Some(i) {
+            let highlighted = current || game.unit_source == Some(i);
+            if highlighted {
                 self.shade(x + 2, y + 2, w - 4, h - 4, 0x02cfee, 88);
                 self.outline(x, y, w, h, 2, if current { LIGHT } else { AQUA });
             }
             let Some(Some(u)) = game.roster.get(i) else {
-                self.center(x, y + 28, w, 20., MUTED, crate::i18n::EMPTY);
+                self.center(
+                    x,
+                    y + 28,
+                    w,
+                    20.,
+                    if highlighted { LIGHT } else { MUTED },
+                    crate::i18n::EMPTY,
+                );
                 continue;
             };
             self.bust(u.portrait, u.ailments, x + 2, y + 2, h - 4);
@@ -655,6 +665,8 @@ impl Ui {
                                 true,
                                 if game.view.mode == 2 {
                                     crate::i18n::CASTER
+                                } else if i == 0 {
+                                    crate::i18n::SWAP
                                 } else {
                                     crate::i18n::SUMMON
                                 },
@@ -755,7 +767,7 @@ impl Ui {
                         top + 50,
                         159,
                         26.,
-                        if current { LIGHT } else { MUTED },
+                        if current || source { LIGHT } else { MUTED },
                         crate::i18n::EMPTY,
                     );
                 }

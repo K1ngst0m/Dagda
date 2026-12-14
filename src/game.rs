@@ -505,8 +505,11 @@ impl Game {
             }
         }
         let source = if next.page == Page::Units && matches!(next.mode, 2 | 4 | 26) {
-            crate::menu::source_slot(mem, next.mode)
-                .filter(|&i| self.roster.get(i).is_some_and(Option::is_some))
+            crate::menu::source_slot(mem, next.mode).filter(|&i| {
+                self.roster.get(i).is_some_and(|slot| {
+                    slot.is_some() || (matches!(next.mode, 4 | 26) && (1..4).contains(&i))
+                })
+            })
         } else {
             None
         };
@@ -554,13 +557,13 @@ impl Game {
             changed |= self.help != help;
             self.help = help;
         }
-        if next.page == Page::Units
-            && matches!(next.mode, 4 | 26)
-            && source.is_some_and(|slot| slot >= 4)
-            && (1..4).contains(&next.row)
-        {
-            // The help strip suppresses A for an empty party slot even
-            // though the summon destination controller accepts it.
+        if crate::actions::party_confirm(
+            next,
+            source,
+            self.roster
+                .get(next.row as usize)
+                .is_some_and(Option::is_none),
+        ) {
             next.shortcuts |= crate::actions::CONFIRM;
         }
         let whisper = if recent(self.seen_teach) {

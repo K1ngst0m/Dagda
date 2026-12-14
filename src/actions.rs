@@ -60,6 +60,21 @@ const COMMANDS: [(usize, u32, Pad, &str); 16] = [
 pub const CONFIRM: u16 = 1 << 9;
 pub const NEXT: u16 = 1 << 13;
 
+// The help strip omits A for vacant party slots. Swap accepts either
+// order: choose a demon first, or reserve an empty slot and open Stock.
+pub fn party_confirm(view: View, source: Option<usize>, empty: bool) -> bool {
+    view.page == Page::Units
+        && matches!(view.mode, 4 | 26)
+        && (1..4).contains(&view.row)
+        && (source.is_some_and(|i| i >= 4)
+            || (view.mode == 26
+                && view.ready
+                && view.count > 4
+                && source.is_none()
+                && empty
+                && enabled(view, Pad::B)))
+}
+
 // Recarm can leave the entire stock toolbar in the help controller
 // until the next actor. None of its buttons is live during the cast.
 pub fn combat_shortcuts(view: View, mask: u16) -> u16 {
@@ -401,6 +416,34 @@ pub fn actions(v: View) -> impl Iterator<Item = (i32, i32, Pad, &'static str)> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn swap_accepts_an_empty_party_slot_in_either_order() {
+        use super::*;
+        let mut v = View {
+            page: Page::Units,
+            mode: 26,
+            count: 16,
+            row: 2,
+            ready: true,
+            shortcuts: 0x1a0,
+            ..Default::default()
+        };
+        assert!(!enabled(v, Pad::A));
+        assert!(party_confirm(v, None, true));
+        assert!(party_confirm(v, Some(4), true));
+        assert!(!party_confirm(v, None, false));
+        for row in [0, 4, 12] {
+            v.row = row;
+            assert!(!party_confirm(v, None, true));
+        }
+        v.row = 2;
+        v.mode = 2;
+        assert!(!party_confirm(v, None, true));
+        v.mode = 26;
+        v.shortcuts = 0;
+        assert!(!party_confirm(v, None, true));
+    }
+
     #[test]
     fn retiring_the_stock_toolbar_clears_cast_clicks_but_keeps_auto_and_dialogue() {
         use super::*;

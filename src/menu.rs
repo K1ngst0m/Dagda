@@ -535,9 +535,8 @@ pub fn help(m: &Memory) -> Vec<String> {
     .filter(|s| !s.is_empty())
     .collect()
 }
-// Both grids have their own cursor. Changing zoom after choosing a
-// summon leaves the other cursor stale. The controller retains the
-// selected stock position independently until a destination is confirmed.
+// Both grids have their own cursor. After switching zoom, only the
+// committed slot is reliable. Cancel retains its index but changes phase.
 pub fn source_slot(m: &Memory, mode: u8) -> Option<usize> {
     let p = m.plain_read32(0x57f268)?;
     let a = words::<0x44>(m, p)?;
@@ -545,6 +544,10 @@ pub fn source_slot(m: &Memory, mode: u8) -> Option<usize> {
         (4 | 26, 4, 8) => {
             let slot = m.plain_read32(p.checked_add(0x9bc)?)?;
             (slot < 24).then(|| slot as usize + 4)
+        }
+        (4 | 26, 6, 8) => {
+            let slot = m.plain_read32(p.checked_add(0x9b8)?)?;
+            (1..4).contains(&slot).then_some(slot as usize)
         }
         // Healing stores a save-record index. Find it in the sorted roster.
         // The grid is already targeting on first entry (0). State 21
