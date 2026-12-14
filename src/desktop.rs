@@ -897,6 +897,11 @@ impl Desktop {
         // device has run out of playable output.
         if self.playback.playing && queued < PREBUFFER && stream.available_bytes()? == 0 {
             self.playback.starved += 1;
+            log::debug!(
+                "Playback starved after {} source samples and {} pictures",
+                self.audio_frames,
+                self.presented
+            );
             stream.pause()?;
             self.playback.playing = false;
         }
