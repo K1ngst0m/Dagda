@@ -98,7 +98,7 @@ The Bonds route has been completed on Skirmish in recorded chapters, including t
 ## Building from Source
 
 ### Linux
-Requires Rust 1.95+ and SDL3 (or CMake for `--features bundled-sdl`):
+Requires Rust 1.95+. The build script uses bundled SDL3 with CMake and falls back to system SDL3 if CMake is unavailable.
 
 ```bash
 ./scripts/build.sh
