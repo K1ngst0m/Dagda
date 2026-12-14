@@ -393,6 +393,7 @@ enum Layout {
 }
 
 /// the chroma terms of a line's pixels, the two of a U and V get the same
+#[inline(always)]
 fn chroma_terms(terms: &Terms, u: &[u8], v: &[u8], chroma: &mut [Vec<i32>; 3]) {
     let [red, green, blue] = chroma;
     let pairs = u.len();
@@ -425,6 +426,7 @@ fn put<const BYTES: usize>(pair: &[u32; 2], out: &mut [u8]) {
 
 /// puts a strip's pixels in its part of the output, in rows or in 8x8 tiles in the order their pixels go in a texture
 /// two at a time, since the two of an even and odd column sit side by side in a tile too
+#[inline(always)]
 fn place<const BYTES: usize>(pixels: &[u32], width: usize, rows: usize, tiled: bool, out: &mut [u8]) {
     use zakuro_gpu::format::morton_interleave;
     if !tiled {
@@ -455,6 +457,28 @@ fn place<const BYTES: usize>(pixels: &[u32], width: usize, rows: usize, tiled: b
 
 /// converts what was gathered into the output, eight lines at a time, BYTES a pixel, a line's pixels first and then their places
 fn convert_strips<const BYTES: usize>(
+    scratch: &mut Scratch,
+    layout: Layout,
+    terms: &Terms,
+    width: usize,
+    lines: usize,
+    tiled: bool,
+    pack: impl Fn(u32, u32, u32) -> u32 + Copy,
+) {
+    let mut convert = || convert_inner::<BYTES>(scratch, layout, terms, width, lines, tiled, pack);
+    #[cfg(target_arch = "x86_64")]
+    if std::is_x86_feature_detected!("avx2") {
+        #[target_feature(enable = "avx2")]
+        unsafe fn wide(convert: impl FnOnce()) { convert() }
+
+        // SAFETY: the same integer arithmetic with wider vector lanes.
+        return unsafe { wide(convert) };
+    }
+    convert()
+}
+
+#[inline(always)]
+fn convert_inner<const BYTES: usize>(
     scratch: &mut Scratch,
     layout: Layout,
     terms: &Terms,
