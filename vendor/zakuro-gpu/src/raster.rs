@@ -1737,14 +1737,26 @@ impl TextureCache {
                 return (decoded.texels.clone(), decoded.replacement.clone());
             }
         }
-        let texels: Arc<[[u8; 4]]> = texture_levels(format, width, height, levels)
-            .flat_map(|level| {
-                let data = &data[level.bytes..];
-                (0..level.height)
-                    .flat_map(move |y| (0..level.width).map(move |x| (x, y)))
-                    .map(move |(x, y)| crate::texture::sample_texel(data, format, level.width, x, y))
-            })
-            .collect();
+        // Decode each ETC block once on a new scene. The scalar sampler
+        // still handles partial edge tiles and undersized mip levels.
+        let count: usize = texture_levels(format, width, height, levels).map(|l| (l.width * l.height) as usize).sum();
+        let mut texels = vec![[0; 4]; count];
+        for level in texture_levels(format, width, height, levels) {
+            let (w,h) = (level.width,level.height);
+            let src = &data[level.bytes..];
+            let dst = &mut texels[level.texels..][..(w*h) as usize];
+            if matches!(format, TextureFormat::Etc1 | TextureFormat::Etc1A4) && w % 8 == 0 && h % 8 == 0 {
+                let len = (w*h*format.bits_per_pixel()/8) as usize;
+                crate::pack::untile_etc1::<false>(&src[..len], dst.as_flattened_mut(), (w as usize, h as usize), format == TextureFormat::Etc1A4);
+            } else {
+                for y in 0..h {
+                    for x in 0..w {
+                        dst[(y*w+x) as usize] = crate::texture::sample_texel(src, format, w, x, y);
+                    }
+                }
+            }
+        }
+        let texels: Arc<[[u8; 4]]> = texels.into();
         let count = texels.len();
         if self.texels + count > CACHED_TEXELS {
             self.entries.clear();

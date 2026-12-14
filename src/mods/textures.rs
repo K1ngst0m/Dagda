@@ -234,7 +234,7 @@ pub fn prepare(data: &Path, path: &Path) -> Result<()> {
 pub fn anticipate(data: &Path, pack: &mut Pack, scale: u32) {
     let dir = data.join("cache");
     let path = dir.join("texture-order.bin");
-    // Font sheets and title artwork observed before and during Load in
+    // Font sheets and shared artwork from boot, Load and the battle HUD in
     // the US game. Unknown or deselected IDs are ignored by the pack.
     const START: &[u64] = &[
         0xDADBE827280650E8,
@@ -249,6 +249,26 @@ pub fn anticipate(data: &Path, pack: &mut Pack, scale: u32) {
         0xD1C946258B1C2E01,
         0xB0A329B3D604A0A5,
         0x0432363775C9B309,
+        0x9555491904C50838,
+        0xB1956F3C5A2D2331,
+        0xD5924893AE93A3DB,
+        0x8BD49B55CA596FC4,
+        0x9E5E8A098B942D99,
+        0x08DB91E36598486C,
+        0x199C3A6ABD8863F1,
+        0xF489D0A25E654C98,
+        0x642C7B3D8C3C7A52,
+        0xD9CAF610DBB439A4,
+        0x34E2D562E4FD5BF0,
+        0x0E1DCFCB983DB893,
+        0xCA9B0023ABA9A365,
+        0x10DC5F33722BA654,
+        0xEE85F83F53080744,
+        0x4AB7C903D5A309DE,
+        0xFFFA733D39DFA19F,
+        0x266B19B92B31D2BF,
+        0xF7EBF1386751514D,
+        0x1065562703657F13,
     ];
     let order = fs::metadata(&path)
         .ok()

@@ -86,8 +86,6 @@ The Bonds route has been completed on Skirmish in recorded chapters, including t
 ## Roadmap
 
 - Improve frame rates and frame pacing in demanding scenes.
-- Improve Vulkan pipeline caching to reduce shader compilation stutter.
-- Preload HD textures to reduce pauses when they first appear.
 - Plan demon fusions and skill inheritance using your stock and Compendium.
 - Show routes across floors in the Mapper.
 - Add dialogue history with voice replay.

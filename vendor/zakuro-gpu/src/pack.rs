@@ -642,8 +642,8 @@ fn citra_rows(data: &[u8], format: TextureFormat, width: u32, height: u32, out: 
         }),
         TextureFormat::L4 => untile_nibbles(data, rows, sizes, |n| [expand4(n), expand4(n), expand4(n), 255]),
         TextureFormat::A4 => untile_nibbles(data, rows, sizes, |n| [0, 0, 0, expand4(n)]),
-        TextureFormat::Etc1 => untile_etc1(data, rows, sizes, false),
-        TextureFormat::Etc1A4 => untile_etc1(data, rows, sizes, true),
+        TextureFormat::Etc1 => untile_etc1::<true>(data, rows, sizes, false),
+        TextureFormat::Etc1A4 => untile_etc1::<true>(data, rows, sizes, true),
         TextureFormat::Unknown(_) => return None,
     }
     Some(())
@@ -697,15 +697,19 @@ fn untile_nibbles(data: &[u8], rows: &mut [u8], sizes: (usize, usize), convert: 
 }
 
 /// same for ETC1 blocks, four 4x4 ones to a tile, across then down, each after 8 bytes of 4 bit alphas in ETC1A4
-fn untile_etc1(data: &[u8], rows: &mut [u8], sizes: (usize, usize), alpha: bool) {
+// Host textures are top down with clamped differential components.
+// Pack hashes use Citra's bottom-up rows and wrapping differential colours.
+pub(crate) fn untile_etc1<const CITRA: bool>(data: &[u8], rows: &mut [u8], sizes: (usize, usize), alpha: bool) {
     let rows = rows.as_chunks_mut::<4>().0;
     let block_bytes = if alpha { 16 } else { 8 };
     let word = |bytes: &[u8]| u64::from_le_bytes(bytes.try_into().expect("8 bytes"));
     for (index, block) in data.chunks_exact(block_bytes).enumerate() {
         let (tile, inside) = (index / 4, index % 4);
-        let start = tile_start(tile, sizes) - inside / 2 * 4 * sizes.0 + inside % 2 * 4;
+        let columns = sizes.0 / 8;
+        let top = tile / columns * 8 + inside / 2 * 4;
+        let left = tile % columns * 8 + inside % 2 * 4;
         let (alphas, color) = if alpha { (word(&block[..8]), word(&block[8..])) } else { (u64::MAX, word(block)) };
-        let colors = etc1_colors(color);
+        let colors = etc1_colors::<CITRA>(color);
         let flip = color >> 32 & 1 != 0;
         for x in 0..4 {
             for y in 0..4 {
@@ -714,7 +718,8 @@ fn untile_etc1(data: &[u8], rows: &mut [u8], sizes: (usize, usize), alpha: bool)
                 let second = usize::from(if flip { y >= 2 } else { x >= 2 });
                 let pick = ((color >> (16 + texel) & 1) << 1 | color >> texel & 1) as usize;
                 let [r, g, b] = colors[second][pick];
-                rows[start - y * sizes.0 + x] = [r, g, b, expand4((alphas >> (4 * texel)) as u8)];
+                let base = if CITRA { sizes.1 - 1 - top - y } else { top + y } * sizes.0 + left;
+                rows[base + x] = [r, g, b, expand4((alphas >> (4 * texel)) as u8)];
             }
         }
     }
@@ -726,14 +731,15 @@ const ETC1_MODIFIERS: [[i32; 2]; 8] = [[2, 8], [5, 17], [9, 29], [13, 42], [18, 
 /// the colors the texels of an ETC1 block read as a little endian word can take, for each of its halves,
 /// by a texel's two bits, the high one moving the color down
 /// a differential color past 5 bits wraps, like Citra has it
-fn etc1_colors(block: u64) -> [[[u8; 3]; 4]; 2] {
+fn etc1_colors<const CITRA: bool>(block: u64) -> [[[u8; 3]; 4]; 2] {
     let differential = block >> 33 & 1 != 0;
     [false, true].map(|second| {
         let base = if differential {
             [59, 51, 43].map(|shift| {
                 let value = (block >> shift & 31) as i32;
                 let delta = ((block >> (shift - 3) & 7) as i32) << 29 >> 29;
-                let value = (if second { value + delta } else { value }) as u8 as u32;
+                let value = if second { value + delta } else { value };
+                let value = if CITRA { value as u8 as u32 } else { value.clamp(0, 31) as u32 };
                 (value << 3 | value >> 2) as u8
             })
         } else {
@@ -1033,6 +1039,22 @@ mod tests {
         encoder.set_color(png::ColorType::Rgba);
         encoder.set_depth(png::BitDepth::Eight);
         encoder.write_header().unwrap().write_image_data(texels).unwrap();
+    }
+
+    #[test]
+    fn bulk_etc_matches_scalar_including_out_of_range_differentials() {
+        let mut seed = 12345678u32;
+        for format in [TextureFormat::Etc1, TextureFormat::Etc1A4] {
+            let bytes: Vec<_> = (0..(64 * 128 * format.bits_per_pixel() / 8)).map(|_| {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                (seed >> 24) as u8
+            }).collect();
+            let mut out = vec![0; 64 * 128 * 4];
+            untile_etc1::<false>(&bytes, &mut out, (64, 128), format == TextureFormat::Etc1A4);
+            for (i, pixel) in out.as_chunks::<4>().0.iter().enumerate() {
+                assert_eq!(*pixel, crate::texture::sample_texel(&bytes, format, 64, i as u32 % 64, i as u32 / 64));
+            }
+        }
     }
 
     #[test]
