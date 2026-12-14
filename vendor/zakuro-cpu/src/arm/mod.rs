@@ -14,6 +14,7 @@ use crate::psr::check_condition;
 use crate::{Bus, Cpu, Exit};
 
 pub fn execute<B: Bus>(cpu: &mut Cpu, bus: &mut B, op: u32) -> Option<Exit> {
+    if media::packed_bytes(cpu, op) { return None; }
     let cond = op >> 28;
     if cond == 0xF {
         return unconditional(cpu, bus, op);

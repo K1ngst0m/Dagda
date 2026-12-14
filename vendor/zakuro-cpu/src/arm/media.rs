@@ -5,6 +5,52 @@ use zakuro_common::bits::{bit, bits};
 use super::alu::{signed_saturate, unsigned_saturate};
 use crate::{Bus, Cpu, Exit};
 
+// Long media blocks can straddle an audio or scheduler boundary. While
+// stepping to the next compiled entry, keep common unsigned byte operations
+// on a single dispatch path. Other forms use the general ARM decoder.
+#[inline(always)]
+pub(super) fn packed_bytes(cpu: &mut Cpu, op: u32) -> bool {
+    if op & 0xff00_0f10 != 0xe600_0f10 {
+        return false;
+    }
+    let a = cpu.regs[bits(op, 16, 19) as usize];
+    let b = cpu.regs[(op & 15) as usize];
+    let bytes = |f: fn(u8, u8) -> u8| {
+        let (a, b) = (a.to_le_bytes(), b.to_le_bytes());
+        u32::from_le_bytes(std::array::from_fn(|i| f(a[i], b[i])))
+    };
+    let result = match op & 0x00f0_00e0 {
+        0x0080_00a0 => {
+            // Expand the four GE bits to a per-byte selection mask.
+            let bits = (u32::from(cpu.cpsr.ge & 15) * 0x0020_4081) & 0x0101_0101;
+            let mask = bits * 255;
+            (a & mask) | (b & !mask)
+        }
+        0x0060_0080 => bytes(u8::saturating_add),
+        0x0060_00e0 => bytes(u8::saturating_sub),
+        0x0070_0080 => (a & b) + (((a ^ b) >> 1) & 0x7f7f_7f7f),
+        0x0050_0080 | 0x0050_00e0 => {
+            let sub = op & 0x60 != 0;
+            let result = if sub {
+                bytes(u8::wrapping_sub)
+            } else {
+                bytes(u8::wrapping_add)
+            };
+            // Collect the per-lane carry (or no-borrow) from the high bits.
+            let carry = if sub {
+                (a & !b) | ((a | !b) & !result)
+            } else {
+                (a & b) | ((a | b) & !result)
+            };
+            cpu.cpsr.ge = ((carry & 0x8080_8080).wrapping_mul(0x0020_4081) >> 28) as u8;
+            result
+        }
+        _ => return false,
+    };
+    cpu.regs[bits(op, 12, 15) as usize] = result;
+    true
+}
+
 pub fn execute<B: Bus>(cpu: &mut Cpu, _bus: &mut B, op: u32) -> Option<Exit> {
     let op1 = bits(op, 20, 24);
     let op2 = bits(op, 5, 7);
@@ -435,4 +481,53 @@ fn usad8(cpu: &mut Cpu, op: u32) -> Option<Exit> {
     }
     cpu.regs[rd] = sum;
     None
+}
+
+#[test]
+fn packed_byte_steps_match_full_decoder() {
+    let mut fast = Cpu::new();
+    let mut slow = Cpu::new();
+    for code in [
+        0xe680_0fb0,
+        0xe660_0f90,
+        0xe660_0ff0,
+        0xe670_0f90,
+        0xe650_0f90,
+        0xe650_0ff0,
+    ] {
+        for k in 0..=65535u32 {
+            // Exhaust all pairs in one byte, scramble the other lanes and
+            // alternate the destination between both input registers.
+            let x = k & 255;
+            let y = k >> 8;
+            let a = x.wrapping_mul(0x9e37_7901);
+            let b = y.wrapping_mul(0x47c4_1501);
+            let op = code | 1 << 16 | ((1 + (k & 1)) << 12) | 2;
+            for cpu in [&mut fast, &mut slow] {
+                cpu.regs[1] = a;
+                cpu.regs[2] = b;
+                cpu.cpsr.ge = k as u8 & 15;
+            }
+            assert!(packed_bytes(&mut fast, op));
+            let op1 = bits(op, 20, 24);
+            let op2 = bits(op, 5, 7);
+            let exit = if op1 == 8 {
+                select(&mut slow, op)
+            } else {
+                parallel(&mut slow, op, op1, op2)
+            };
+            assert!(exit.is_none());
+            assert_eq!(fast.regs, slow.regs, "{op:08x} {k}");
+            assert_eq!(fast.cpsr.ge, slow.cpsr.ge, "{op:08x} {k}");
+        }
+    }
+    for op in [
+        0x1680_0fb0,
+        0xe680_0f90,
+        0xe650_0f10,
+        0xe650_0fe0,
+        0xf650_0ff0,
+    ] {
+        assert!(!packed_bytes(&mut fast, op));
+    }
 }
