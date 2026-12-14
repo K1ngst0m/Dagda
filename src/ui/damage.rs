@@ -20,14 +20,14 @@ pub(super) struct Damage {
     replay: bool,
     partial: bool,
     sparse: bool,
-    field: Option<Bands>,
+    bounds: Option<Bands>,
     occupied: Option<Vec<[u32; 4]>>,
     changes: Option<Vec<[u32; 4]>>,
 }
 
-// Walking updates the inset map frequently. Its terrain and connections are
-// clipped to the panel. Include every other painter's bounds, including the
-// full radius of rotated arrows and actual glyph ink beyond a text box.
+// Collect bounds as the painters run, including the full radius of
+// rotated arrows and the ink beyond a glyph's text box. Direct writes
+// inside map panels and portraits stay within their opaque backplates.
 struct Bands {
     size: (u32, u32),
     rows: Vec<[u32; 4]>,
@@ -127,6 +127,27 @@ fn coverage(canvas: &Pixmap) -> Vec<[u32; 4]> {
         }
     }
     boxes
+}
+
+#[test]
+fn painted_bands_cover_ink_rotation_and_clipped_rectangles() {
+    let page = Pixmap::new(1920, 1080).unwrap();
+    let mut damage = Damage {
+        bounds: Some(Bands::new(&page)),
+        ..Damage::default()
+    };
+    damage.begin_draw([-20, -8, 30, 24]);
+    damage.rotated([1260, 707, 20, 13], 1270, 714);
+    damage.include_pixels([90, 63, 110, 66]);
+    damage.include_pixels([1920, 1080, 0, 0]); // blank glyph
+    let rows = &damage.bounds.as_ref().unwrap().rows;
+    assert_eq!(rows[0], [0, 0, 17, 32]);
+    assert_eq!(rows[1], [90, 32, 110, 64]);
+    assert_eq!(rows[2], [90, 64, 110, 96]);
+    assert!(rows[3][0] >= rows[3][2]);
+    assert_eq!(rows.last().unwrap()[2..], [1920, 1080]);
+    damage.bitmap_text();
+    assert!(damage.bounds.is_none());
 }
 
 #[test]
@@ -317,28 +338,28 @@ impl Damage {
                 left < r && top < b && x < right && y < bottom
             })
     }
-    pub fn glyph(&mut self, bounds: [u32; 4]) {
-        if let Some(field) = &mut self.field {
-            field.include(bounds);
+    pub fn include_pixels(&mut self, bounds: [u32; 4]) {
+        if let Some(bands) = &mut self.bounds {
+            bands.include(bounds);
         }
     }
 
     pub fn bitmap_text(&mut self) {
         // The original bitmap font applies its own transform and shadow.
         // Use the full coverage scan when a string falls back to that font.
-        self.field = None;
+        self.bounds = None;
     }
 
     pub fn rotated(&mut self, [x, y, w, h]: [i32; 4], cx: i32, cy: i32) {
-        if let Some(field) = &mut self.field {
+        if let Some(bands) = &mut self.bounds {
             let r = (x - cx).abs().max((x + w - cx).abs()) + (y - cy).abs().max((y + h - cy).abs());
-            field.include_rect([cx - r, cy - r, 2 * r, 2 * r]);
+            bands.include_rect([cx - r, cy - r, 2 * r, 2 * r]);
         }
     }
 
     pub fn begin_draw(&mut self, [x, y, w, h]: [i32; 4]) -> bool {
-        if let Some(field) = &mut self.field {
-            field.include_rect([x, y, w, h]);
+        if let Some(bands) = &mut self.bounds {
+            bands.include_rect([x, y, w, h]);
         }
         !self.replay
             || self.active_areas().iter().any(|&[l, t, r, b]| {
@@ -523,15 +544,7 @@ impl Ui {
             damage.partial = true;
             return false;
         }
-        if damage.sparse
-            && game.view.page == Page::Field
-            && !game.view.field_prompt
-            && game.choices.is_none()
-            && game.partner_offer.is_none()
-            && game.skill_change.is_none()
-        {
-            damage.field = Some(Bands::new(&self.canvas));
-        }
+        damage.bounds = damage.sparse.then(|| Bands::new(&self.canvas));
         damage.active = 0;
         damage.phase = self.motion.pulse().to_bits();
         damage.hit = damage.replay && damage.pulses.frames.contains_key(&damage.phase);
@@ -578,7 +591,7 @@ impl Ui {
     pub(super) fn finish_paint(&mut self) -> bool {
         let damage = &mut self.damage;
         if damage.sparse {
-            let current = if let Some(mut bands) = damage.field.take() {
+            let current = if let Some(mut bands) = damage.bounds.take() {
                 bands.rows.retain(|r| r[0] < r[2]);
                 bands.rows
             } else {

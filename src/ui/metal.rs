@@ -14,6 +14,12 @@ impl Ui {
             return;
         }
         if let Some((header, footer)) = &self.plates.slot_bands {
+            let (w, h) = (self.canvas.width(), self.canvas.height());
+            let stride = w as usize * 4;
+            self.damage
+                .include_pixels([0, 0, w, (header.len() / stride) as u32]);
+            self.damage
+                .include_pixels([0, h - (footer.len() / stride) as u32, w, h]);
             let dst = self.canvas.data_mut();
             let start = dst.len() - footer.len();
             dst[..header.len()].copy_from_slice(header);

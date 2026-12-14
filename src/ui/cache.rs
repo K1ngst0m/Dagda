@@ -186,7 +186,7 @@ impl Glyphs {
             self.bytes += mask.capacity() * std::mem::size_of::<(u32, f32)>();
             (bounds, mask)
         });
-        damage.glyph(*bounds);
+        damage.include_pixels(*bounds);
         if !damage.hits(canvas, *bounds) {
             return;
         }
