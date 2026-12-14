@@ -5,7 +5,7 @@
 //! only what changes from draw to draw (the uniforms and the viewport) gets read as it runs
 //!
 //! a program w/o flow instructions becomes straight code
-//! one w/ them becomes runs of instructions between the addrs execution can come in at,
+//! regular calls, branches and loops are translated directly. Other flow becomes runs between jump targets,
 //! w/ shade.vert's block stack between them, so calls, ifs, loops, jumps and breaks act exactly like interpreted,
 //! weird ones too
 
@@ -44,7 +44,7 @@ impl ShaderUnit {
     #[cfg(test)]
     pub(crate) fn translate(&self, semantics: &[u32; SEMANTICS]) -> Result<String, String> {
         let program = self.prepared().ok_or("the program was not prepared")?;
-        translate(&program, self.entry_point, semantics)
+        translate(&program, self.entry_point, semantics, None)
     }
 
     /// the program as prepare decoded it, to translate it elsewhere
@@ -56,8 +56,9 @@ impl ShaderUnit {
 /// a program from an entry point as a GLSL vertex shader w/ shade.vert's interface,
 /// its outputs going where semantics says, the output register times four plus the component for each,
 /// or MISSING or ZERO like hardware.rs has them
-pub(crate) fn translate(program: &Program, entry_point: u32, semantics: &[u32; SEMANTICS]) -> Result<String, String> {
-    let translator = Translator::new(program, entry_point)?;
+pub(crate) fn translate(program: &Program, entry_point: u32, semantics: &[u32; SEMANTICS], flags: Option<u16>) -> Result<String, String> {
+    let mut translator = Translator::new(program, entry_point)?;
+    translator.flags = flags;
     let length: usize = translator.runs.values().map(|run| run.length() as usize).sum();
     if length > LONGEST {
         return Err(format!("{length} reachable instructions, more than {LONGEST}"));
@@ -125,6 +126,7 @@ struct Translator<'a> {
     runs: BTreeMap<u32, Run>,
     /// the input registers the reachable code reads
     read: u16,
+    flags: Option<u16>,
 }
 
 impl<'a> Translator<'a> {
@@ -143,7 +145,7 @@ impl<'a> Translator<'a> {
             })
             .collect();
         let runs = reachable(ops, &starts(ops, entry, flows), entry)?;
-        Ok(Translator { ops, packed: program.inputs, entry, runs, read: 0 })
+        Ok(Translator { ops, packed: program.inputs, entry, runs, read: 0, flags: None })
     }
 
     /// is anything reachable a flow instruction, that needs the block stack, otherwise the program runs straight to its end
@@ -152,12 +154,19 @@ impl<'a> Translator<'a> {
     }
 
     fn shader(mut self, semantics: &[u32; SEMANTICS]) -> String {
-        let flows = self.flows();
         let mut run = String::new();
-        if flows {
-            self.dispatch(&mut run);
-        } else {
+        let mut flows = self.flows();
+        if !flows {
             self.straight(&mut run);
+        } else {
+            let mut left = LONGEST;
+            if self.structured(&mut run, self.entry, self.ops.len() as u32, 0, &mut left).is_some() {
+                flows = false;
+            } else {
+                self.read = 0;
+                run.clear();
+                self.dispatch(&mut run);
+            }
         }
 
         let mut out = String::with_capacity(run.len() + 8192);
@@ -213,6 +222,100 @@ impl<'a> Translator<'a> {
                 _ => break,
             }
         }
+    }
+
+    /// Inline well-nested calls and emit native branches instead of making
+    /// every vertex walk the block stack. Bound both the generated source and
+    /// the longest possible execution. If either bound fails the dispatcher
+    /// handles the original program, including its budget and stack limits.
+    fn structured(&mut self, out: &mut String, mut pc: u32, end: u32, depth: usize, left: &mut usize) -> Option<u32> {
+        use OpCode::*;
+        if depth > BLOCK_LIMIT || pc > end || end as usize > self.ops.len() {
+            return None;
+        }
+        let indent = "    ".repeat(depth + 1);
+        let mut cost = 0u32;
+        while pc < end {
+            let op = self.ops[pc as usize];
+            let (target, count) = op.instruction.flow_target();
+            let next = pc + 1;
+            *left = left.checked_sub(1)?;
+            cost += 1;
+            let enabled = self.flags.map(|bits| bits & (1 << op.instruction.bool_index()) != 0);
+            match op.opcode {
+                CallU if enabled == Some(false) => pc = next,
+                IfU if enabled.is_some() => {
+                    if target < next || target + count > end {
+                        return None;
+                    }
+                    let (lo, hi) = if enabled == Some(true) { (next, target) } else { (target, target + count) };
+                    cost += self.structured(out, lo, hi, depth + 1, left)?;
+                    pc = target + count;
+                }
+                JmpU if enabled.is_some() => {
+                    if target < next || target > end {
+                        return None;
+                    }
+                    pc = if enabled == Some(count & 1 == 0) { target } else { next };
+                }
+                End if depth == 0 => break,
+                // END in a subroutine exits even its caller. Emitting a
+                // return here leaves unreachable expressions in Naga.
+                End => return None,
+                // Inverted homogeneous operations can round differently
+                // after inlining. Keep their register writes in the dispatcher.
+                DphI | DstI => return None,
+                Call | CallU | CallC => {
+                    if op.opcode == Call || (op.opcode == CallU && enabled.is_some()) {
+                        let _ = writeln!(out, "{indent}{{");
+                    } else {
+                        let _ = writeln!(out, "{indent}if ({}) {{", taken(&op));
+                    }
+                    cost += self.structured(out, target, target + count, depth + 1, left)?;
+                    let _ = writeln!(out, "{indent}}}");
+                    pc = next;
+                }
+                IfU | IfC | JmpU | JmpC => {
+                    // A forward jump skips a prefix of this same block.
+                    // Emit each continuation separately for crossing jumps.
+                    let jump = matches!(op.opcode, JmpC | JmpU);
+                    let after = if jump { end } else { target + count };
+                    if target < next || after > end {
+                        return None;
+                    }
+                    let _ = writeln!(out, "{indent}if ({}({})) {{", if jump { "!" } else { "" }, taken(&op));
+                    let yes = self.structured(out, next, if jump { end } else { target }, depth + 1, left)?;
+                    let _ = writeln!(out, "{indent}}} else {{");
+                    let no = self.structured(out, target, after, depth + 1, left)?;
+                    let _ = writeln!(out, "{indent}}}");
+                    cost += yes.max(no);
+                    pc = after;
+                }
+                Loop => {
+                    let after = target + 1;
+                    if target < next || after > end {
+                        return None;
+                    }
+                    let index = op.instruction.integer_index();
+                    let _ = writeln!(out, "{indent}address.z = integers[{index}].y;");
+                    let _ = writeln!(out, "{indent}for (int i{depth} = 0; i{depth} <= integers[{index}].x; ++i{depth}) {{");
+                    // Integer uniforms are bytes and the first iteration is unconditional.
+                    cost += 256 * self.structured(out, next, after, depth + 1, left)?;
+                    let _ = writeln!(out, "{indent}    address.z += integers[{index}].z;");
+                    let _ = writeln!(out, "{indent}}}");
+                    pc = after;
+                }
+                Break | BreakC => return None,
+                _ => {
+                    self.instruction(out, pc, &indent);
+                    pc = next;
+                }
+            }
+            if cost >= BUDGET {
+                return None;
+            }
+        }
+        (cost <= BUDGET).then_some(cost)
     }
 
     /// a program w/ flow, its runs picked by addr, the block stack handled between them like shade.vert handles it between instructions
@@ -1003,6 +1106,25 @@ mod tests {
         }
         let unit = unit(&program, 0, &mut random);
         let glsl = compiles(&unit, &semantics(&mut random));
-        assert!(glsl.contains("pc = 4096u;"), "{glsl}");
+        assert!(!glsl.contains("switch (pc)"));
+        // The six MOVs all read their source, including the one at 4095.
+        assert_eq!(glsl.matches("vec4 a = ").count(), 6);
+    }
+
+    #[test]
+    fn direct_flow_is_bounded_by_the_stack_and_the_instruction_budget() {
+        const END: u32 = 0x22 << 26;
+        const NOP: u32 = 0x21 << 26;
+        let call = |target: u32, count: u32| (0x24 << 26) | target << 10 | count;
+        let repeat = |last: u32| (0x29 << 26) | last << 10;
+        let direct = |program: &[u32]| {
+            let mut rng = Random(177);
+            let code = compiles(&unit(program, 0, &mut rng), &semantics(&mut rng));
+            !code.contains("switch (pc)")
+        };
+        assert!(direct(&[call(2, 3), END, repeat(4), NOP, NOP]));
+        assert!(!direct(&[call(2, 3), END, repeat(4), repeat(4), NOP]));
+        assert!(!direct(&[call(0, 1), END]));
+        assert!(!direct(&[(0x2D << 26) | 1, END]));
     }
 }

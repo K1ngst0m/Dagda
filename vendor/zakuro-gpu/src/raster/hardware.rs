@@ -1045,12 +1045,11 @@ const GENERIC: [u32; FRAGMENT_CONSTANTS] = {
 };
 
 /// the generic fragment shader for a draw's constants
-/// it keeps if lighting and the procedural texture are on as constants (lots of code it skips when they're off,
-/// which costs a lot on a small GPU), plus which build of the shader it is
+/// The generic shader reads both lighting and procedural flags from the
+/// same registers that supply their specialization constants. Only the
+/// shader module itself (whether it writes depth) must agree at creation.
 fn generic(fragment: &[u32; FRAGMENT_CONSTANTS]) -> [u32; FRAGMENT_CONSTANTS] {
     let mut generic = GENERIC;
-    generic[25] = fragment[25] & 0x400;
-    generic[26] = fragment[26];
     generic[28] = fragment[28] & WRITES_DEPTH;
     generic
 }
@@ -1077,16 +1076,10 @@ fn generic_keys(shades: bool) -> Vec<PipelineKey> {
     let mut keys = Vec::new();
     for &vertex in vertices {
         for depth in [true, false] {
-            for lighting in [0, 1] {
-                for procedural in [0, 0x400] {
-                    for writes in [0, WRITES_DEPTH] {
-                        let mut fragment = GENERIC;
-                        fragment[25] = procedural;
-                        fragment[26] = lighting;
-                        fragment[28] = writes;
-                        keys.push(PipelineKey { layered: false, blend: None, logic_op: None, mask: 0xF, depth, vertex, fragment });
-                    }
-                }
+            for writes in [0, WRITES_DEPTH] {
+                let mut fragment = GENERIC;
+                fragment[28] = writes;
+                keys.push(PipelineKey { layered: false, blend: None, logic_op: None, mask: 0xF, depth, vertex, fragment });
             }
         }
     }
@@ -1141,7 +1134,7 @@ enum VertexStage {
 }
 
 /// a program translated, by its fingerprint, its entry point and where its outputs go, what the translation's made from
-type ProgramKey = (u64, u32, [u32; SEMANTICS]);
+type ProgramKey = (u64, u32, [u32; SEMANTICS], Option<u16>);
 
 /// how far a program's translation got
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1341,7 +1334,7 @@ fn work(
     match job {
         Job::Translate(key, program) => {
             // a panic is a bug in the translation, the interpreter can cover for it
-            let source = std::panic::catch_unwind(|| glsl::translate(&program, key.1, &key.2))
+            let source = std::panic::catch_unwind(|| glsl::translate(&program, key.1, &key.2, key.3))
                 .unwrap_or_else(|_| Err("the translation panicked".to_owned()));
             let made = source.and_then(|source| Ok((glsl::compile(&source)?, source)));
             match &made {
@@ -1543,6 +1536,7 @@ pub struct Hardware {
     scratch: Vec<u8>,
     /// the programs seen and how far their translation got
     translated: QuickMap<ProgramKey, Translation>,
+    variants: QuickMap<(u64, u32), u32>,
     /// the last draw's program and how far its translation got, the next draw mostly shares it till the compiler brings anything in
     last_translation: Option<(ProgramKey, Translation)>,
     /// the modules made, by their source, programs differing only in words they never run share them, and so their pipelines
@@ -1663,6 +1657,29 @@ pub struct Hardware {
     pipeline_cache: vk::PipelineCache,
     /// the file they are kept in, none for nowhere
     kept_pipelines: Option<Arc<std::path::Path>>,
+}
+
+fn merge_readback(now: &mut [u8], drawn: &[u8], shadow: Option<&[u8]>, stale: Option<std::ops::Range<usize>>) {
+    let mut merge = |rows: std::ops::Range<usize>| {
+        let dst = &mut now[rows.clone()];
+        if let Some(old) = shadow.map(|s| &s[rows.clone()]) {
+            if dst != old {
+                for ((v, &image), &original) in dst.iter_mut().zip(&drawn[rows]).zip(old) {
+                    if *v == original {
+                        *v = image;
+                    }
+                }
+                return;
+            }
+        }
+        dst.copy_from_slice(&drawn[rows]);
+    };
+    if let Some(skip) = stale {
+        merge(0..skip.start);
+        merge(skip.end..drawn.len());
+    } else {
+        merge(0..drawn.len());
+    }
 }
 
 impl Hardware {
@@ -1827,6 +1844,7 @@ impl Hardware {
                 translates: std::env::var_os("ZAKURO_INTERPRET_SHADERS").is_none(),
                 scratch: Vec::new(),
                 translated: QuickMap::default(),
+                variants: QuickMap::default(),
                 last_translation: None,
                 modules: HashMap::new(),
                 // to draw thru the pipeline made for each draw from the first on, like the tests do
@@ -2733,16 +2751,41 @@ impl Hardware {
                 .image_extent(extent)
         };
         match kind {
+            Kind::Color(format) if repeated_pixel(bytes, format.bytes_per_pixel()) => {
+                // New render targets can already have a solid initial value.
+                // Verify the full buffer, including alpha and row padding.
+                let rgba = format.decode(bytes);
+                let color = vk::ClearColorValue { float32: rgba.map(|c| c as f32 / 255.0) };
+                let range = [vk::ImageSubresourceRange::default()
+                    .aspect_mask(vk::ImageAspectFlags::COLOR)
+                    .level_count(1)
+                    .layer_count(1)];
+                self.unfenced = true;
+                // As for a normal upload, the image is a transfer destination
+                // in GENERAL and the barrier above orders prior attachment writes.
+                unsafe { self.device.cmd_clear_color_image(self.commands, image, vk::ImageLayout::GENERAL, &color, &range) };
+            }
             Kind::Color(format) => {
                 let offset = self.stage(pixels * 4, 16)?;
                 let bpp = format.bytes_per_pixel();
                 let staging = self.ring(offset, pixels * 4);
-                for y in 0..height {
-                    for x in 0..width {
-                        let at = pixel_offset(tiled, x, y, width, bpp as u32);
-                        let rgba = format.decode(&bytes[at..at + bpp]);
-                        let out = (((height - 1 - y) * width + x) * 4) as usize;
-                        staging[out..out + 4].copy_from_slice(&rgba);
+                if tiled && format == ColorFormat::Rgb565 && (width | height) & 7 == 0 {
+                    let dst = staging.as_chunks_mut::<4>().0;
+                    for y in (0..height).step_by(8) {
+                        for x in (0..width).step_by(8) {
+                            let at = ((height-y-8)*width+x) as usize;
+                            let start = ((y*width+x*8)*2) as usize;
+                            super::tiles::decode_565::<true>(&bytes[start..start+128], &mut dst[at..], width as usize);
+                        }
+                    }
+                } else {
+                    for y in 0..height {
+                        for x in 0..width {
+                            let at = pixel_offset(tiled, x, y, width, bpp as u32);
+                            let rgba = format.decode(&bytes[at..at + bpp]);
+                            let out = (((height - 1 - y) * width + x) * 4) as usize;
+                            staging[out..out + 4].copy_from_slice(&rgba);
+                        }
                     }
                 }
                 let regions = [region(offset, vk::ImageAspectFlags::COLOR)];
@@ -2776,11 +2819,7 @@ impl Hardware {
                 // a depth buffer w/ no image at the console's res goes straight to its scaled one,
                 // scaled here like a blit up scales, thru a buffer of its own when that's more than the ring takes
                 let n = if self.surfaces[index].native.is_some() { 1 } else { self.scale };
-                if n > 1 {
-                    values = scale_up(&values, width, height, n);
-                    stencil = scale_up(&stencil, width, height, n);
-                }
-                let texels = values.len() as u64;
+                let texels = pixels * u64::from(n) * u64::from(n);
                 let in_ring = n == 1 || (texels * 5 <= RING_PICTURE && self.used + texels * 5 + 16 <= RING_FLUSH);
                 let (buffer, depths, staging) = if in_ring {
                     (self.ring.buffer, self.stage(texels * 5, 16)?, None)
@@ -2797,11 +2836,7 @@ impl Hardware {
                     }
                     None => self.ring(depths, texels * 5),
                 };
-                let (words, bytes) = out.split_at_mut((texels * 4) as usize);
-                for (word, &value) in words.as_chunks_mut::<4>().0.iter_mut().zip(&values) {
-                    *word = if floats { float_depth(value).to_bits() } else { value }.to_le_bytes();
-                }
-                bytes.copy_from_slice(&stencil);
+                stage_depth(out, &values, &stencil, width as usize, n as usize, floats);
                 let extent = vk::Extent3D { width: width * n, height: height * n, depth: 1 };
                 let regions = [region(depths, vk::ImageAspectFlags::DEPTH).image_extent(extent), region(stencils, vk::ImageAspectFlags::STENCIL).image_extent(extent)];
                 // safe for the same reason, the regions lie inside the ring or the buffer made for them
@@ -2827,7 +2862,7 @@ impl Hardware {
 
     /// records a blit between a scaled surface and its image at the console's res, up or down, taking the nearest pixel either way
     /// a surface w/ no such image (a depth buffer on a GPU that can't blit them) gets scaled on the CPU instead,
-    /// see scale_up and scale_down_depth
+    /// see stage_depth and scale_down_depth
     fn blit(&mut self, index: usize, up: bool) {
         let s = &self.surfaces[index];
         let Some(native) = &s.native else { return };
@@ -3294,6 +3329,9 @@ impl Hardware {
             self.begin()?;
             self.mark(Work::Clear, false);
             self.end_rendering();
+            // The attachment store may still be in flight when a fill
+            // immediately reuses the same image as a transfer destination.
+            self.barrier();
             // safe bc we're recording, outside rendering, on an image in the general layout that allows transfers into it
             unsafe {
                 match kind {
@@ -3469,10 +3507,22 @@ impl Hardware {
             return (VertexStage::Interpreted, false);
         }
         let unit = shading.unit;
-        let key = (unit.fingerprint(), unit.entry_point, shading.semantics);
+        let mut key = (unit.fingerprint(), unit.entry_point, shading.semantics, Some(unit.bool_uniforms));
         let translation = match self.last_translation {
             Some((last, translation)) if last == key => translation,
-            _ => self.translation(unit, key),
+            _ => {
+                // Limit the number of pipelines a program with rapidly changing
+                // flags can request. Subsequent combinations share dynamic GLSL.
+                if !self.translated.contains_key(&key) {
+                    let count = self.variants.entry((key.0, key.1)).or_default();
+                    if *count < 32 {
+                        *count += 1;
+                    } else {
+                        key.3 = None;
+                    }
+                }
+                self.translation(unit, key)
+            }
         };
         self.last_translation = Some((key, translation));
         match translation {
@@ -5720,6 +5770,11 @@ impl Hardware {
                     for x in (0..width).step_by(8) {
                         let base = (y as usize * w + x as usize * 8) * bpp;
                         let tile = &mut bytes[base..base + 64 * bpp];
+                        if format == ColorFormat::Rgb565 {
+                            let at = (height - y - 8) as usize * w + x as usize;
+                            super::tiles::encode_565_flipped(&colors[at..], w, tile);
+                            continue;
+                        }
                         for dy in 0..8 {
                             let at = (height - 1 - y - dy) as usize * w + x as usize;
                             let src = &colors[at..at + 8];
@@ -5769,35 +5824,32 @@ impl Hardware {
         let row = s.row_bytes() as usize;
         let addr = s.addr;
         let rows = first as usize * row..last as usize * row;
-        let drawn = bytes[rows.clone()].to_vec();
-        // what got written over the buffer since the image last matched it came after the drawing and stays,
-        // the console's GPU had put its pixels in memory first
-        // the CPU's writes and the files services read get them written back first (see guard_writes),
-        // this keeps what anything else wrote, except bytes it left as they were
-        if s.shadow.len() == bytes.len() {
-            let mut now = vec![0u8; rows.len()];
-            memory.read(addr + rows.start as u32, &mut now);
-            for ((out, &held), &was) in bytes[rows.clone()].iter_mut().zip(&now).zip(&s.shadow[rows.clone()]) {
-                if held != was {
-                    *out = held;
-                }
-            }
+        // Compare the current bytes with the pre-draw shadow in place.
+        // A fill wins even if it rewrote exactly the same value. Preserve the
+        // GPU output in the shadow so a later upload sees any CPU changes.
+        let dest = addr + rows.start as u32;
+        let drawn = &bytes[rows.clone()];
+        let stale = s.stale.and_then(|(l,r)| {
+            let l = (l as usize).max(rows.start);
+            let r = (r as usize).min(rows.end);
+            (l < r).then(|| (l - rows.start)..(r - rows.start))
+        });
+        let shadow = (s.shadow.len() == bytes.len()).then(|| &s.shadow[rows.clone()]);
+        if let Some(out) = memory.slice_mut(dest, drawn.len()) {
+            merge_readback(out, drawn, shadow, stale);
+        } else if shadow.is_some() || stale.is_some() {
+            let mut now = vec![0u8; drawn.len()];
+            memory.read(dest, &mut now);
+            merge_readback(&mut now, drawn, shadow, stale);
+            memory.write(dest, &now);
+        } else {
+            memory.write(dest, drawn);
         }
-        // and the bytes a fill wrote over since are memory's whatever they hold
-        if let Some((from, to)) = s.stale {
-            let (from, to) = ((from as usize).max(rows.start), (to as usize).min(rows.end));
-            if from < to {
-                let mut now = vec![0u8; to - from];
-                memory.read(addr + from as u32, &mut now);
-                bytes[from..to].copy_from_slice(&now);
-            }
-        }
-        memory.write(addr + rows.start as u32, &bytes[rows.clone()]);
         let surface = &mut self.surfaces[index];
         if surface.shadow.len() == bytes.len() {
             // the image still matches what memory held where it did b4, and the rows written hold what it drew,
             // what memory kept instead shows as a change the next time it's looked up
-            surface.shadow[rows].copy_from_slice(&drawn);
+            surface.shadow[rows].copy_from_slice(drawn);
         } else {
             // what memory holds now, the rows drawn and the others as they were
             memory.read(addr, &mut bytes);
@@ -5967,6 +6019,35 @@ fn logic_op(op: LogicOp) -> vk::LogicOp {
     }
 }
 
+fn repeated_pixel(bytes: &[u8], bpp: usize) -> bool {
+    bytes.len() >= bpp && bytes[bpp..] == bytes[..bytes.len() - bpp]
+}
+
+/// Expand only one row in cached memory, then stream it straight to
+/// the mapped upload buffer. Never read back a write-combined row.
+/// Conversion to a float happens once per guest texel, even at 4x.
+fn stage_depth(out: &mut [u8], values: &[u32], stencil: &[u8], width: usize, scale: usize, floats: bool) {
+    let row = width * scale;
+    let (depth, mask) = out.split_at_mut(values.len() * scale * scale * 4);
+    let mut expanded = vec![0u8; row * 5];
+    let (words, bytes) = expanded.split_at_mut(row * 4);
+    for (y, (src, flags)) in values.chunks_exact(width).zip(stencil.chunks_exact(width)).enumerate() {
+        for (run, &z) in words.as_chunks_mut::<4>().0.chunks_exact_mut(scale).zip(src) {
+            let bits = if floats { float_depth(z).to_bits() } else { z };
+            run.fill(bits.to_le_bytes());
+        }
+        for (run, &flag) in bytes.chunks_exact_mut(scale).zip(flags) {
+            run.fill(flag);
+        }
+        for i in 0..scale {
+            let pos = (y * scale + i) * row;
+            depth[4 * pos..][..4 * row].copy_from_slice(words);
+            mask[pos..][..row].copy_from_slice(bytes);
+        }
+    }
+}
+
+#[cfg(test)]
 /// texels, rows of width, at n times their size each way, each the square of them a nearest blit up makes of it
 fn scale_up<T: Copy>(texels: &[T], width: u32, height: u32, n: u32) -> Vec<T> {
     let (width, height, n) = (width as usize, height as usize, n as usize);
@@ -6403,6 +6484,13 @@ mod tests {
             }
             let mut data: Vec<u8> = up_words.iter().flat_map(|w| w.to_le_bytes()).collect();
             data.extend_from_slice(&up_stencil);
+            let mut staged = vec![0x55; data.len()];
+            stage_depth(&mut staged, &words, &stencil, width as usize, n as usize, false);
+            assert_eq!(staged, data);
+            stage_depth(&mut staged, &words, &stencil, width as usize, n as usize, true);
+            let mut floats: Vec<u8> = up_words.iter().flat_map(|&z| float_depth(z).to_le_bytes()).collect();
+            floats.extend_from_slice(&up_stencil);
+            assert_eq!(staged, floats);
             let mut expected: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
             expected.extend_from_slice(&stencil);
             assert_eq!(scale_down_depth(&data, width, height, n), expected, "n {n}");
@@ -6462,4 +6550,14 @@ mod tests {
             assert_eq!(shader(depth), d24_from_float(depth), "{depth:e}");
         }
     }
+}
+
+#[test]
+fn readback_keeps_later_writes_and_unmodified_fill_bytes() {
+    let before = [1, 2, 3, 4, 5, 6, 7];
+    let mut now = [8, 2, 3, 4, 5, 9, 7];
+    merge_readback(&mut now, &[10; 7], Some(&before), Some(2..4));
+    assert_eq!(now, [8, 10, 3, 4, 10, 9, 10]);
+    merge_readback(&mut now, &[11; 7], None, Some(4..7));
+    assert_eq!(now, [11, 11, 11, 11, 10, 9, 10]);
 }

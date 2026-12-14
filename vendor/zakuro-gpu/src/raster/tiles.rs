@@ -1,0 +1,183 @@
+//! RGB565 render targets are often read back, downsampled and immediately
+//! rebound as textures. Work on pairs of rows: every four source words in
+//! Morton order are one 2x2 block, and the row offsets repeat every tile.
+
+type Pixel = [u8; 4];
+
+#[inline]
+fn unpack([lo, hi]: [u8; 2]) -> Pixel {
+    let r = hi & 0xf8;
+    let g = (hi << 5) | ((lo >> 3) & 0x1c);
+    let b = lo << 3;
+    [r | (r >> 5), g | (g >> 6), b | (b >> 5), 255]
+}
+
+#[cfg(feature = "vulkan")]
+#[inline]
+fn pack([r, g, b, _]: Pixel) -> [u8; 2] {
+    [((g & 0x1c) << 3) | (b >> 3), (r & 0xf8) | (g >> 5)]
+}
+
+const PAIRS: [usize; 4] = [0, 8, 32, 40];
+
+pub(super) fn decode_565<const FLIP: bool>(bytes: &[u8], dst: &mut [Pixel], stride: usize) {
+    let words: &[[u8; 2]; 64] = bytes.as_chunks::<2>().0.try_into().unwrap();
+    #[cfg(target_arch = "x86_64")]
+    if std::is_x86_feature_detected!("avx2") {
+        // SAFETY: the CPU supports AVX2. The routines use bounded rows.
+        return unsafe { avx::decode::<FLIP>(words, dst, stride) };
+    }
+    for (y, base) in PAIRS.into_iter().enumerate() {
+        let pair = if FLIP { 3 - y } else { y };
+        let (first, second) = dst[2 * pair * stride..].split_at_mut(stride);
+        let (first, second) = if FLIP {
+            (second, first)
+        } else {
+            (first, second)
+        };
+        let a = &mut first[..8];
+        let b = &mut second[..8];
+        for (x, dx) in [0, 4, 16, 20].into_iter().enumerate() {
+            let i = base + dx;
+            a[x * 2] = unpack(words[i]);
+            a[x * 2 + 1] = unpack(words[i + 1]);
+            b[x * 2] = unpack(words[i + 2]);
+            b[x * 2 + 1] = unpack(words[i + 3]);
+        }
+    }
+}
+
+#[cfg(feature = "vulkan")]
+pub(super) fn encode_565_flipped(src: &[Pixel], stride: usize, bytes: &mut [u8]) {
+    let words: &mut [[u8; 2]; 64] = bytes.as_chunks_mut::<2>().0.try_into().unwrap();
+    #[cfg(target_arch = "x86_64")]
+    if std::is_x86_feature_detected!("avx2") {
+        // SAFETY: the CPU supports AVX2. The routines use bounded rows.
+        return unsafe { avx::encode(src, stride, words) };
+    }
+    for (y, base) in PAIRS.into_iter().enumerate() {
+        let a = &src[(7 - 2 * y) * stride..][..8];
+        let b = &src[(6 - 2 * y) * stride..][..8];
+        for (x, dx) in [0, 4, 16, 20].into_iter().enumerate() {
+            let i = base + dx;
+            words[i] = pack(a[x * 2]);
+            words[i + 1] = pack(a[x * 2 + 1]);
+            words[i + 2] = pack(b[x * 2]);
+            words[i + 3] = pack(b[x * 2 + 1]);
+        }
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+mod avx {
+    use super::*;
+    use std::arch::x86_64::*;
+
+    // Rearrange each 4x2 block to two rows of four 16-bit pixels, then
+    // concatenate each row with its right half and expand eight pixels at once.
+    #[target_feature(enable = "avx2")]
+    pub(super) unsafe fn decode<const FLIP: bool>(
+        src: &[[u8; 2]; 64],
+        dst: &mut [Pixel],
+        stride: usize,
+    ) {
+        for (y, base) in PAIRS.into_iter().enumerate() {
+            let top = if FLIP { 7 - y * 2 } else { y * 2 };
+            let bottom = if FLIP { top - 1 } else { top + 1 };
+            // SAFETY: each read covers eight words. The largest start is 56.
+            let (a, b) = unsafe {
+                (
+                    _mm_loadu_si128(src.as_ptr().add(base).cast()),
+                    _mm_loadu_si128(src.as_ptr().add(base + 16).cast()),
+                )
+            };
+            let a = _mm_shuffle_epi32::<0xd8>(a);
+            let b = _mm_shuffle_epi32::<0xd8>(b);
+            for (i, words) in [
+                (top, _mm_unpacklo_epi64(a, b)),
+                (bottom, _mm_unpackhi_epi64(a, b)),
+            ] {
+                let v = _mm256_cvtepu16_epi32(words);
+                let r = _mm256_srli_epi32::<11>(v);
+                let g = _mm256_and_si256(_mm256_srli_epi32::<5>(v), _mm256_set1_epi32(63));
+                let b = _mm256_and_si256(v, _mm256_set1_epi32(31));
+                let red = _mm256_or_si256(_mm256_slli_epi32::<3>(r), _mm256_srli_epi32::<2>(r));
+                let green = _mm256_or_si256(
+                    _mm256_slli_epi32::<10>(g),
+                    _mm256_slli_epi32::<4>(_mm256_and_si256(g, _mm256_set1_epi32(48))),
+                );
+                let blue = _mm256_or_si256(
+                    _mm256_slli_epi32::<19>(b),
+                    _mm256_slli_epi32::<14>(_mm256_and_si256(b, _mm256_set1_epi32(28))),
+                );
+                let rgb = _mm256_or_si256(red, _mm256_or_si256(green, blue));
+                let rgba = _mm256_or_si256(rgb, _mm256_set1_epi32(-0x1000000));
+                let row = &mut dst[i * stride..][..8];
+                // SAFETY: eight pixels occupy exactly one unaligned vector.
+                unsafe { _mm256_storeu_si256(row.as_mut_ptr().cast(), rgba) };
+            }
+        }
+    }
+
+    #[cfg(feature = "vulkan")]
+    #[target_feature(enable = "avx2")]
+    pub(super) unsafe fn encode(src: &[Pixel], stride: usize, dst: &mut [[u8; 2]; 64]) {
+        for (y, base) in PAIRS.into_iter().enumerate() {
+            let mut pair = [_mm256_setzero_si256(); 2];
+            for (i, row) in pair.iter_mut().enumerate() {
+                let pixels = &src[(7 - 2 * y - i) * stride..][..8];
+                // SAFETY: the slice contains exactly eight RGBA pixels.
+                let rgba = unsafe { _mm256_loadu_si256(pixels.as_ptr().cast()) };
+                let r = _mm256_and_si256(_mm256_slli_epi32::<8>(rgba), _mm256_set1_epi32(0xf800));
+                let g = _mm256_and_si256(_mm256_srli_epi32::<5>(rgba), _mm256_set1_epi32(0x7e0));
+                let b = _mm256_and_si256(_mm256_srli_epi32::<19>(rgba), _mm256_set1_epi32(31));
+                *row = _mm256_or_si256(r, _mm256_or_si256(g, b));
+            }
+            let packed = _mm256_shuffle_epi32::<0xd8>(_mm256_packus_epi32(pair[0], pair[1]));
+            // SAFETY: each write covers eight words. The largest start is 56.
+            unsafe {
+                _mm_storeu_si128(
+                    dst.as_mut_ptr().add(base).cast(),
+                    _mm256_castsi256_si128(packed),
+                );
+                _mm_storeu_si128(
+                    dst.as_mut_ptr().add(base + 16).cast(),
+                    _mm256_extracti128_si256::<1>(packed),
+                );
+            }
+        }
+    }
+}
+
+#[cfg(all(test, feature = "vulkan"))]
+#[test]
+fn all_words_at_a_padded_stride() {
+    use crate::format::{morton_interleave, ColorFormat};
+    for block in 0..1024 {
+        let mut bytes = [0u8; 128];
+        for (n, pair) in bytes.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+            *pair = ((block * 64 + n) as u16).to_le_bytes();
+        }
+        let mut decoded = [[0u8; 4]; 8 * 13];
+        decode_565::<false>(&bytes, &mut decoded, 13);
+        for y in 0..8 {
+            for x in 0..8 {
+                let at = morton_interleave(x, y) as usize * 2;
+                assert_eq!(
+                    decoded[(y * 13 + x) as usize],
+                    ColorFormat::Rgb565.decode(&bytes[at..])
+                );
+            }
+        }
+        let mut image = [[0u8; 4]; 8 * 13];
+        for y in 0..8 {
+            image[y * 13..][..8].copy_from_slice(&decoded[(7 - y) * 13..][..8]);
+        }
+        let mut upload = [[0u8; 4]; 8 * 13];
+        decode_565::<true>(&bytes, &mut upload, 13);
+        assert_eq!(upload, image);
+        let mut encoded = [0u8; 128];
+        encode_565_flipped(&image, 13, &mut encoded);
+        assert_eq!(encoded, bytes);
+    }
+}

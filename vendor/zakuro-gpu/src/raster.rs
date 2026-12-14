@@ -10,6 +10,7 @@ use crate::lighting::{Lighting, Tables};
 
 #[cfg(feature = "vulkan")]
 pub(crate) mod hardware;
+mod tiles;
 use crate::texture::TextureFormat;
 use crate::shader::{self, ShaderUnit, Vec4};
 use crate::{format::ColorFormat, GpuMemory};
@@ -1697,8 +1698,7 @@ impl TextureCache {
             if decoded.hash != hash && decoded.bytes.len() == data.len() && width % 8 == 0 && height % 8 == 0 {
                 // a title changing a few sprites of an atlas rewrites a handful of its 8x8 tiles,
                 // only those get decoded again, into a copy, since the old texels may still be uploading
-                let mut copy: Arc<[[u8; 4]]> = Arc::from(&decoded.texels[..]);
-                let texels = Arc::get_mut(&mut copy).expect("a copy no one else holds");
+                let texels = Arc::make_mut(&mut decoded.texels);
                 let tile = 64 * format.bits_per_pixel() as usize / 8;
                 for level in texture_levels(format, width, height, levels) {
                     let span = level.bytes..level.bytes + (level.width * level.height) as usize * tile / 64;
@@ -1707,7 +1707,12 @@ impl TextureCache {
                     for (index, _) in tiles.filter(|(_, (old, new))| old != new) {
                         let columns = level.width / 8;
                         let (tile_x, tile_y) = (index as u32 % columns * 8, index as u32 / columns * 8);
-                        if let TextureFormat::Rgb565 | TextureFormat::Rgba8 = format {
+                        if format == TextureFormat::Rgb565 {
+                            let at = level.texels + (tile_y * level.width + tile_x) as usize;
+                            tiles::decode_565::<false>(&new[index * tile..][..tile], &mut texels[at..], level.width as usize);
+                            continue;
+                        }
+                        if format == TextureFormat::Rgba8 {
                             let bytes = &new[index * tile..][..tile];
                             for y in 0..8 {
                                 let at = level.texels + ((tile_y + y) * level.width + tile_x) as usize;
@@ -1727,7 +1732,6 @@ impl TextureCache {
                     }
                 }
                 decoded.bytes.copy_from_slice(data);
-                decoded.texels = copy;
                 decoded.layer = layer(&decoded.texels);
                 decoded.hash = hash;
                 decoded.replacement = picture_for(self.pack.as_deref(), data, &decoded.texels, key, &mut self.rows);

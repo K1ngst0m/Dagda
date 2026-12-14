@@ -50,7 +50,7 @@ layout(constant_id = 26) const uint LIGHTING = 0u;
 layout(constant_id = 27) const uint ALPHA_TEST = 0u;
 layout(constant_id = 28) const uint DEPTH_MODE = 0u;
 // set, a generic pipeline that reads the above from the draw's registers instead, to draw w/ while the one for its combination compiles
-// it keeps lighting and the procedural texture's switch, lots of code it skips when they're off
+// Only the fallback reads these switches per draw. Specialized shaders still eliminate unused code.
 // it masks the rest like hardware.rs masks the constants, so both draw the same
 layout(constant_id = 29) const uint DYNAMIC = 0u;
 
@@ -632,7 +632,7 @@ void main() {
     vec4 primary = clamp(in_color, 0.0, 1.0);
 
     // the units the config turns on, unit 2 can read coord set 1 instead of its own
-    uint texture_config = DYNAMIC != 0u ? (misc.w & 0x2307u) | (TEXTURE_CONFIG & 0x400u) : TEXTURE_CONFIG;
+    uint texture_config = DYNAMIC != 0u ? (misc.w & 0x2707u) : TEXTURE_CONFIG;
     vec4 textures[4] = vec4[4](vec4(0.0, 0.0, 0.0, 1.0), vec4(0.0, 0.0, 0.0, 1.0), vec4(0.0, 0.0, 0.0, 1.0), vec4(0.0, 0.0, 0.0, 1.0));
     if ((texture_config & 1u) != 0u) {
         // a projected texture (type 3 in bits 28 to 30 of the unit's config) divides its coords by set 0's w
@@ -653,7 +653,7 @@ void main() {
     // w/o fragment lighting the primary fragment color is the vertex color and there's no specular term
     vec4 fragment_primary = primary;
     vec4 fragment_secondary = vec4(0.0, 0.0, 0.0, 1.0);
-    if (LIGHTING != 0u) {
+    if ((DYNAMIC != 0u ? flags.y : LIGHTING) != 0u) {
         shade(textures, fragment_primary, fragment_secondary);
     }
 
