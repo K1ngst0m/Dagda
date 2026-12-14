@@ -6682,6 +6682,9 @@ mod tests {
                         let (view, actual_scale) = hardware.upright_view(screen, false).expect("borrowed crop");
                         assert_eq!(actual_scale, scale);
                         assert!(view == expected, "direct readback must crop the same texels at {scale}x");
+                        let (movie, actual_scale) = hardware.movie_view(screen, false).expect("detailed movie frame");
+                        assert_eq!(actual_scale, scale, "subpixel triangle edges must keep the full resolution");
+                        assert!(movie == expected, "compact check must not modify a non-repeated frame");
                         expected
                     }
                     None => hardware.picture(screen).unwrap().expect("copied").0.to_vec(),
@@ -6731,9 +6734,10 @@ mod tests {
             output_format: Rgba8,
         };
         // each scene drawn plainly, and with what moved in between
-        let scene = |red: f32, between: Option<f32>| -> Option<(Vec<u8>, Option<Vec<u8>>)> {
+        let scene = |red: f32, between: Option<f32>, scale: u32| -> Option<(Vec<u8>, Option<Vec<u8>>)> {
             let device = hardware::own_device().ok()?;
             let mut hardware = hardware::Hardware::with_device(std::sync::Arc::new(device), true, None).unwrap();
+            assert_eq!(hardware.set_scale(scale), scale);
             hardware.set_twins(between.is_some());
             let mut resources = Resources { hardware: Some(hardware), ..Default::default() };
             let mut memory = ConsoleMemory::default();
@@ -6759,15 +6763,35 @@ mod tests {
                 assert!(view == expected, "the second read must still sample the interpolated picture");
                 expected
             });
+            if scale > 1 {
+                let reduced = |bytes: &[u8]| {
+                    let mut result = Vec::new();
+                    let s = scale as usize;
+                    for row in bytes.chunks_exact(SIZE as usize * s * s * 4) {
+                        for block in row[..SIZE as usize * s * 4].chunks_exact(s * 4) {
+                            result.extend_from_slice(&block[..4]);
+                        }
+                    }
+                    result
+                };
+                for (image, interpolated) in [(&own, false), (twin.as_ref().unwrap(), true)] {
+                    let (movie, actual_scale) = hardware.movie_view(screen, interpolated).expect("integer-enlarged frame");
+                    assert_eq!(actual_scale, 1);
+                    assert!(movie == reduced(image), "native samples must match the same picture");
+                }
+            }
             Some((own, twin))
         };
-        let Some((own, Some(between))) = scene(-1.0, Some(-0.5)) else { return };
-        let (plain, _) = scene(-1.0, None).unwrap();
-        let (halfway, _) = scene(-0.5, None).unwrap();
+        let Some((own, Some(between))) = scene(-1.0, Some(-0.5), 1) else { return };
+        let (plain, _) = scene(-1.0, None, 1).unwrap();
+        let (halfway, _) = scene(-0.5, None, 1).unwrap();
         let colors: std::collections::HashSet<&[u8]> = own.chunks(4).collect();
         assert_eq!(colors.len(), 3, "the background and both bands");
         assert!(own == plain, "the title's own picture");
         assert!(between == halfway, "the picture in between");
         assert!(own != between);
+        for scale in 2..=4 {
+            scene(-1.0, Some(-0.5), scale).unwrap();
+        }
     }
 }

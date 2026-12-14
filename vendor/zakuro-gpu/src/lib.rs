@@ -879,6 +879,18 @@ impl Gpu {
         None
     }
 
+    /// As upright_view, but omit exact integer replication for playback.
+    /// Native-resolution detail in any channel retains the original scale.
+    pub fn movie_view(&mut self, screen: ScreenRef, between: bool) -> Option<(&[u8], u32)> {
+        #[cfg(feature = "vulkan")]
+        if let Some(hardware) = self.resources.hardware.as_mut() {
+            return hardware.movie_view(screen, between);
+        }
+        #[cfg(not(feature = "vulkan"))]
+        let _ = (screen, between);
+        None
+    }
+
     /// how many times the console's res the host's GPU draws at, 1 when drawing in software
     pub fn scale(&self) -> u32 {
         #[cfg(feature = "vulkan")]

@@ -886,7 +886,7 @@ fn play(
                 )?;
             } else {
                 let direct = match source {
-                    Some(((screen, between), _, _)) => system.gpu.upright_view(screen, between),
+                    Some(((screen, between), _, _)) => system.gpu.movie_view(screen, between),
                     None => None,
                 };
                 let fallback;

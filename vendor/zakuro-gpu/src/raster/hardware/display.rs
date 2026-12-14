@@ -4,6 +4,8 @@ use super::*;
 
 #[derive(Default)]
 pub(super) struct Display {
+    pub(super) movie: Option<Compute>,
+    pub(super) reduced: Option<Buffer>,
     pub(super) grid: Option<Compute>,
     pub(super) compose: Option<Compute>,
     pub(super) output: Option<Buffer>,
@@ -13,6 +15,65 @@ pub(super) struct Display {
 }
 
 impl Hardware {
+    // A point-enlarged video contains identical RGBA texels in each
+    // scale-by-scale square. Send one pixel per square plus a flag per
+    // workgroup. On any discrepancy the caller reads the original instead.
+    pub(super) fn compact_movie(&mut self, view: vk::ImageView, start: vk::Offset3D, w: u32, h: u32) -> Result<bool, String> {
+        let (gx, gy) = (w.div_ceil(8), h.div_ceil(8));
+        let bytes = (w * h + gx * gy) as u64 * 4;
+        if self.display.movie.is_none() {
+            let bindings = [vk::DescriptorType::STORAGE_IMAGE, vk::DescriptorType::STORAGE_BUFFER];
+            self.display.movie = Some(self.compute(include_bytes!("../../../shaders/movie.comp.spv"), &bindings, 20)?);
+        }
+        if self.display.reduced.as_ref().is_none_or(|b| b.size < bytes) {
+            let output = self.buffer(bytes, vk::BufferUsageFlags::STORAGE_BUFFER, true)?;
+            if let Some(old) = self.display.reduced.replace(output) {
+                self.destroy_buffer(&old);
+            }
+        }
+        self.begin()?;
+        self.end_rendering();
+        self.unfenced = true;
+        self.barrier();
+        let movie = self.display.movie.as_ref().unwrap();
+        let output = self.display.reduced.as_ref().unwrap();
+        let src = [vk::DescriptorImageInfo::default().image_view(view).image_layout(vk::ImageLayout::GENERAL)];
+        let dst = [vk::DescriptorBufferInfo::default().buffer(output.buffer).range(bytes)];
+        let writes = [
+            vk::WriteDescriptorSet::default().dst_binding(0).descriptor_type(vk::DescriptorType::STORAGE_IMAGE).image_info(&src),
+            vk::WriteDescriptorSet::default().dst_binding(1).descriptor_type(vk::DescriptorType::STORAGE_BUFFER).buffer_info(&dst),
+        ];
+        let args = [start.x, start.y, w as i32, h as i32, self.scale as i32];
+        let constants = args.map(i32::to_le_bytes);
+        let host = [vk::MemoryBarrier2::default()
+            .src_stage_mask(vk::PipelineStageFlags2::COMPUTE_SHADER)
+            .src_access_mask(vk::AccessFlags2::SHADER_WRITE)
+            .dst_stage_mask(vk::PipelineStageFlags2::HOST)
+            .dst_access_mask(vk::AccessFlags2::HOST_READ)];
+        // The crop was checked against the upright surface. Each invocation
+        // owns one output pixel and only lane zero writes its group's flag.
+        unsafe {
+            let bind = vk::PipelineBindPoint::COMPUTE;
+            self.device.cmd_bind_pipeline(self.commands, bind, movie.pipeline);
+            self.push.cmd_push_descriptor_set(self.commands, bind, movie.layout, 0, &writes);
+            self.device.cmd_push_constants(self.commands, movie.layout, vk::ShaderStageFlags::COMPUTE, 0, constants.as_flattened());
+            self.device.cmd_dispatch(self.commands, gx, gy, 1);
+            self.device.cmd_pipeline_barrier2(self.commands, &vk::DependencyInfo::default().memory_barriers(&host));
+        }
+        self.submit()?;
+        self.wait()?;
+        let out = self.display.reduced.as_ref().unwrap();
+        // Wait above covers both the dispatch and the host-read barrier.
+        unsafe {
+            if out.incoherent {
+                let range = [vk::MappedMemoryRange::default().memory(out.memory).offset(0).size(vk::WHOLE_SIZE)];
+                self.device.invalidate_mapped_memory_ranges(&range).map_err(vk_error("invalidate movie"))?;
+            }
+            let flags = std::slice::from_raw_parts(out.mapped.add((w * h * 4) as usize), (gx * gy * 4) as usize);
+            Ok(flags.iter().all(|&f| f == 0))
+        }
+    }
+
     // Both upright_pixels and display wait for their copy to finish. Their
     // results are owned or tied to an exclusive borrow of this device.
     pub(super) fn reserve_output(&mut self, bytes: u64) -> Result<(), String> {

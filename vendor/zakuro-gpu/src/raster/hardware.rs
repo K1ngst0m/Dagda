@@ -5169,14 +5169,15 @@ impl Hardware {
     }
 
     /// the image a screen's picture (or the in between one) is upright in, read back, and its width, it waits for the GPU
-    fn read_upright(&mut self, screen: ScreenRef, twin: bool, crop: bool) -> Result<(&[u8], u32), String> {
+    fn read_upright(&mut self, screen: ScreenRef, twin: bool, crop: bool, movie: bool) -> Result<(&[u8], u32), String> {
         let (row_pixels, rows) = screen.size;
         let index = self.surfaces.iter().position(|s| s.addr == screen.addr && s.width == row_pixels && s.height == rows).ok_or("no surface")?;
         let upright = match twin {
             true => self.surfaces[index].twin_upright.as_ref().filter(|upright| upright.batch == screen.batch),
             false => self.surfaces[index].upright.as_ref(),
         };
-        let image = upright.ok_or("nothing upright")?.image.image;
+        let upright = upright.ok_or("nothing upright")?;
+        let (image, view) = (upright.image.image, upright.image.view);
         // A landscape image stores the screen's buffer rows as columns.
         // Copy the exact visible rectangle directly into a packed buffer.
         let (first, count, columns) = if crop {
@@ -5193,6 +5194,15 @@ impl Hardware {
             y: ((row_pixels - columns) * self.scale) as i32,
             z: 0,
         };
+        if movie && (2..=4).contains(&self.scale) && count <= 400 && columns <= 240
+            && self.compact_movie(view, offset, count, columns)?
+        {
+            let out = self.display.reduced.as_ref().unwrap();
+            // The compact dispatch has finished. Only expose its pixels,
+            // keeping the workgroup flags private and borrowing the device.
+            let data = unsafe { std::slice::from_raw_parts(out.mapped, (count * columns * 4) as usize) };
+            return Ok((data, count));
+        }
         self.reserve_output(u64::from(width * height * 4))?;
         let dst = self.display.output.as_ref().unwrap().buffer;
         self.begin()?;
@@ -5230,14 +5240,19 @@ impl Hardware {
 
     #[cfg(test)]
     pub(crate) fn upright_pixels(&mut self, screen: ScreenRef, twin: bool) -> Result<(Vec<u8>, u32), String> {
-        let (pixels, width) = self.read_upright(screen, twin, false)?;
+        let (pixels, width) = self.read_upright(screen, twin, false, false)?;
         Ok((pixels.to_vec(), width))
     }
 
     pub(crate) fn upright_view(&mut self, screen: ScreenRef, between: bool) -> Option<(&[u8], u32)> {
         let scale = self.scale;
-        let (pixels, _) = self.read_upright(screen, between, true).ok()?;
+        let (pixels, _) = self.read_upright(screen, between, true, false).ok()?;
         Some((pixels, scale))
+    }
+
+    pub(crate) fn movie_view(&mut self, screen: ScreenRef, between: bool) -> Option<(&[u8], u32)> {
+        let (pixels, width) = self.read_upright(screen, between, true, true).ok()?;
+        Some((pixels, width / screen.rows.1))
     }
 
     /// the image a screen's picture is upright in, for a presenter sharing the device,
@@ -5972,10 +5987,10 @@ impl Drop for Hardware {
                 self.device.destroy_buffer(buffer.buffer, None);
                 self.device.free_memory(buffer.memory, None);
             }
-            for buffer in [&self.display.ui, &self.display.output].into_iter().flatten() {
+            for buffer in [&self.display.ui, &self.display.output, &self.display.reduced].into_iter().flatten() {
                 self.destroy_buffer(buffer);
             }
-            for compute in [&self.display.grid, &self.display.compose, &self.transfer, &self.depth, &self.upright, &self.upright_image]
+            for compute in [&self.display.movie, &self.display.grid, &self.display.compose, &self.transfer, &self.depth, &self.upright, &self.upright_image]
                 .into_iter()
                 .flatten()
             {
