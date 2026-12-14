@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 #[derive(Default)]
 pub(super) struct Scaled {
-    images: HashMap<(Layer, [i32; 4]), Vec<[f32; 4]>>,
+    images: HashMap<(Layer, [i32; 4], [usize; 4]), Vec<[f32; 4]>>,
     bytes: usize,
     pub(super) covered: Option<[usize; 4]>,
 }
@@ -279,11 +279,61 @@ impl Scaled {
         if right <= left || bottom <= top {
             return false;
         }
+        // An opaque selection covers the centre of its pulsing halo.
+        // Cache only its exposed edges. Each strip uses the uncut sprite's
+        // inverse transform, including when the sprite crosses the viewport.
+        if let (Some(_), Some([x0, y0, x1, y1])) = (layer, self.covered) {
+            let l = x0.clamp(left, right);
+            let r = x1.clamp(left, right);
+            let t = y0.clamp(top, bottom);
+            let b = y1.clamp(top, bottom);
+            if l < r && t < b {
+                for part in [
+                    [left, top, right, t],
+                    [left, t, l, b],
+                    [r, t, right, b],
+                    [left, b, right, bottom],
+                ] {
+                    if part[0] < part[2]
+                        && part[1] < part[3]
+                        && !self.region(dst, src, layer, dest, alpha, clip, transform, part)
+                    {
+                        return false;
+                    }
+                }
+                return true;
+            }
+        }
+        self.region(
+            dst,
+            src,
+            layer,
+            dest,
+            alpha,
+            clip,
+            transform,
+            [left, top, right, bottom],
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn region(
+        &mut self,
+        dst: &mut Pixmap,
+        src: &Pixmap,
+        layer: Option<Layer>,
+        dest: [i32; 4],
+        alpha: f32,
+        clip: Option<[usize; 4]>,
+        transform: Transform,
+        [left, top, right, bottom]: [usize; 4],
+    ) -> bool {
+        let stride = dst.width() as usize;
         let (width, height) = (right - left, bottom - top);
         let area = width * height;
         let pixels =
             &mut dst.data_mut().as_chunks_mut::<4>().0[top * stride..(top + height) * stride];
-        let key = layer.map(|id| (id, dest));
+        let key = layer.map(|id| (id, dest, [left, top, right, bottom]));
         let sample = |output: &mut [[u8; 4]], cached: Option<&mut [[f32; 4]]>| {
             let Some(inv) = transform.invert() else {
                 return false;
@@ -430,14 +480,22 @@ fn covered_panel_matches_every_exposed_pixel() {
         assert!(scaled.paint(&mut full, &src, None, rect, 0.85, None));
         let covered = hole.map(|v| v * 3usize);
         scaled.covered = Some(covered);
+        let mut cached = dst.clone();
+        let mut warm = dst.clone();
+        let layer = Some(Layer::Sprite("party", rect, 0, 0));
+        assert!(scaled.paint(&mut warm, &src, layer, rect, 0.15, None));
+        let bytes = scaled.bytes;
+        assert!(scaled.paint(&mut cached, &src, layer, rect, 0.85, None));
+        assert_eq!(bytes, scaled.bytes);
         assert!(scaled.paint(&mut dst, &src, None, rect, 0.85, None));
         let [l, t, r, b] = covered;
-        for image in [&mut full, &mut dst] {
+        for image in [&mut full, &mut dst, &mut cached] {
             for row in image.pixels_mut().chunks_exact_mut(3840).take(b).skip(t) {
                 row[l..r.min(3840)].fill(tiny_skia::PremultipliedColorU8::TRANSPARENT);
             }
         }
         assert!(dst.data() == full.data(), "{rect:?}");
+        assert!(cached.data() == full.data(), "cached {rect:?}");
     }
 }
 

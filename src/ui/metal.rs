@@ -132,7 +132,7 @@ impl Ui {
         // Fractional edges still need the original antialiased background.
         let previous = self.cache.scaled.covered;
         let (sx, sy) = self.density();
-        if self.motion.slide() < 1. && sx.fract() == 0. && sy.fract() == 0. {
+        if sx.fract() == 0. && sy.fract() == 0. {
             self.cache.scaled.covered = Some([
                 x.max(0) as usize * sx as usize,
                 y.max(0) as usize * sy as usize,
