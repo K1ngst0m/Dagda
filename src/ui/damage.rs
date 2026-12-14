@@ -20,8 +20,53 @@ pub(super) struct Damage {
     replay: bool,
     partial: bool,
     sparse: bool,
+    field: Option<Bands>,
     occupied: Option<Vec<[u32; 4]>>,
     changes: Option<Vec<[u32; 4]>>,
+}
+
+// Walking updates the inset map frequently. Its terrain and connections are
+// clipped to the panel. Include every other painter's bounds, including the
+// full radius of rotated arrows and actual glyph ink beyond a text box.
+struct Bands {
+    size: (u32, u32),
+    rows: Vec<[u32; 4]>,
+}
+
+const ROWS: u32 = 32;
+
+impl Bands {
+    fn new(canvas: &Pixmap) -> Self {
+        let (w, h) = (canvas.width(), canvas.height());
+        Self {
+            size: (w, h),
+            rows: (0..h)
+                .step_by(ROWS as usize)
+                .map(|y| [w, y, 0, h.min(y + ROWS)])
+                .collect(),
+        }
+    }
+
+    fn include(&mut self, [l, t, r, b]: [u32; 4]) {
+        if l >= r || t >= b {
+            return;
+        }
+        for row in &mut self.rows[(t / ROWS) as usize..b.div_ceil(ROWS) as usize] {
+            row[0] = row[0].min(l);
+            row[2] = row[2].max(r);
+        }
+    }
+
+    fn include_rect(&mut self, [x, y, w, h]: [i32; 4]) {
+        let clip = |v: i32, n| v.clamp(0, n as i32) as u32;
+        let area = [
+            clip(x - 1, W),
+            clip(y - 1, H),
+            clip(x + w + 1, W),
+            clip(y + h + 1, H),
+        ];
+        self.include(pixels(area, self.size.0, self.size.1));
+    }
 }
 
 // A moving HUD may change every frame, but most of the window
@@ -272,7 +317,29 @@ impl Damage {
                 left < r && top < b && x < right && y < bottom
             })
     }
-    pub fn intersects(&self, [x, y, w, h]: [i32; 4]) -> bool {
+    pub fn glyph(&mut self, bounds: [u32; 4]) {
+        if let Some(field) = &mut self.field {
+            field.include(bounds);
+        }
+    }
+
+    pub fn bitmap_text(&mut self) {
+        // The original bitmap font applies its own transform and shadow.
+        // Use the full coverage scan when a string falls back to that font.
+        self.field = None;
+    }
+
+    pub fn rotated(&mut self, [x, y, w, h]: [i32; 4], cx: i32, cy: i32) {
+        if let Some(field) = &mut self.field {
+            let r = (x - cx).abs().max((x + w - cx).abs()) + (y - cy).abs().max((y + h - cy).abs());
+            field.include_rect([cx - r, cy - r, 2 * r, 2 * r]);
+        }
+    }
+
+    pub fn begin_draw(&mut self, [x, y, w, h]: [i32; 4]) -> bool {
+        if let Some(field) = &mut self.field {
+            field.include_rect([x, y, w, h]);
+        }
         !self.replay
             || self.active_areas().iter().any(|&[l, t, r, b]| {
                 // One more logical pixel for fractional rasterization.
@@ -423,6 +490,15 @@ impl Ui {
         let track = !keyboard && self.patchable(game);
         let damage = &mut self.damage;
         damage.replay = track && damage.tracking && same;
+        // The initial coverage may omit a fully transparent highlight. Keep
+        // its entire animated footprint until the first paint of the next
+        // page, rather than clearing and uploading a full canvas on exit.
+        if damage.replay && !damage.partial {
+            if let Some(areas) = &mut damage.occupied {
+                let (w, h) = (self.canvas.width(), self.canvas.height());
+                areas.extend(damage.regions.iter().map(|&area| pixels(area, w, h)));
+            }
+        }
         damage.partial = false;
         damage.changes = None;
         damage.sparse = !keyboard
@@ -437,11 +513,8 @@ impl Ui {
                 | Page::Camp => true,
                 _ => false,
             };
-        // Replayed animations already supply their own exact regions.
-        // Forget full-paint coverage before any pulse extends beyond it.
         if damage.replay {
             damage.sparse = false;
-            damage.occupied = None;
         }
         if damage.replay && damage.regions.is_empty() {
             // A fresh revision still paints normally. A stable screen with
@@ -449,6 +522,15 @@ impl Ui {
             damage.replay = false;
             damage.partial = true;
             return false;
+        }
+        if damage.sparse
+            && game.view.page == Page::Field
+            && !game.view.field_prompt
+            && game.choices.is_none()
+            && game.partner_offer.is_none()
+            && game.skill_change.is_none()
+        {
+            damage.field = Some(Bands::new(&self.canvas));
         }
         damage.active = 0;
         damage.phase = self.motion.pulse().to_bits();
@@ -496,7 +578,12 @@ impl Ui {
     pub(super) fn finish_paint(&mut self) -> bool {
         let damage = &mut self.damage;
         if damage.sparse {
-            let current = coverage(&self.canvas);
+            let current = if let Some(mut bands) = damage.field.take() {
+                bands.rows.retain(|r| r[0] < r[2]);
+                bands.rows
+            } else {
+                coverage(&self.canvas)
+            };
             if let Some(previous) = damage.occupied.replace(current) {
                 let mut changes = previous;
                 for &area in damage.occupied.as_ref().unwrap() {

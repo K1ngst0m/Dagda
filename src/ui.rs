@@ -211,7 +211,7 @@ impl Ui {
         Transform::from_scale(sx, sy)
     }
     fn rect(&mut self, x: i32, y: i32, w: i32, h: i32, col: u32) {
-        if !self.damage.intersects([x, y, w, h]) {
+        if !self.damage.begin_draw([x, y, w, h]) {
             return;
         }
         let (sx, sy) = self.density();
@@ -267,7 +267,11 @@ impl Ui {
             None
         };
         let s = short.as_deref().unwrap_or(&translated);
-        if !self.vector_text(s, bold)
+        let bitmap = !self.vector_text(s, bold);
+        if bitmap {
+            self.damage.bitmap_text();
+        }
+        if bitmap
             && self
                 .art
                 .font
@@ -303,7 +307,7 @@ impl Ui {
             let id = scale.glyph_id(c);
             self.cache.glyphs.paint(
                 &mut self.canvas,
-                &self.damage,
+                &mut self.damage,
                 font,
                 id.with_scale_and_position(size, pen),
                 c,

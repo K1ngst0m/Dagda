@@ -34,7 +34,7 @@ pub(super) struct Cache {
 
 impl Ui {
     pub(super) fn cached(&mut self, layer: Layer, dest: [i32; 4], draw: impl FnOnce(&mut Self)) {
-        if !self.cache.drawing && !self.damage.intersects(dest) {
+        if !self.cache.drawing && !self.damage.begin_draw(dest) {
             return;
         }
         let [x, y, w, h] = dest;
@@ -142,7 +142,7 @@ impl Glyphs {
     pub(super) fn paint(
         &mut self,
         canvas: &mut Pixmap,
-        damage: &damage::Damage,
+        damage: &mut damage::Damage,
         font: &FontArc,
         glyph: ab_glyph::Glyph,
         c: char,
@@ -186,6 +186,7 @@ impl Glyphs {
             self.bytes += mask.capacity() * std::mem::size_of::<(u32, f32)>();
             (bounds, mask)
         });
+        damage.glyph(*bounds);
         if !damage.hits(canvas, *bounds) {
             return;
         }

@@ -119,12 +119,14 @@ impl Ui {
     ) {
         if party_glow(key, crop) && rotation.is_none() {
             self.damage.track(&mut self.canvas, dest, false);
-            if !self.damage.intersects(dest) {
+            if !self.damage.begin_draw(dest) {
                 return;
             }
             return self.paint_sprite(key, crop, dest, tint, alpha, None);
         }
-        if rotation.is_none() && !self.damage.intersects(dest) {
+        if let Some((_, cx, cy)) = rotation {
+            self.damage.rotated(dest, cx, cy);
+        } else if !self.damage.begin_draw(dest) {
             return;
         }
         if rotation.is_none() && dest[2] * dest[3] >= 256 {
@@ -324,7 +326,7 @@ impl Ui {
         });
     }
     pub(super) fn shade(&mut self, x: i32, y: i32, w: i32, h: i32, rgb: u32, a: u8) {
-        if a == 0 || !self.damage.intersects([x, y, w, h]) {
+        if a == 0 || !self.damage.begin_draw([x, y, w, h]) {
             return;
         }
         if a == 255 {
