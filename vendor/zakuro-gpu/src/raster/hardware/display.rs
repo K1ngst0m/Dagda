@@ -8,7 +8,8 @@ pub(super) struct Display {
     pub(super) reduced: Option<Buffer>,
     pub(super) grid: Option<Compute>,
     pub(super) compose: Option<Compute>,
-    pub(super) direct: Option<Compute>,
+    // Image output with and without the material-aware display effects.
+    pub(super) direct: [Option<Compute>; 2],
     pub(super) output: Option<Buffer>,
     pub(super) ui: Option<Buffer>,
     uploaded: Option<(u64, [u32; 2])>,
@@ -180,7 +181,7 @@ impl Hardware {
         }
         use vk::DescriptorType as D;
         let target = params.target.as_ref().filter(|t| std::ptr::eq(t.device, &*self._shared) && t.size == [w, h]);
-        let direct = target.filter(|_| !filtered).and_then(|t| t.storage.map(|view| (t.image, view)));
+        let direct = target.and_then(|t| t.storage.map(|view| (t.image, view)));
         let out_type = if direct.is_some() { D::STORAGE_IMAGE } else { D::STORAGE_BUFFER };
         let bindings = [D::STORAGE_IMAGE, D::STORAGE_IMAGE, D::STORAGE_BUFFER, D::STORAGE_BUFFER, out_type];
         let args = [
@@ -202,11 +203,18 @@ impl Hardware {
         ];
         let constants = args.map(u32::to_ne_bytes);
         if grid_needed && self.display.grid.is_none() {
-            self.display.grid = Some(self.compute(include_bytes!("../../../shaders/grid.comp.spv"), &bindings, 60)?);
+            // The grid stage has no output image. Keep its layout independent
+            // of the final pass so readback and direct frames can alternate.
+            self.display.grid = Some(self.compute(include_bytes!("../../../shaders/grid.comp.spv"), &bindings[..4], 60)?);
         }
         if direct.is_some() {
-            if self.display.direct.is_none() {
-                self.display.direct = Some(self.compute(include_bytes!("../../../shaders/direct.comp.spv"), &bindings, 60)?);
+            if self.display.direct[filtered as usize].is_none() {
+                let code: &[u8] = if filtered {
+                    include_bytes!("../../../shaders/effects.comp.spv")
+                } else {
+                    include_bytes!("../../../shaders/direct.comp.spv")
+                };
+                self.display.direct[filtered as usize] = Some(self.compute(code, &bindings, 60)?);
             }
         } else if self.display.compose.is_none() {
             self.display.compose = Some(self.compute(include_bytes!("../../../shaders/display.comp.spv"), &bindings, 60)?);
@@ -279,7 +287,7 @@ impl Hardware {
                 self.display.uploaded = Some(revision);
             }
             self.unfenced = true;
-            let grid = self.display.grid.as_ref().filter(|_| grid_needed).map(|pass| (pass, 400, 240));
+            let grid = self.display.grid.as_ref().filter(|_| grid_needed).map(|pass| (pass, 400, 240, &writes[..4]));
             let storage_barrier = direct.map(|(image, _)| {
                 let range = vk::ImageSubresourceRange::default().aspect_mask(vk::ImageAspectFlags::COLOR).level_count(1).layer_count(1);
                 vk::ImageMemoryBarrier2::default().image(image).subresource_range(range)
@@ -294,14 +302,14 @@ impl Hardware {
                     .src_access_mask(vk::AccessFlags2::SHADER_SAMPLED_READ | vk::AccessFlags2::TRANSFER_WRITE)
                     .dst_stage_mask(vk::PipelineStageFlags2::COMPUTE_SHADER).dst_access_mask(vk::AccessFlags2::SHADER_WRITE)];
                 self.device.cmd_pipeline_barrier2(self.commands, &vk::DependencyInfo::default().image_memory_barriers(&to_write));
-                (self.display.direct.as_ref().unwrap(), w, h)
+                (self.display.direct[filtered as usize].as_ref().unwrap(), w, h, &writes[..])
             } else {
-                (self.display.compose.as_ref().unwrap(), w, h)
+                (self.display.compose.as_ref().unwrap(), w, h, &writes[..])
             };
-            for (pass, x, y) in grid.into_iter().chain([compose]) {
+            for (pass, x, y, descriptors) in grid.into_iter().chain([compose]) {
                 let compute = vk::PipelineBindPoint::COMPUTE;
                 self.device.cmd_bind_pipeline(self.commands, compute, pass.pipeline);
-                self.push.cmd_push_descriptor_set(self.commands, compute, pass.layout, 0, &writes);
+                self.push.cmd_push_descriptor_set(self.commands, compute, pass.layout, 0, descriptors);
                 self.device.cmd_push_constants(self.commands, pass.layout, vk::ShaderStageFlags::COMPUTE, 0, constants.as_flattened());
                 self.device.cmd_dispatch(self.commands, x.div_ceil(8), y.div_ceil(8), 1);
                 let barrier = [vk::MemoryBarrier2::default()

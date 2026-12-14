@@ -3,6 +3,8 @@
 // CRT-Hyllian Classic (MIT). See NOTICES.txt for authors and licence.
 // GRID prepares a normalized 400x240 source. Display evaluates the filter at
 // actual output pixel centres. The MRT is never visible to the guest.
+// DIRECT selects an image destination. DIRECT without EFFECTS is the
+// unfiltered path, which needs neither a layer read nor a source grid.
 layout(local_size_x=8,local_size_y=8) in;
 layout(binding=0,rgba8) uniform readonly image2D game;
 layout(binding=1,rgba8) uniform readonly image2D coverage;
@@ -147,11 +149,11 @@ void main(){
         ivec2 a=p+ivec2(i,j);
         float weight=abs(1.-i-f.x)*abs(1.-j-f.y);
         col+=imageLoad(game,src(a)).rgb*weight;
-#ifndef DIRECT
+#if !defined(DIRECT) || defined(EFFECTS)
         if(weight>0.)layer=max(layer,role(a));
 #endif
     }
-#ifndef DIRECT
+#if !defined(DIRECT) || defined(EFFECTS)
     if((layer&pc.mask)!=0){
         vec3 enhanced=adjust(col,ivec2(round(at)),pos,layer);
         col=pc.style>0 ? filterRGB(pos,0,col)+(enhanced-col) : compensate(enhanced);
@@ -160,7 +162,7 @@ void main(){
     vec4 h=ui(pos);
     if(h.a>0.){
         vec3 ink=h.rgb;
-#ifndef DIRECT
+#if !defined(DIRECT) || defined(EFFECTS)
         if((pc.mask&4)!=0 && (pc.style>0 || pc.sharpness>0. || pc.gain!=1.)){
             vec3 c=h.rgb/h.a;
             vec3 enhanced=adjust(c,p,pos,0);

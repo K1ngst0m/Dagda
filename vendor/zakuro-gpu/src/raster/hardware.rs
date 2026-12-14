@@ -6090,7 +6090,7 @@ impl Drop for Hardware {
             for buffer in [&self.display.ui, &self.display.output, &self.display.reduced].into_iter().flatten() {
                 self.destroy_buffer(buffer);
             }
-            for compute in [&self.display.movie, &self.display.grid, &self.display.compose, &self.display.direct, &self.transfer, &self.depth, &self.upright, &self.upright_image]
+            for compute in [&self.display.movie, &self.display.grid, &self.display.compose, &self.display.direct[0], &self.display.direct[1], &self.transfer, &self.depth, &self.upright, &self.upright_image]
                 .into_iter()
                 .flatten()
             {
