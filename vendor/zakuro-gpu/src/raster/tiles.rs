@@ -1,4 +1,4 @@
-//! RGB565 render targets are often read back, downsampled and immediately
+//! Guest render targets are often read back, downsampled and immediately
 //! rebound as textures. Work on pairs of rows: every four source words in
 //! Morton order are one 2x2 block, and the row offsets repeat every tile.
 
@@ -19,6 +19,69 @@ fn pack([r, g, b, _]: Pixel) -> [u8; 2] {
 }
 
 const PAIRS: [usize; 4] = [0, 8, 32, 40];
+
+// Each input format gets a fixed-width load and a constant decoder.
+// Walk row pairs rather than computing a Morton address per output pixel.
+#[inline(always)]
+fn unpack_tile<const N: usize>(
+    format: crate::texture::TextureFormat,
+    bytes: &[u8],
+    dst: &mut [Pixel],
+    stride: usize,
+) {
+    let words: &[[u8; N]; 64] = bytes.as_chunks::<N>().0.try_into().unwrap();
+    for (pair, base) in PAIRS.into_iter().enumerate() {
+        let (even, odd) = dst[2 * pair * stride..].split_at_mut(stride);
+        let (a, b) = (&mut even[..8], &mut odd[..8]);
+        for (x, dx) in [0, 1, 4, 5, 16, 17, 20, 21].into_iter().enumerate() {
+            a[x] = crate::texture::decode_bytes(format, &words[base + dx]);
+            b[x] = crate::texture::decode_bytes(format, &words[base + dx + 2]);
+        }
+    }
+}
+
+/// Decode a full tile into a possibly wider atlas. ETC levels with no
+/// previous version are decoded in a single pass by the caller.
+pub(super) fn decode(
+    format: crate::texture::TextureFormat,
+    bytes: &[u8],
+    dst: &mut [Pixel],
+    stride: usize,
+) {
+    use crate::texture::TextureFormat::*;
+    match format {
+        Rgb565 => decode_565::<false>(bytes, dst, stride),
+        Rgba8 => unpack_tile::<4>(Rgba8, bytes, dst, stride),
+        Rgb8 => unpack_tile::<3>(Rgb8, bytes, dst, stride),
+        Rgba5551 => unpack_tile::<2>(Rgba5551, bytes, dst, stride),
+        Rgba4 => unpack_tile::<2>(Rgba4, bytes, dst, stride),
+        La8 => unpack_tile::<2>(La8, bytes, dst, stride),
+        Hilo8 => unpack_tile::<2>(Hilo8, bytes, dst, stride),
+        L8 => unpack_tile::<1>(L8, bytes, dst, stride),
+        A8 => unpack_tile::<1>(A8, bytes, dst, stride),
+        La4 => unpack_tile::<1>(La4, bytes, dst, stride),
+        Etc1 | Etc1A4 => {
+            let mut tile = [[0; 4]; 64];
+            crate::pack::untile_etc1::<false>(
+                bytes,
+                tile.as_flattened_mut(),
+                (8, 8),
+                format == Etc1A4,
+            );
+            for (y, row) in tile.chunks_exact(8).enumerate() {
+                dst[y * stride..][..8].copy_from_slice(row);
+            }
+        }
+        L4 | A4 | Unknown(_) => {
+            for y in 0..8 {
+                for x in 0..8 {
+                    dst[y * stride + x] =
+                        crate::texture::sample_texel(bytes, format, 8, x as u32, y as u32);
+                }
+            }
+        }
+    }
+}
 
 pub(super) fn decode_565<const FLIP: bool>(bytes: &[u8], dst: &mut [Pixel], stride: usize) {
     let words: &[[u8; 2]; 64] = bytes.as_chunks::<2>().0.try_into().unwrap();
@@ -232,7 +295,7 @@ mod avx {
 #[cfg(all(test, feature = "vulkan"))]
 #[test]
 fn all_words_at_a_padded_stride() {
-    use crate::format::{morton_interleave, ColorFormat};
+    use crate::format::{ColorFormat, morton_interleave};
     for block in 0..1024 {
         let mut bytes = [0u8; 128];
         for (n, pair) in bytes.as_chunks_mut::<2>().0.iter_mut().enumerate() {

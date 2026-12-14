@@ -1700,37 +1700,8 @@ impl TextureCache {
                 // a title changing a few sprites of an atlas rewrites a handful of its 8x8 tiles,
                 // only those get decoded again, into a copy, since the old texels may still be uploading
                 let texels = Arc::make_mut(&mut decoded.texels);
-                let tile = 64 * format.bits_per_pixel() as usize / 8;
                 for level in texture_levels(format, width, height, levels) {
-                    let span = level.bytes..level.bytes + (level.width * level.height) as usize * tile / 64;
-                    let (old, new) = (&decoded.bytes[span.clone()], &data[span]);
-                    let tiles = old.chunks(tile).zip(new.chunks(tile)).enumerate();
-                    for (index, _) in tiles.filter(|(_, (old, new))| old != new) {
-                        let columns = level.width / 8;
-                        let (tile_x, tile_y) = (index as u32 % columns * 8, index as u32 / columns * 8);
-                        if format == TextureFormat::Rgb565 {
-                            let at = level.texels + (tile_y * level.width + tile_x) as usize;
-                            tiles::decode_565::<false>(&new[index * tile..][..tile], &mut texels[at..], level.width as usize);
-                            continue;
-                        }
-                        if format == TextureFormat::Rgba8 {
-                            let bytes = &new[index * tile..][..tile];
-                            for y in 0..8 {
-                                let at = level.texels + ((tile_y + y) * level.width + tile_x) as usize;
-                                for (x, pixel) in texels[at..at + 8].iter_mut().enumerate() {
-                                    let offset = crate::format::morton_interleave(x as u32, y) as usize * (tile / 64);
-                                    *pixel = crate::texture::decode_bytes(format, &bytes[offset..]);
-                                }
-                            }
-                            continue;
-                        }
-                        for y in tile_y..tile_y + 8 {
-                            for x in tile_x..tile_x + 8 {
-                                texels[level.texels + (y * level.width + x) as usize] =
-                                    crate::texture::sample_texel(new, format, level.width, x, y);
-                            }
-                        }
-                    }
+                    decode_level(format, level, data, Some(&decoded.bytes), texels);
                 }
                 decoded.bytes.copy_from_slice(data);
                 decoded.layer = layer(&decoded.texels);
@@ -1742,24 +1713,10 @@ impl TextureCache {
                 return (decoded.texels.clone(), decoded.replacement.clone());
             }
         }
-        // Decode each ETC block once on a new scene. The scalar sampler
-        // still handles partial edge tiles and undersized mip levels.
         let count: usize = texture_levels(format, width, height, levels).map(|l| (l.width * l.height) as usize).sum();
         let mut texels = vec![[0; 4]; count];
         for level in texture_levels(format, width, height, levels) {
-            let (w,h) = (level.width,level.height);
-            let src = &data[level.bytes..];
-            let dst = &mut texels[level.texels..][..(w*h) as usize];
-            if matches!(format, TextureFormat::Etc1 | TextureFormat::Etc1A4) && w % 8 == 0 && h % 8 == 0 {
-                let len = (w*h*format.bits_per_pixel()/8) as usize;
-                crate::pack::untile_etc1::<false>(&src[..len], dst.as_flattened_mut(), (w as usize, h as usize), format == TextureFormat::Etc1A4);
-            } else {
-                for y in 0..h {
-                    for x in 0..w {
-                        dst[(y*w+x) as usize] = crate::texture::sample_texel(src, format, w, x, y);
-                    }
-                }
-            }
+            decode_level(format, level, data, None, &mut texels);
         }
         let texels: Arc<[[u8; 4]]> = texels.into();
         let count = texels.len();
@@ -1782,6 +1739,37 @@ impl TextureCache {
         }
         self.texels += count;
         (texels, replacement)
+    }
+}
+
+/// Decode new textures and changing atlases through the same tile decoders.
+/// A mip can be smaller than a tile even when the base level is aligned.
+fn decode_level(format: TextureFormat, level: Level, data: &[u8], old: Option<&[u8]>, texels: &mut [[u8; 4]]) {
+    let (w, h) = (level.width as usize, level.height as usize);
+    let src = &data[level.bytes..];
+    let dst = &mut texels[level.texels..][..w * h];
+    if w == 0 || h == 0 || (w | h) & 7 != 0 {
+        for y in 0..h {
+            for x in 0..w {
+                dst[y * w + x] = crate::texture::sample_texel(src, format, level.width, x as u32, y as u32);
+            }
+        }
+        return;
+    }
+    let bytes = format.bits_per_pixel() as usize * 8;
+    let src = &src[..w * h / 64 * bytes];
+    if old.is_none() && matches!(format, TextureFormat::Etc1 | TextureFormat::Etc1A4) {
+        crate::pack::untile_etc1::<false>(src, dst.as_flattened_mut(), (w, h), format == TextureFormat::Etc1A4);
+        return;
+    }
+    for (index, tile) in src.chunks_exact(bytes).enumerate() {
+        let begin = level.bytes + index * bytes;
+        if old.is_some_and(|prev| &prev[begin..begin + bytes] == tile) {
+            continue;
+        }
+        let x = index % (w / 8) * 8;
+        let y = index / (w / 8) * 8;
+        tiles::decode(format, tile, &mut dst[y * w + x..], w);
     }
 }
 
@@ -3895,11 +3883,38 @@ mod tests {
         assert!(cache.checked(key, 256).is_none(), "a new list");
     }
 
+    #[test]
+    fn texture_tiles_and_short_mips_match_scalar_sampling() {
+        let mut seed = 0x9172_6754u32;
+        for format in (0..=14).map(TextureFormat::from_raw) {
+            for (w, h, levels) in [(48, 32, 4), (8, 16, 4), (32, 8, 3), (16, 24, 2)] {
+                let key = (0x1000, format, w, h, levels);
+                let mut cache = TextureCache::default();
+                let mut data = vec![0; texture_bytes(format, w, h, levels)];
+                for spacing in [1, 37] {
+                    for byte in data.iter_mut().step_by(spacing) {
+                        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                        *byte = (seed >> 24) as u8;
+                    }
+                    let pixels = cache.decoded(key, &data).0;
+                    for l in texture_levels(format, w, h, levels) {
+                        for y in 0..l.height {
+                            for x in 0..l.width {
+                                let expected = crate::texture::sample_texel(&data[l.bytes..], format, l.width, x, y);
+                                assert_eq!(pixels[l.texels + (y * l.width + x) as usize], expected, "{key:?}, {x} {y}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /// a few tiles of a texture rewritten (like a title animating sprites in an atlas) come out the same as the
     /// whole texture decoded again, in its smaller size too
     #[test]
     fn a_partly_changed_texture_decodes_as_a_whole_one_would() {
-        for format in [TextureFormat::Etc1, TextureFormat::Etc1A4, TextureFormat::Rgba8] {
+        for format in (0..14).map(TextureFormat::from_raw) {
             let (width, height) = (32, 16);
             let size = (width * height * format.bits_per_pixel() / 8) as usize;
             // the half size after the whole
