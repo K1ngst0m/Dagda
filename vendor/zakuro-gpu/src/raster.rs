@@ -6683,6 +6683,7 @@ mod tests {
             let device = hardware::own_device().unwrap();
             let direct = hardware::Hardware::with_device(std::sync::Arc::new(device), true, None).unwrap();
             let mut pictures = Vec::new();
+            let mut native = Vec::new();
             for mut hardware in [copied, direct] {
                 let scale = hardware.set_scale(scale);
                 let mut resources = Resources { hardware: Some(hardware), ..Default::default() };
@@ -6754,9 +6755,17 @@ mod tests {
                 };
                 assert_eq!(picture.len(), (20 * 24 * 4 * scale * scale) as usize);
                 pictures.push(picture);
+                // The guest requests a small part of a buffer already
+                // displayed. Exercise both eager and on-demand readback.
+                hardware.sync(&mut memory, OUTPUT + 20, 4).unwrap();
+                let mut data = vec![0; (SIZE * SIZE * 4) as usize];
+                memory.read(OUTPUT, &mut data);
+                native.push(data);
             }
             let colors: std::collections::HashSet<&[u8]> = pictures[0].chunks(4).collect();
             assert!(colors.len() > 8, "something worth comparing");
+            assert!(native[0].iter().any(|&b| b != 0));
+            assert!(native[0] == native[1], "guest readback at {scale}x");
             assert!(pictures[0] == pictures[1], "at {scale}x");
         }
     }

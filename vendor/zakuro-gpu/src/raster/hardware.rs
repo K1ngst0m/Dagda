@@ -4722,7 +4722,12 @@ impl Hardware {
         self.surfaces[target].changed();
         self.surfaces[target].guard_writes(memory);
         self.overdrawn(target, (0, self.surfaces[target].height), None);
-        self.capture(target)?;
+        // Direct presenters sample the device image. A guest read is
+        // still guarded above and write_back will download the surface at
+        // native resolution if it is actually needed.
+        if !self.direct {
+            self.capture(target)?;
+        }
         // turned upright for showing at any scale, at the console's own too, that beats the CPU waiting for the GPU and decoding the buffer
         self.capture_screen(target)?;
         if twinned && self.direct {
