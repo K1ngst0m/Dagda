@@ -2,14 +2,50 @@
 //! 32-bit lane is one RGBA texel, in display order within a block.
 use std::arch::x86_64::*;
 
+// Each RGB byte holds both endpoint values for one channel. Expand
+// both halves at once, retaining the texture pack's wrapping convention
+// independently of the clamped GPU path.
+const fn endpoints(citra: bool) -> [[u64; 256]; 2] {
+    let mut table = [[0; 256]; 2];
+    let mut i = 0;
+    while i < 256 {
+        let word = i as u64;
+        table[0][i] = (word >> 4) * 17 | ((word & 15) * 17) << 32;
+        let first = (word >> 3) as i32;
+        let delta = ((i as i32) << 29) >> 29;
+        let sum = first + delta;
+        let second = if citra {
+            sum as u8 as i32
+        } else if sum < 0 {
+            0
+        } else if sum > 31 {
+            31
+        } else {
+            sum
+        };
+        let expand = ((second << 3 | second >> 2) & 255) as u64;
+        table[1][i] = (first << 3 | first >> 2) as u64 | expand << 32;
+        i += 1;
+    }
+    table
+}
+
+static CLAMP: [[u64; 256]; 2] = endpoints(false);
+static WRAP: [[u64; 256]; 2] = endpoints(true);
+
 #[target_feature(enable = "avx2")]
 unsafe fn decode<const CITRA: bool>(word: u64, alpha: u64) -> [[u8; 16]; 4] {
+    let endpoint = &(if CITRA { &WRAP } else { &CLAMP })[((word >> 33) & 1) as usize];
+    let channel = |shift: u32| endpoint[((word >> shift) & 255) as usize];
+    let bases = channel(56) | channel(48) << 8 | channel(40) << 16;
     let half = |second: bool| {
-        let base = super::etc1_base::<CITRA>(word, second);
         let [a, b] = super::ETC1_MODIFIERS[((word >> if second { 34 } else { 37 }) & 7) as usize];
         let positive = _mm_setr_epi32(a * 0x10101, b * 0x10101, 0, 0);
-        let color = _mm_set1_epi32(i32::from_le_bytes([base[0], base[1], base[2], 0]));
-        _mm_subs_epu8(_mm_adds_epu8(color, positive), _mm_slli_si128::<8>(positive))
+        let color = _mm_set1_epi32((bases >> if second { 32 } else { 0 }) as i32);
+        _mm_subs_epu8(
+            _mm_adds_epu8(color, positive),
+            _mm_slli_si128::<8>(positive),
+        )
     };
     let palette = _mm256_set_m128i(half(true), half(false));
     let (lo, hi) = (alpha as i32, (alpha >> 32) as i32);
@@ -40,7 +76,12 @@ unsafe fn decode<const CITRA: bool>(word: u64, alpha: u64) -> [[u8; 16]; 4] {
 }
 
 #[target_feature(enable = "avx2")]
-pub(super) unsafe fn untile<const CITRA: bool>(src: &[u8], out: &mut [u8], (w, h): (usize, usize), alpha: bool) {
+pub(super) unsafe fn untile<const CITRA: bool>(
+    src: &[u8],
+    out: &mut [u8],
+    (w, h): (usize, usize),
+    alpha: bool,
+) {
     let n = if alpha { 16 } else { 8 };
     let word = |bytes: &[u8]| u64::from_le_bytes(bytes.try_into().unwrap());
     for (ty, band) in src.chunks_exact(w / 8 * n * 4).enumerate() {
@@ -54,6 +95,28 @@ pub(super) unsafe fn untile<const CITRA: bool>(src: &[u8], out: &mut [u8], (w, h
                 let y = if CITRA { h - 1 - top - i } else { top + i };
                 let start = (y * w + x) * 4;
                 out[start..start + 16].copy_from_slice(&row);
+            }
+        }
+    }
+}
+
+#[test]
+fn endpoints_match_the_scalar_palette_for_each_encoded_byte() {
+    for mode in 0..2 {
+        for value in 0..=255 {
+            let bytes = value as u64 * 0x010101;
+            let word = (bytes << 40) | ((mode as u64) << 33);
+            for (table, citra) in [(&CLAMP, false), (&WRAP, true)] {
+                let pair = table[mode][value];
+                for second in [false, true] {
+                    let scalar = if citra {
+                        super::etc1_base::<true>(word, second)
+                    } else {
+                        super::etc1_base::<false>(word, second)
+                    };
+                    let channel = (pair >> if second { 32 } else { 0 }) as u8;
+                    assert_eq!(scalar, [channel; 3]);
+                }
             }
         }
     }

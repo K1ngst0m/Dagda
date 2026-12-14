@@ -25,9 +25,65 @@ fn span(pattern: &[u8]) -> [u8; SPAN] {
     span
 }
 
+// A framebuffer clear commonly repeats the same 16- or 32-bit value
+// across several MB. Compare with a broadcast register rather than
+// streaming a second, identical source array from L1.
+#[cfg(target_arch = "x86_64")]
+mod avx {
+    use std::arch::x86_64::*;
+
+    pub(super) fn word(pattern: &[u8]) -> Option<u32> {
+        match pattern {
+            &[a, b] => Some(u32::from_le_bytes([a, b, a, b])),
+            &[a, b, c, d] => Some(u32::from_le_bytes([a, b, c, d])),
+            _ => None,
+        }
+    }
+
+    #[target_feature(enable = "avx2")]
+    pub(super) unsafe fn scan<const FILL: bool>(base: *const u8, len: usize, word: u32) -> bool {
+        let value = _mm256_set1_epi32(word as i32);
+        let mut offset = 0;
+        // Each group starts on a pattern boundary. The caller guarantees
+        // len readable bytes and exclusive write access for FILL.
+        unsafe {
+            while offset + 128 <= len {
+                let p = base.add(offset).cast::<__m256i>();
+                let a = _mm256_xor_si256(_mm256_loadu_si256(p), value);
+                let b = _mm256_xor_si256(_mm256_loadu_si256(p.add(1)), value);
+                let c = _mm256_xor_si256(_mm256_loadu_si256(p.add(2)), value);
+                let d = _mm256_xor_si256(_mm256_loadu_si256(p.add(3)), value);
+                let diff = _mm256_or_si256(_mm256_or_si256(a, b), _mm256_or_si256(c, d));
+                if _mm256_testz_si256(diff, diff) == 0 {
+                    if !FILL { return false; }
+                    for lane in 0..4 {
+                        _mm256_storeu_si256(p.add(lane).cast_mut(), value);
+                    }
+                }
+                offset += 128;
+            }
+            let pattern = word.to_le_bytes();
+            for i in offset..len {
+                if FILL {
+                    base.add(i).cast_mut().write(pattern[i & 3]);
+                } else if base.add(i).read() != pattern[i & 3] {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+}
+
 /// do bytes hold the pattern over and over, from its first byte
 #[cfg(any(test, feature = "vulkan"))]
 pub(crate) fn holds(bytes: &[u8], pattern: &[u8]) -> bool {
+    #[cfg(target_arch = "x86_64")]
+    if bytes.len() >= 256 && is_x86_feature_detected!("avx2") {
+        if let Some(word) = avx::word(pattern) {
+            return unsafe { avx::scan::<false>(bytes.as_ptr(), bytes.len(), word) };
+        }
+    }
     let span = span(pattern);
     bytes.chunks(SPAN).all(|chunk| *chunk == span[..chunk.len()])
 }
@@ -35,6 +91,13 @@ pub(crate) fn holds(bytes: &[u8], pattern: &[u8]) -> bool {
 /// writes the pattern over bytes the way holds reads it, where they don't hold it already
 /// titles clear the same buffers to the same values frame after frame, and reading memory costs less than writing it
 pub(crate) fn fill(bytes: &mut [u8], pattern: &[u8]) {
+    #[cfg(target_arch = "x86_64")]
+    if bytes.len() >= 256 && is_x86_feature_detected!("avx2") {
+        if let Some(word) = avx::word(pattern) {
+            unsafe { avx::scan::<true>(bytes.as_mut_ptr(), bytes.len(), word) };
+            return;
+        }
+    }
     let span = span(pattern);
     for chunk in bytes.chunks_mut(SPAN) {
         let span = &span[..chunk.len()];
@@ -56,7 +119,7 @@ mod tests {
     /// a byte changed anywhere (in a group, in the tail or at either end of either) gets seen, and filling leaves the pattern everywhere
     #[test]
     fn a_byte_off_the_pattern_anywhere_is_seen_and_filled() {
-        let lengths = [0, 1, 47, 48, 49, 48 * GROUP - 1, 48 * GROUP, 48 * GROUP + 1, 48 * GROUP * 3 + 29];
+        let lengths = [0, 1, 47, 48, 49, 255, 256, 257, 383, 384, 385, 48 * GROUP - 1, 48 * GROUP, 48 * GROUP + 1, 48 * GROUP * 3 + 29];
         for pattern in [&[0x00, 0x24, 0x24, 0x24][..], &[0x11, 0x22, 0x33], &[0xAB, 0xCD], &[0, 0, 0, 0]] {
             for len in lengths {
                 let expected = repeated(pattern, len);

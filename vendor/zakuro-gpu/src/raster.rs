@@ -1715,12 +1715,14 @@ impl TextureCache {
             }
         }
         let count: usize = texture_levels(format, width, height, levels).map(|l| (l.width * l.height) as usize).sum();
-        let mut texels = vec![[0; 4]; count];
+        // Decode into the shared allocation used by both samplers and
+        // the upload queue. Converting a Vec to an Arc copied every mip.
+        // SAFETY: zero is a valid value for all four u8 channels.
+        let mut texels = unsafe { Arc::<[[u8; 4]]>::new_zeroed_slice(count).assume_init() };
+        let dst = Arc::get_mut(&mut texels).expect("fresh allocation");
         for level in texture_levels(format, width, height, levels) {
-            decode_level(format, level, data, None, &mut texels);
+            decode_level(format, level, data, None, dst);
         }
-        let texels: Arc<[[u8; 4]]> = texels.into();
-        let count = texels.len();
         if self.texels + count > CACHED_TEXELS {
             self.entries.clear();
             self.texels = 0;
