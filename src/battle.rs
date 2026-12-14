@@ -707,7 +707,11 @@ impl Battle {
             // The joint grid begins at command + 0x3db4. The skill
             // immediately following it belongs to the current route.
             let grid = words::<0x68>(m, ptr.checked_add(0x3db4)?)?;
-            joint_skill(&grid, command)
+            let id = joint_skill(&grid, command)?;
+            // The ordinary pending MP array is empty while targeting
+            // a joint attack. Both views use the joint skill record.
+            let cost = crate::inventory::skill_cost(m, -1, id)?.max(0) as u32;
+            Some((skill_name(m, id), crate::inventory::skill_icon(m, id), cost))
         };
         match mode {
             1 => {
@@ -726,11 +730,11 @@ impl Battle {
                 }
             }
             8 if command == Some(Command::Flynn) => {
-                if let Some(id) = joint() {
-                    b.rows.push(skill_name(m, id));
-                    b.icons.push(crate::inventory::skill_icon(m, id));
-                    b.cost = crate::inventory::skill_cost(m, -1, id)?.max(0) as u32;
-                    b.costs.push(b.cost);
+                if let Some((name, icon, cost)) = joint() {
+                    b.rows.push(name);
+                    b.icons.push(icon);
+                    b.cost = cost;
+                    b.costs.push(cost);
                 }
             }
             8 => {
@@ -847,10 +851,10 @@ impl Battle {
         // Group and self confirmations have no cursor. It retains the
         // selected command and pending cost just like an enemy target.
         if matches!(mode, 19 | 35 | 36) && command == Some(Command::Flynn) {
-            if let Some(id) = joint() {
-                b.skill = Some(skill_name(m, id));
-                b.skill_icon = crate::inventory::skill_icon(m, id);
-                b.cost = pending_cost().unwrap_or(0);
+            if let Some((name, icon, cost)) = joint() {
+                b.skill = Some(name);
+                b.skill_icon = icon;
+                b.cost = cost;
             }
         } else if matches!(mode, 19 | 35 | 36) && command_row == 0 {
             if let (Some(user), Some((rows, ids, gun))) = (slots[actor], skills()) {
