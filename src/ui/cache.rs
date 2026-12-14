@@ -9,6 +9,7 @@ use tiny_skia::IntRect;
 pub(super) enum Layer {
     TitleStrip,
     Panel,
+    ListPanel([i32; 4]),
     Row,
     Party,
     KeyBack(bool),
@@ -56,7 +57,11 @@ impl Ui {
             || integral
                 && matches!(
                     layer,
-                    Layer::Panel | Layer::Row | Layer::Party | Layer::KeyBack(_)
+                    Layer::Panel
+                        | Layer::ListPanel(_)
+                        | Layer::Row
+                        | Layer::Party
+                        | Layer::KeyBack(_)
                 );
         let fringe = i32::from(!integral);
         let l = ((x as f32 * sx).floor() as i32 - fringe).max(0);
@@ -120,7 +125,22 @@ impl Ui {
         let rect = IntRect::from_ltrb(l, t, r, b).unwrap();
         let before = (!opaque).then(|| self.canvas.clone_rect(rect).unwrap());
         self.cache.drawing = true;
+        // Opaque rows cover the centre on every use of this tile. Keep its
+        // flat base but don't scale artwork beneath them. Fractional edges
+        // still need the original background for antialiasing.
+        if integral {
+            if let Layer::ListPanel([x, y, w, h]) = layer {
+                let (sx, sy) = (sx as usize, sy as usize);
+                self.cache.scaled.covered = Some([
+                    x.max(0) as usize * sx,
+                    y.max(0) as usize * sy,
+                    (x + w).max(0) as usize * sx,
+                    (y + h).max(0) as usize * sy,
+                ]);
+            }
+        }
         draw(self);
+        self.cache.scaled.covered = None;
         self.cache.drawing = false;
         let after = self.canvas.clone_rect(rect).unwrap();
         self.cache.tiles.insert(

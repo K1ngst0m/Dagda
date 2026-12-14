@@ -51,11 +51,15 @@ impl Ui {
         self.rect(x + w - n, y + n, n, h - 2 * n, color);
     }
     pub(super) fn backplate(&mut self, x: i32, y: i32, w: i32, h: i32) {
+        self.list_panel([x, y, w, h], None);
+    }
+    pub(super) fn list_panel(&mut self, [x, y, w, h]: [i32; 4], covered: Option<[i32; 4]>) {
         self.shade(x - 3, y - 3, w + 6, 3, 0, 228);
         self.shade(x - 3, y + h, w + 6, 4, 0, 228);
         self.shade(x - 3, y, 3, h, 0, 228);
         self.shade(x + w, y, 3, h, 0, 228);
-        self.cached(Layer::Panel, [x, y, w, h], |ui| ui.paint_panel(x, y, w, h));
+        let layer = covered.map_or(Layer::Panel, Layer::ListPanel);
+        self.cached(layer, [x, y, w, h], |ui| ui.paint_panel(x, y, w, h));
     }
     fn paint_panel(&mut self, x: i32, y: i32, w: i32, h: i32) {
         self.rect(x, y, w, h, 0x111318);

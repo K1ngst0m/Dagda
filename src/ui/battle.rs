@@ -430,7 +430,9 @@ impl Ui {
         let start = b.skill_start as usize;
         let count = b.rows.len().min(6);
         let height = count as i32 * h;
-        self.panel(x - 5, t - 5, w + 34, height + 10);
+        // Only claim the rows the current list can actually draw.
+        let covered = (count > 0 && start + count <= b.rows.len()).then_some([x, t, w, height]);
+        self.list_panel([x - 5, t - 5, w + 34, height + 10], covered);
         self.scroll_rail(x + w + 3, t, height, start, count, b.rows.len());
         // Draw the enlarged selected strip last, on top of its neighbours.
         let selected = b.row as usize;

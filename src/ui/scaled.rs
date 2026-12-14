@@ -9,6 +9,7 @@ use std::collections::HashMap;
 pub(super) struct Scaled {
     images: HashMap<(Layer, [i32; 4]), Vec<[f32; 4]>>,
     bytes: usize,
+    pub(super) covered: Option<[usize; 4]>,
 }
 
 const UNIT: f32 = 1. / 255.;
@@ -301,6 +302,31 @@ impl Scaled {
                     rows(tile, width, area, |(j, row)| unsafe {
                         sample_pairs::<true>(colors, pitch, &cols, ys(j), &mut [], row, alpha)
                     });
+                } else if let Some([l, t, r, b]) = self.covered {
+                    // Keep taps in their original coordinates. Clipping the
+                    // source instead would change rounding along the border.
+                    let l = l.clamp(left, right) - left;
+                    let r = r.clamp(left, right) - left;
+                    rows(output, stride, area, |(j, row)| {
+                        let pixels = &mut row[left..right];
+                        let mut paint = |span: std::ops::Range<usize>| unsafe {
+                            sample_pairs::<false>(
+                                colors,
+                                pitch,
+                                &cols[span.clone()],
+                                ys(j),
+                                &mut pixels[span],
+                                &mut [],
+                                alpha,
+                            )
+                        };
+                        if (t..b).contains(&(top + j)) && l < r {
+                            paint(0..l);
+                            paint(r..width);
+                        } else {
+                            paint(0..width);
+                        }
+                    });
                 } else if area >= 8192
                     && width >= pitch * 2
                     && colors.len() <= (area / 4).min(131072)
@@ -382,6 +408,36 @@ impl Scaled {
             });
         }
         true
+    }
+}
+
+#[test]
+fn covered_panel_matches_every_exposed_pixel() {
+    let mut src = Pixmap::new(93, 37).unwrap();
+    for (i, p) in src.data_mut().as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let a = (i * 41) as u8;
+        *p = [a / 4, a, a / 3, a];
+    }
+    for (rect, hole) in [
+        ([310, 104, 451, 188], [315, 109, 732, 287]),
+        ([-10, 702, 821, 77], [0, 707, 722, 790]),
+        ([1140, -31, 205, 81], [1145, 0, 1316, 45]),
+    ] {
+        let mut dst = Pixmap::new(3840, 2160).unwrap();
+        dst.fill(tiny_skia::Color::from_rgba8(7, 23, 101, 191));
+        let mut full = dst.clone();
+        let mut scaled = Scaled::default();
+        assert!(scaled.paint(&mut full, &src, None, rect, 0.85, None));
+        let covered = hole.map(|v| v * 3usize);
+        scaled.covered = Some(covered);
+        assert!(scaled.paint(&mut dst, &src, None, rect, 0.85, None));
+        let [l, t, r, b] = covered;
+        for image in [&mut full, &mut dst] {
+            for row in image.pixels_mut().chunks_exact_mut(3840).take(b).skip(t) {
+                row[l..r.min(3840)].fill(tiny_skia::PremultipliedColorU8::TRANSPARENT);
+            }
+        }
+        assert!(dst.data() == full.data(), "{rect:?}");
     }
 }
 
