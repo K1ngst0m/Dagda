@@ -828,6 +828,11 @@ impl Gpu {
         let _ = twins;
     }
 
+    /// A title may supply better predictions than the previous session.
+    pub fn prewarming_pack(&self) -> Option<&std::sync::Arc<pack::Pack>> {
+        self.resources.textures.pack.as_ref().filter(|p| p.prewarming())
+    }
+
     /// Give a decoded texture a bounded head start before its first draw.
     pub fn stage_replacements(&mut self) {
         #[cfg(feature = "vulkan")]

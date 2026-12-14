@@ -301,6 +301,83 @@ pub fn anticipate(data: &Path, pack: &mut Pack, scale: u32) {
     });
 }
 
+// Portraits depend on the save and the current lineup. Compute their
+// replacement keys from the mounted RomFS, once per portrait and pack.
+#[derive(Default)]
+pub(crate) struct PartyPreview {
+    pack: Weak<Pack>,
+    hashes: BTreeMap<u16, Option<u64>>,
+    requested: [Option<u16>; 4],
+}
+
+impl PartyPreview {
+    pub fn update(&mut self, system: &zakuro_core::System) {
+        let Some(pack) = system.gpu.prewarming_pack() else {
+            return;
+        };
+        let Some(title) = system.title.as_ref() else {
+            return;
+        };
+        let mem = &system.memory;
+        let Some(root) = mem
+            .plain_read32(0x57f69c)
+            .filter(|&v| (0x100000..0x40000000).contains(&v))
+        else {
+            return;
+        };
+        let Some(slots) = crate::game::words::<4>(mem, root + 0x1d14 + 24) else {
+            return;
+        };
+        if !(1..=24).contains(&slots[3]) {
+            return;
+        }
+        if !std::ptr::eq(self.pack.as_ptr(), Arc::as_ptr(pack)) {
+            *self = Self {
+                pack: Arc::downgrade(pack),
+                ..Self::default()
+            };
+        }
+        let mut party = [Some(0), None, None, None];
+        for (out, &slot) in party[1..].iter_mut().zip(&slots[..3]) {
+            let Some(unit) = crate::battle::unit_address(mem, root, i16::from(slot)) else {
+                continue;
+            };
+            let Some(id) = mem
+                .plain_read32(unit + 0x60)
+                .map(|v| (v >> 16) as u16)
+                .filter(|&v| v != 0)
+            else {
+                continue;
+            };
+            *out = crate::battle::demon_model(mem, id).and_then(|model| model.checked_add(1));
+        }
+        if self.requested == party {
+            return;
+        }
+        // Spread RomFS reads over successive refreshes. PNG decode and
+        // upload staging use the same workers as the startup predictions.
+        let mut ids = Vec::new();
+        let mut read = false;
+        let mut complete = true;
+        for member in party.into_iter().flatten() {
+            if !self.hashes.contains_key(&member) {
+                if read {
+                    complete = false;
+                    continue;
+                }
+                read = true;
+                let hash = crate::ui::assets::portrait_hash(title, member, pack);
+                self.hashes.insert(member, hash);
+            }
+            ids.extend(self.hashes[&member]);
+        }
+        if complete {
+            self.requested = party;
+        }
+        pack.prioritize(&ids);
+    }
+}
+
 #[derive(Default)]
 pub struct Live {
     directory: Option<String>,

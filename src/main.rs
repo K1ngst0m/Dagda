@@ -485,6 +485,7 @@ fn play(
         }
     }
     let mut preparing_title = true;
+    let mut party_preview = mods::textures::PartyPreview::default();
     let mut trace = options
         .trace
         .then(|| fs::File::create(options.data.join("state.jsonl")).map(std::io::BufWriter::new))
@@ -941,6 +942,9 @@ fn play(
                 let (pixels, w, h) = system.read_screen_scaled(screen);
                 save_ppm(&capture.join(format!("{name}-{frame}.ppm")), &pixels, w, h)?;
             }
+        }
+        if matches!(observer.view.page, game::Page::Field | game::Page::Camp) {
+            party_preview.update(&system);
         }
         system.gpu.stage_replacements();
         if let (Some(file), Some(first), Some(guest), Some(state), Some(overlay), Some(output)) = (

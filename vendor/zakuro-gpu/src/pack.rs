@@ -191,9 +191,42 @@ impl Pack {
             return;
         }
         let jobs = ids.iter().take(512).filter_map(|k| self.materials.get(k)).map(Arc::downgrade).collect();
-        let plan = Arc::new(Mutex::new(Plan { jobs, kept, ready: Default::default(), running: false, remaining: 0 }));
+        let plan = Arc::new(Mutex::new(Plan { jobs, kept, ..Default::default() }));
         self.history = Some(History { plan: plan.clone(), seen: Mutex::default(), save: Box::new(save) });
         Plan::resume(&plan, 128 << 20);
+    }
+
+    pub(crate) fn prewarming(&self) -> bool {
+        self.history.is_some()
+    }
+
+    /// Match source pixels for a speculative request. Only an actual draw
+    /// belongs in the usage history or the decoded count.
+    pub fn predict(&self, data: &[u8], format: TextureFormat, width: u32, height: u32) -> Option<u64> {
+        self.lookup(data, format, width, height, &mut Vec::new(), &[]).map(|m| m.hash)
+    }
+
+    /// Replace the scene hints, keeping the same memory window as startup.
+    /// The worker may discard unconsumed predictions, never GPU textures.
+    pub fn prioritize(&self, ids: &[u64]) {
+        let Some(history) = &self.history else { return };
+        let mut plan = history.plan.lock().unwrap_or_else(|e| e.into_inner());
+        let mut priority = Vec::new();
+        for id in ids.iter().take(16) {
+            if let Some(m) = self.materials.get(id).filter(|m| !m.decoded.load(Ordering::Relaxed)) {
+                let weak = Arc::downgrade(m);
+                if !priority.iter().any(|other| weak.ptr_eq(other)) {
+                    priority.push(weak);
+                }
+            }
+        }
+        let previous = std::mem::replace(&mut plan.priority, priority.clone());
+        plan.jobs.retain(|job| !previous.iter().chain(&priority).any(|p| p.ptr_eq(job)));
+        for job in priority.into_iter().rev() {
+            plan.jobs.push_front(job);
+        }
+        drop(plan);
+        Plan::resume(&history.plan, 0);
     }
 
     #[cfg(feature = "vulkan")]
@@ -221,21 +254,27 @@ impl Pack {
         self.find_decoded(data, format, width, height, rows, &[])
     }
 
-    pub(crate) fn find_decoded(
+    fn lookup(
         &self, data: &[u8], format: TextureFormat, width: u32, height: u32, rows: &mut Vec<u8>, texels: &[[u8; 4]],
-    ) -> Option<Arc<Material>> {
+    ) -> Option<&Arc<Material>> {
         let other = match self.hashing {
             Hashing::Bytes => Hashing::Rows,
             Hashing::Rows => Hashing::Bytes,
         };
-        let material = [self.hashing, other].into_iter().find_map(|hashing| {
+        [self.hashing, other].into_iter().find_map(|hashing| {
             let id = if hashing == Hashing::Rows && reuse_rows(data, format, width, height, texels, rows) {
                 cityhasher::hash(rows.as_slice())
             } else {
                 hash(hashing, data, format, width, height, rows)?
             };
             self.materials.get(&id)
-        })?;
+        })
+    }
+
+    pub(crate) fn find_decoded(
+        &self, data: &[u8], format: TextureFormat, width: u32, height: u32, rows: &mut Vec<u8>, texels: &[[u8; 4]],
+    ) -> Option<Arc<Material>> {
+        let material = self.lookup(data, format, width, height, rows, texels)?;
         if let Some(history) = &self.history {
             let mut seen = history.seen.lock().unwrap_or_else(|e| e.into_inner());
             if seen.1.len() < 512 && seen.0.insert(material.hash) {
@@ -248,7 +287,10 @@ impl Pack {
 
 // Refill a bounded lookahead window as each image reaches VRAM. Never
 // block a worker on capacity, nor keep an unmounted pack alive.
+#[derive(Default)]
 struct Plan {
+    priority: Vec<std::sync::Weak<Material>>,
+    ahead: Vec<std::sync::Weak<Material>>,
     ready: std::collections::VecDeque<std::sync::Weak<Picture>>,
     jobs: std::collections::VecDeque<std::sync::Weak<Material>>,
     kept: u32,
@@ -275,6 +317,35 @@ impl Plan {
         }
     }
 
+    // Only the worker evicts speculative images. Release the queue lock
+    // before touching a material: dropping its reservation wakes the queue.
+    fn reserve(plan: &Arc<Mutex<Self>>, job: &std::sync::Weak<Material>, bytes: usize) -> bool {
+        loop {
+            let mut q = plan.lock().unwrap_or_else(|e| e.into_inner());
+            if bytes <= q.remaining {
+                q.remaining -= bytes;
+                return true;
+            }
+            let evict = q.priority.iter().any(|p| p.ptr_eq(job)).then(|| {
+                q.ahead.iter().rposition(|m| !q.priority.iter().any(|p| p.ptr_eq(m)))
+            }).flatten();
+            let Some(index) = evict else {
+                q.jobs.push_front(job.clone());
+                q.running = false;
+                return false;
+            };
+            let old = q.ahead.remove(index);
+            drop(q);
+            if let Some(m) = old.upgrade() {
+                let mut state = m.state.lock().unwrap_or_else(|e| e.into_inner());
+                if matches!(*state, State::Ahead { .. }) && !m.decoded.load(Ordering::Relaxed) {
+                    *state = State::OnDisk;
+                    plan.lock().unwrap_or_else(|e| e.into_inner()).jobs.push_back(old);
+                }
+            }
+        }
+    }
+
     fn run(plan: Arc<Mutex<Self>>) {
         loop {
             let (job, kept) = {
@@ -290,14 +361,11 @@ impl Plan {
                 continue;
             }
             let Some(bytes) = material.estimate(kept) else { continue };
-            {
-                let mut q = plan.lock().unwrap_or_else(|e| e.into_inner());
-                if bytes > q.remaining {
-                    q.jobs.push_front(job);
-                    q.running = false;
-                    return;
-                }
-                q.remaining -= bytes;
+            if material.state.lock().is_ok_and(|s| matches!(*s, State::Ahead { .. })) {
+                continue;
+            }
+            if !Self::reserve(&plan, &job, bytes) {
+                return;
             }
             let ticket = Reservation(plan.clone(), bytes);
             // Lock one material only. A racing draw either wins and loads
@@ -307,7 +375,10 @@ impl Plan {
                 if let Ok(image) = read_png(&material.path, material.flipped, kept) {
                     if image.texels.capacity() <= bytes {
                         let image = Arc::new(image);
-                        plan.lock().unwrap_or_else(|e| e.into_inner()).ready.push_back(Arc::downgrade(&image));
+                        let mut q = plan.lock().unwrap_or_else(|e| e.into_inner());
+                        q.ahead.retain(|m| m.strong_count() > 0 && !m.ptr_eq(&job));
+                        q.ahead.push(job);
+                        q.ready.push_back(Arc::downgrade(&image));
                         *state = State::Ahead { image, kept, _reservation: ticket };
                     }
                 }
@@ -1168,6 +1239,57 @@ mod tests {
     }
 
     #[test]
+    fn scene_requests_displace_only_unused_predictions_and_do_not_record_draws() {
+        let dir = std::env::temp_dir().join(format!("zakuro-pack-scene-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = [91; 256];
+        let id = texture_id(&src);
+        for (key, rgba) in [(0xaa, [20, 0, 0, 255]), (id, [70, 30, 10, 255])] {
+            write_png(&dir.join(format!("tex1_8x8_{key:016X}_0.png")), 8, 8, &rgba.repeat(64));
+        }
+        let mut pack = Pack::open_with(&dir, &Rules { exclude: vec![], prewarm: true }).unwrap();
+        pack.anticipate(&[], 8, |_| {});
+        let history = pack.history.as_ref().unwrap();
+        let old = &pack.materials[&0xaa];
+        let budget = old.estimate(8).unwrap();
+        let plan = history.plan.clone();
+        let start = || {
+            let mut q = plan.lock().unwrap();
+            q.running = true; // run the worker synchronously
+        };
+        start();
+        {
+            let mut q = plan.lock().unwrap();
+            q.remaining = budget;
+            q.jobs.push_back(Arc::downgrade(old));
+        }
+        Plan::run(plan.clone());
+        assert!(matches!(*old.state.lock().unwrap(), State::Ahead { .. }));
+        assert_eq!(pack.predict(&src, TextureFormat::Rgba8, 8, 8), Some(id));
+        start();
+        pack.prioritize(&[id, id, 0xbb]);
+        Plan::run(plan.clone());
+        assert!(matches!(*old.state.lock().unwrap(), State::OnDisk));
+        let active = &pack.materials[&id];
+        assert!(matches!(*active.state.lock().unwrap(), State::Ahead { .. }));
+        assert_eq!(pack.counts(), (2, 0));
+        assert!(history.seen.lock().unwrap().1.is_empty());
+        let draw = pack.find(&src, TextureFormat::Rgba8, 8, 8, &mut Vec::new()).unwrap();
+        assert_eq!(draw.picture(8).unwrap().texels[..4], [70, 30, 10, 255]);
+        start();
+        pack.prioritize(&[0xaa]);
+        Plan::run(plan.clone());
+        assert!(matches!(*active.state.lock().unwrap(), State::Ahead { .. }));
+        start();
+        draw.release();
+        Plan::run(plan.clone());
+        assert!(matches!(*old.state.lock().unwrap(), State::Ahead { .. }));
+        assert_eq!(history.seen.lock().unwrap().1, [id]);
+        assert_eq!(pack.counts(), (2, 1));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn preload_respects_budget_decoding_counts_and_scale() {
         let dir = std::env::temp_dir().join(format!("zakuro-pack-ahead-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -1178,7 +1300,7 @@ mod tests {
         let m = &pack.materials[&0xaa];
         let budget = m.estimate(8).unwrap();
         let plan = Arc::new(Mutex::new(Plan {
-            ready: Default::default(), jobs: [Arc::downgrade(m)].into(), kept: 8, remaining: budget - 1, running: true,
+            jobs: [Arc::downgrade(m)].into(), kept: 8, remaining: budget - 1, running: true, ..Default::default()
         }));
         Plan::run(plan.clone());
         assert!(matches!(*m.state.lock().unwrap(), State::OnDisk));

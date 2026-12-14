@@ -31,7 +31,7 @@ fn stex(d: &[u8]) -> Option<Pixmap> {
     }
     decode(d)
 }
-fn decode(d: &[u8]) -> Option<Pixmap> {
+fn texture(d: &[u8]) -> Option<(TextureFormat, u32, u32, &[u8])> {
     if d.len() < 128 || &d[..4] != b"STEX" {
         return None;
     }
@@ -51,9 +51,31 @@ fn decode(d: &[u8]) -> Option<Pixmap> {
         _ => return None,
     };
     let pixels = d.get(word(d, 32) as usize..)?;
-    if pixels.len() < (w * h * fmt.bits_per_pixel() / 8) as usize {
-        return None;
-    }
+    let len = (w * h * fmt.bits_per_pixel() / 8) as usize;
+    Some((fmt, w, h, pixels.get(..len)?))
+}
+
+fn portrait_source(title: &Title, id: u16) -> Option<Vec<u8>> {
+    let key = match id {
+        0 => "pc001".to_owned(),
+        _ => format!("en{:03}", id - 1),
+    };
+    read(title, &format!("tex/stex/stbustup/st_bu_{key}.cmp"))
+}
+
+pub(crate) fn portrait_hash(title: &Title, id: u16, pack: &zakuro_gpu::pack::Pack) -> Option<u64> {
+    let file = portrait_source(title, id)?;
+    let raw = if file.first() == Some(&17) {
+        decompress(&file)?
+    } else {
+        file
+    };
+    let (fmt, w, h, pixels) = texture(&raw)?;
+    pack.predict(pixels, fmt, w, h)
+}
+
+fn decode(d: &[u8]) -> Option<Pixmap> {
+    let (fmt, w, h, pixels) = texture(d)?;
     let mut out = Pixmap::new(w, h)?;
     for y in 0..h {
         for x in 0..w {
@@ -173,12 +195,7 @@ impl Art {
         if self.portraits.len() >= 64 {
             self.portraits.clear();
         }
-        let key = if id == 0 {
-            "pc001".to_owned()
-        } else {
-            format!("en{:03}", id - 1)
-        };
-        let pic = read(t, &format!("tex/stex/stbustup/st_bu_{key}.cmp"))
+        let pic = portrait_source(t, id)
             .and_then(|d| stex(&d))
             .and_then(|img| {
                 let (mut x, mut y, mut right, mut bottom) = (img.width(), img.height(), 0, 0);
