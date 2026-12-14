@@ -760,6 +760,10 @@ impl Gpu {
         let pack = pack.filter(|_| self.resources.hardware.is_some());
         #[cfg(not(feature = "vulkan"))]
         let pack = pack.filter(|_| false);
+        #[cfg(feature = "vulkan")]
+        if let Some(hardware) = self.resources.hardware.as_mut() {
+            hardware.clear_staging();
+        }
         let drawn = pack.is_some();
         self.resources.textures.set_pack(pack);
         drawn
@@ -822,6 +826,14 @@ impl Gpu {
         }
         #[cfg(not(feature = "vulkan"))]
         let _ = twins;
+    }
+
+    /// Give a decoded texture a bounded head start before its first draw.
+    pub fn stage_replacements(&mut self) {
+        #[cfg(feature = "vulkan")]
+        if let (Some(hardware), Some(pack)) = (&mut self.resources.hardware, &self.resources.textures.pack) {
+            hardware.stage_replacements(pack);
+        }
     }
 
     /// the title's frame is done, its draws are the ones the next frame's match, plus how they matched the frame b4's

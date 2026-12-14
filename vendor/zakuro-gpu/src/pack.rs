@@ -52,6 +52,7 @@ pub struct Pack {
 // Only texture IDs cross a session boundary. Reopening the current pack
 // still applies the user's category selection and any updated PNG files.
 struct History {
+    plan: Arc<Mutex<Plan>>,
     seen: Mutex<(HashSet<u64>, Vec<u64>)>,
     save: Box<dyn Fn(&[u64]) + Send + Sync>,
 }
@@ -189,10 +190,23 @@ impl Pack {
         if !self.materials.values().any(|m| m.prewarm) {
             return;
         }
-        self.history = Some(History { seen: Mutex::default(), save: Box::new(save) });
         let jobs = ids.iter().take(512).filter_map(|k| self.materials.get(k)).map(Arc::downgrade).collect();
-        let plan = Arc::new(Mutex::new(Plan { jobs, kept, running: false, remaining: 0 }));
+        let plan = Arc::new(Mutex::new(Plan { jobs, kept, ready: Default::default(), running: false, remaining: 0 }));
+        self.history = Some(History { plan: plan.clone(), seen: Mutex::default(), save: Box::new(save) });
         Plan::resume(&plan, 128 << 20);
+    }
+
+    #[cfg(feature = "vulkan")]
+    pub(crate) fn next_upload(&self) -> Option<Arc<Picture>> {
+        // Never wait for a PNG or mark it as drawn. Weak references keep
+        // the decoder's byte limit valid after consumption or a pack change.
+        let mut plan = self.history.as_ref()?.plan.try_lock().ok()?;
+        while let Some(item) = plan.ready.pop_front() {
+            if let Some(pic) = item.upgrade() {
+                return Some(pic);
+            }
+        }
+        None
     }
 
     /// Distinct indexed keys and successful first decodes during this run.
@@ -222,6 +236,7 @@ impl Pack {
 // Refill a bounded lookahead window as each image reaches VRAM. Never
 // block a worker on capacity, nor keep an unmounted pack alive.
 struct Plan {
+    ready: std::collections::VecDeque<std::sync::Weak<Picture>>,
     jobs: std::collections::VecDeque<std::sync::Weak<Material>>,
     kept: u32,
     running: bool,
@@ -278,7 +293,9 @@ impl Plan {
             if matches!(*state, State::OnDisk) && !material.decoded.load(Ordering::Relaxed) {
                 if let Ok(image) = read_png(&material.path, material.flipped, kept) {
                     if image.texels.capacity() <= bytes {
-                        *state = State::Ahead { image: Arc::new(image), kept, _reservation: ticket };
+                        let image = Arc::new(image);
+                        plan.lock().unwrap_or_else(|e| e.into_inner()).ready.push_back(Arc::downgrade(&image));
+                        *state = State::Ahead { image, kept, _reservation: ticket };
                     }
                 }
             }
@@ -1068,7 +1085,7 @@ mod tests {
         let m = &pack.materials[&0xaa];
         let budget = m.estimate(8).unwrap();
         let plan = Arc::new(Mutex::new(Plan {
-            jobs: [Arc::downgrade(m)].into(), kept: 8, remaining: budget - 1, running: true,
+            ready: Default::default(), jobs: [Arc::downgrade(m)].into(), kept: 8, remaining: budget - 1, running: true,
         }));
         Plan::run(plan.clone());
         assert!(matches!(*m.state.lock().unwrap(), State::OnDisk));
@@ -1078,10 +1095,14 @@ mod tests {
         assert_eq!(plan.lock().unwrap().remaining, 0);
         assert!(matches!(*m.state.lock().unwrap(), State::Ahead { .. }));
         assert_eq!(pack.counts(), (1, 0));
+        let ready = plan.lock().unwrap().ready.pop_front().unwrap();
         let picture = m.picture(8).unwrap();
+        assert!(Arc::ptr_eq(&ready.upgrade().unwrap(), &picture));
         assert_eq!(&picture.texels[..256], pixels);
         assert_eq!(pack.counts(), (1, 1));
         m.release();
+        drop(picture);
+        assert!(ready.upgrade().is_none());
         assert_eq!(plan.lock().unwrap().remaining, budget);
         assert_eq!(m.picture(4).unwrap().width, 4);
         std::fs::remove_dir_all(dir).unwrap();

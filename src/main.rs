@@ -932,6 +932,7 @@ fn play(
                 save_ppm(&capture.join(format!("{name}-{frame}.ppm")), &pixels, w, h)?;
             }
         }
+        system.gpu.stage_replacements();
         if let (Some(file), Some(first), Some(guest), Some(state), Some(overlay), Some(output)) = (
             &mut timings,
             begin,

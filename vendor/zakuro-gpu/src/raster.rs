@@ -1577,7 +1577,7 @@ pub struct TextureCache {
     written: Vec<(u32, u32, usize)>,
     writes: usize,
     /// the texture pack whose pictures replace textures, and where a texture is laid out to hash it like Citra did
-    pack: Option<Arc<crate::pack::Pack>>,
+    pub(super) pack: Option<Arc<crate::pack::Pack>>,
     rows: Vec<u8>,
     layers: std::collections::HashMap<u64, u8>,
 }

@@ -20,6 +20,7 @@ use std::thread;
 
 use ash::vk;
 mod display;
+mod staging;
 
 use super::{BoundTexture, DepthMap, DrawnTexture, Pass, Screen, Wrap, TEXTURE_UNIT_BASES};
 use crate::blend::LogicOp;
@@ -394,6 +395,84 @@ struct Buffer {
     mapped: *mut u8,
     /// the host's view needs invalidating b4 it reads what the GPU wrote
     incoherent: bool,
+}
+
+struct Allocator<'a> {
+    device: &'a ash::Device,
+    memory_types: &'a vk::PhysicalDeviceMemoryProperties,
+}
+
+impl Allocator<'_> {
+    /// a host visible buffer, mapped for as long as it lives, one the host reads back from is cached since reading uncached memory is slow
+    fn buffer(&self, size: u64, usage: vk::BufferUsageFlags, readback: bool) -> Result<Buffer, String> {
+        // safe bc it's plain object creation on our device
+        unsafe {
+            let buffer = self
+                .device
+                .create_buffer(
+                    &vk::BufferCreateInfo::default().size(size).usage(usage).sharing_mode(vk::SharingMode::EXCLUSIVE),
+                    None,
+                )
+                .map_err(vk_error("create a buffer"))?;
+            let requirements = self.device.get_buffer_memory_requirements(buffer);
+            let visible = vk::MemoryPropertyFlags::HOST_VISIBLE;
+            let allocated = if readback {
+                self.allocate(requirements, visible | vk::MemoryPropertyFlags::HOST_CACHED)
+                    .or_else(|_| self.allocate(requirements, visible | vk::MemoryPropertyFlags::HOST_COHERENT))
+            } else if usage.contains(vk::BufferUsageFlags::STORAGE_BUFFER) {
+                // Repeatedly sampled UI uploads benefit from a host-visible VRAM heap.
+                let flags = visible | vk::MemoryPropertyFlags::HOST_COHERENT;
+                self.allocate(requirements, flags | vk::MemoryPropertyFlags::DEVICE_LOCAL)
+                    .or_else(|_| self.allocate(requirements, flags))
+            } else {
+                self.allocate(requirements, visible | vk::MemoryPropertyFlags::HOST_COHERENT)
+            };
+            // what was made goes again when a later step fails
+            let (memory, flags) = match allocated {
+                Ok(allocated) => allocated,
+                Err(error) => {
+                    self.device.destroy_buffer(buffer, None);
+                    return Err(error);
+                }
+            };
+            let mapped = self.device.bind_buffer_memory(buffer, memory, 0).map_err(vk_error("bind buffer memory")).and_then(|()| {
+                self.device.map_memory(memory, 0, vk::WHOLE_SIZE, vk::MemoryMapFlags::empty()).map_err(vk_error("map memory"))
+            });
+            let mapped = match mapped {
+                Ok(mapped) => mapped as *mut u8,
+                Err(error) => {
+                    self.device.destroy_buffer(buffer, None);
+                    self.device.free_memory(memory, None);
+                    return Err(error);
+                }
+            };
+            let incoherent = !flags.contains(vk::MemoryPropertyFlags::HOST_COHERENT);
+            Ok(Buffer { buffer, memory, size, mapped, incoherent })
+        }
+    }
+
+    /// memory with at least flags, and the flags it really has
+    fn allocate(
+        &self,
+        requirements: vk::MemoryRequirements,
+        flags: vk::MemoryPropertyFlags,
+    ) -> Result<(vk::DeviceMemory, vk::MemoryPropertyFlags), String> {
+        let types = &self.memory_types.memory_types[..self.memory_types.memory_type_count as usize];
+        let index = types
+            .iter()
+            .enumerate()
+            .position(|(i, t)| requirements.memory_type_bits & (1 << i) != 0 && t.property_flags.contains(flags))
+            .ok_or("no memory type fits")?;
+        // safe bc it's an allocation of a type the device reported
+        let memory = unsafe {
+            self.device.allocate_memory(
+                &vk::MemoryAllocateInfo::default().allocation_size(requirements.size).memory_type_index(index as u32),
+                None,
+            )
+        }
+        .map_err(vk_error("allocate memory"))?;
+        Ok((memory, types[index].property_flags))
+    }
 }
 
 struct Image {
@@ -1602,6 +1681,8 @@ pub struct Hardware {
     replacing: (std::time::Duration, u64),
     /// the buffers they were uploaded from, by batch, freed once it's done
     staged: Vec<(u64, Buffer)>,
+    preparing: Vec<staging::Pending>,
+    uploader: Option<staging::Worker>,
     /// pictures asked for and not uploaded yet, by hash, w/ the batch they were last asked for in
     waiting: HashMap<u64, (Arc<Material>, u64)>,
     /// the batch pictures are read and uploaded again from, after the GPU
@@ -1902,6 +1983,8 @@ impl Hardware {
                 replaced_most: (properties.limits.max_memory_allocation_count / 2).min(4096) as usize,
                 replacing: (std::time::Duration::ZERO, 0),
                 staged: Vec::new(),
+                preparing: Vec::new(),
+                uploader: None,
                 waiting: HashMap::new(),
                 replacing_from: 0,
                 max_image_size: properties.limits.max_image_dimension2_d,
@@ -1996,75 +2079,12 @@ impl Hardware {
         self.scale
     }
 
-    /// a host visible buffer, mapped for as long as it lives, one the host reads back from is cached since reading uncached memory is slow
-    fn buffer(&self, size: u64, usage: vk::BufferUsageFlags, readback: bool) -> Result<Buffer, String> {
-        // safe bc it's plain object creation on our device
-        unsafe {
-            let buffer = self
-                .device
-                .create_buffer(
-                    &vk::BufferCreateInfo::default().size(size).usage(usage).sharing_mode(vk::SharingMode::EXCLUSIVE),
-                    None,
-                )
-                .map_err(vk_error("create a buffer"))?;
-            let requirements = self.device.get_buffer_memory_requirements(buffer);
-            let visible = vk::MemoryPropertyFlags::HOST_VISIBLE;
-            let allocated = if readback {
-                self.allocate(requirements, visible | vk::MemoryPropertyFlags::HOST_CACHED)
-                    .or_else(|_| self.allocate(requirements, visible | vk::MemoryPropertyFlags::HOST_COHERENT))
-            } else if usage.contains(vk::BufferUsageFlags::STORAGE_BUFFER) {
-                // Repeatedly sampled UI uploads benefit from a host-visible VRAM heap.
-                let flags = visible | vk::MemoryPropertyFlags::HOST_COHERENT;
-                self.allocate(requirements, flags | vk::MemoryPropertyFlags::DEVICE_LOCAL)
-                    .or_else(|_| self.allocate(requirements, flags))
-            } else {
-                self.allocate(requirements, visible | vk::MemoryPropertyFlags::HOST_COHERENT)
-            };
-            // what was made goes again when a later step fails
-            let (memory, flags) = match allocated {
-                Ok(allocated) => allocated,
-                Err(error) => {
-                    self.device.destroy_buffer(buffer, None);
-                    return Err(error);
-                }
-            };
-            let mapped = self.device.bind_buffer_memory(buffer, memory, 0).map_err(vk_error("bind buffer memory")).and_then(|()| {
-                self.device.map_memory(memory, 0, vk::WHOLE_SIZE, vk::MemoryMapFlags::empty()).map_err(vk_error("map memory"))
-            });
-            let mapped = match mapped {
-                Ok(mapped) => mapped as *mut u8,
-                Err(error) => {
-                    self.device.destroy_buffer(buffer, None);
-                    self.device.free_memory(memory, None);
-                    return Err(error);
-                }
-            };
-            let incoherent = !flags.contains(vk::MemoryPropertyFlags::HOST_COHERENT);
-            Ok(Buffer { buffer, memory, size, mapped, incoherent })
-        }
+    fn allocator(&self) -> Allocator<'_> {
+        Allocator { device: &self.device, memory_types: &self.memory_types }
     }
 
-    /// memory with at least flags, and the flags it really has
-    fn allocate(
-        &self,
-        requirements: vk::MemoryRequirements,
-        flags: vk::MemoryPropertyFlags,
-    ) -> Result<(vk::DeviceMemory, vk::MemoryPropertyFlags), String> {
-        let types = &self.memory_types.memory_types[..self.memory_types.memory_type_count as usize];
-        let index = types
-            .iter()
-            .enumerate()
-            .position(|(i, t)| requirements.memory_type_bits & (1 << i) != 0 && t.property_flags.contains(flags))
-            .ok_or("no memory type fits")?;
-        // safe bc it's an allocation of a type the device reported
-        let memory = unsafe {
-            self.device.allocate_memory(
-                &vk::MemoryAllocateInfo::default().allocation_size(requirements.size).memory_type_index(index as u32),
-                None,
-            )
-        }
-        .map_err(vk_error("allocate memory"))?;
-        Ok((memory, types[index].property_flags))
+    fn buffer(&self, size: u64, usage: vk::BufferUsageFlags, readback: bool) -> Result<Buffer, String> {
+        self.allocator().buffer(size, usage, readback)
     }
 
     /// an image in device memory, put in the general layout by the batch being recorded, it never leaves it
@@ -2103,7 +2123,7 @@ impl Hardware {
                 .map_err(vk_error("create an image"))?;
             let requirements = self.device.get_image_memory_requirements(image);
             // what was made goes again when a later step fails
-            let memory = match self.allocate(requirements, vk::MemoryPropertyFlags::DEVICE_LOCAL) {
+            let memory = match self.allocator().allocate(requirements, vk::MemoryPropertyFlags::DEVICE_LOCAL) {
                 Ok((memory, _)) => memory,
                 Err(error) => {
                     self.device.destroy_image(image, None);
@@ -3006,12 +3026,14 @@ impl Hardware {
 
     /// uploads a picture and its smaller sizes, thru the ring when there's room,
     /// otherwise thru a buffer of its own, since one can be bigger than the ring
-    fn upload_picture(&mut self, picture: &crate::pack::Picture) -> Result<Image, String> {
+    fn upload_picture(&mut self, picture: &Arc<crate::pack::Picture>) -> Result<Image, String> {
         let (width, height) = (picture.width, picture.height);
         self.mark(Work::Upload, false);
         self.end_rendering();
         let size = picture.texels.len() as u64;
-        let (source, start, staging) = if size <= RING_PICTURE && self.used + size <= RING_FLUSH {
+        let (source, start, staging) = if let Some(buffer) = self.take_staged(picture) {
+            (buffer.buffer, 0, Some(buffer))
+        } else if size <= RING_PICTURE && self.used + size <= RING_FLUSH {
             let offset = self.stage(size, 16)?;
             self.ring(offset, size).copy_from_slice(&picture.texels);
             (self.ring.buffer, offset, None)
@@ -5440,7 +5462,7 @@ impl Hardware {
                 .create_buffer(&vk::BufferCreateInfo::default().size(size).usage(usage).sharing_mode(vk::SharingMode::EXCLUSIVE), None)
                 .map_err(vk_error("create a buffer"))?;
             let requirements = self.device.get_buffer_memory_requirements(buffer);
-            let (memory, _) = self.allocate(requirements, vk::MemoryPropertyFlags::DEVICE_LOCAL)?;
+            let (memory, _) = self.allocator().allocate(requirements, vk::MemoryPropertyFlags::DEVICE_LOCAL)?;
             self.device.bind_buffer_memory(buffer, memory, 0).map_err(vk_error("bind buffer memory"))?;
             self.samples = Some(Local { buffer, memory, size });
             Ok(buffer)
@@ -5912,6 +5934,7 @@ impl Drop for Hardware {
             for replaced in self.replaced.values() {
                 self.destroy_image(&replaced.image);
             }
+            self.clear_staging();
             for (_, buffer) in &self.staged {
                 self.destroy_buffer(buffer);
             }
