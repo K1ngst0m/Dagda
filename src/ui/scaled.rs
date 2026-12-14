@@ -35,6 +35,58 @@ fn over(out: &mut [u8; 4], s: [f32; 4], alpha: f32) {
     }
 }
 
+#[inline]
+fn blend(out: &mut [[u8; 4]], image: &[[f32; 4]], alpha: f32) {
+    #[cfg(target_arch = "x86_64")]
+    if std::is_x86_feature_detected!("avx2") {
+        // SAFETY: checked above. No extra alignment or padding is required.
+        return unsafe { blend_pairs(out, image, alpha) };
+    }
+    for (out, &s) in out.iter_mut().zip(image) {
+        over(out, s, alpha);
+    }
+}
+
+// Preserve the scalar order of operations through the final nearest-even
+// conversion. In particular, do not fuse the two products into an FMA.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn blend_pairs(out: &mut [[u8; 4]], image: &[[f32; 4]], alpha: f32) {
+    use std::arch::x86_64::*;
+    let (pairs, tail) = out.as_chunks_mut::<2>();
+    let (src, rest) = image.as_chunks::<2>();
+    let scale = _mm256_set1_ps(alpha);
+    for (pixels, layer) in pairs.iter_mut().zip(src) {
+        // Each load consumes exactly the current pair, 8 floats and 8 bytes.
+        // Transparent pixels are premultiplied, so the same math is identity.
+        unsafe {
+            let s = _mm256_mul_ps(_mm256_loadu_ps(layer.as_ptr().cast()), scale);
+            let inv = _mm256_sub_ps(_mm256_set1_ps(1.), _mm256_permute_ps::<255>(s));
+            let dst = _mm256_cvtepi32_ps(_mm256_cvtepu8_epi32(_mm_loadl_epi64(
+                pixels.as_ptr().cast(),
+            )));
+            let v = _mm256_add_ps(
+                _mm256_mul_ps(_mm256_mul_ps(dst, _mm256_set1_ps(UNIT)), inv),
+                s,
+            );
+            let words = _mm256_castps_si256(_mm256_add_ps(
+                _mm256_mul_ps(v, _mm256_set1_ps(255.)),
+                _mm256_set1_ps(12_582_912.),
+            ));
+            let bytes =
+                _mm256_shuffle_epi8(words, _mm256_set1_epi64x(0xffff_ffff_0c08_0400u64 as i64));
+            let pair = _mm_unpacklo_epi32(
+                _mm256_castsi256_si128(bytes),
+                _mm256_extracti128_si256::<1>(bytes),
+            );
+            _mm_storel_epi64(pixels.as_mut_ptr().cast(), pair);
+        }
+    }
+    if let ([dst], [src]) = (tail, rest) {
+        over(dst, *src, alpha);
+    }
+}
+
 fn rows<T: Send>(
     data: &mut [T],
     stride: usize,
@@ -61,6 +113,7 @@ impl Scaled {
         layer: Option<Layer>,
         dest: [i32; 4],
         alpha: f32,
+        clip: Option<[usize; 4]>,
     ) -> bool {
         let [x, y, w, h] = dest;
         if w <= 0 || h <= 0 || !(0.0..=1.0).contains(&alpha) {
@@ -152,14 +205,15 @@ impl Scaled {
             self.bytes += bytes;
         }
         let image = &self.images[&key];
-        rows(pixels, stride, area, |(j, row)| {
-            for (out, &s) in row[left..left + width]
-                .iter_mut()
-                .zip(&image[j * width..][..width])
-            {
-                over(out, s, alpha);
-            }
-        });
+        let [x0, y0, x1, y1] = clip.unwrap_or([left, top, right, bottom]);
+        let (l, t, r, b) = (x0.max(left), y0.max(top), x1.min(right), y1.min(bottom));
+        if l < r && t < b {
+            let visible = &mut pixels[(t - top) * stride..(b - top) * stride];
+            rows(visible, stride, (r - l) * (b - t), |(j, row)| {
+                let start = (j + t - top) * width + l - left;
+                blend(&mut row[l..r], &image[start..][..r - l], alpha);
+            });
+        }
         true
     }
 }
@@ -188,7 +242,7 @@ fn pulse_matches_bilinear_on_translucent_and_opaque_pixels() {
                 Some(Layer::Portrait(1, 53, 0))
             };
             Ui::blit(&mut reference, src.as_ref(), rect, alpha);
-            assert!(cache.paint(&mut dst, &src, layer, rect, alpha));
+            assert!(cache.paint(&mut dst, &src, layer, rect, alpha, None));
             assert_eq!(
                 dst.data()
                     .iter()
@@ -198,6 +252,32 @@ fn pulse_matches_bilinear_on_translucent_and_opaque_pixels() {
                 0,
                 "{height} {rect:?} {alpha}"
             );
+        }
+    }
+}
+
+#[test]
+fn blend_matches_single_pixel_math_at_each_pulse_phase() {
+    for width in [1, 2, 3, 7, 32, 513] {
+        let image: Vec<_> = (0..width)
+            .map(|i| {
+                let a = ((i * 31) % 256) as f32 * UNIT;
+                [a * 0.2, a * 0.95, a * 0.8, a]
+            })
+            .collect();
+        let mut dst: Vec<_> = (0..width)
+            .map(|i| [i as u8, (i * 17) as u8, 8, 255])
+            .collect();
+        let mut reference = dst.clone();
+        for phase in 0..48 {
+            let p = 0.5 + 0.5 * (phase as f32 * std::f32::consts::TAU / 48.).cos();
+            for opacity in [0.70 + 0.30 * p, 0.74 + 0.25 * p, 0.65 + 0.31 * p, 1.] {
+                blend(&mut dst, &image, opacity);
+                for (out, &s) in reference.iter_mut().zip(&image) {
+                    over(out, s, opacity);
+                }
+                assert_eq!(dst, reference);
+            }
         }
     }
 }

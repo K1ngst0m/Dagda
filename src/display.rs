@@ -88,7 +88,9 @@ pub fn render<'a>(
     let layout = crate::ui::layout::Layout::new(size, aspect, ui.edges);
     let (opacity, dy) = ui.presentation();
     let (cw, ch) = (ui.canvas.width(), ui.canvas.height());
+    let damage = ui.damage();
     let params = zakuro_gpu::DisplayParams {
+        damage: damage.as_deref(),
         target,
         size: [size.0, size.1],
         canvas: if ui.active { [cw, ch] } else { [0, 0] },

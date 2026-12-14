@@ -118,7 +118,14 @@ impl Ui {
         rotation: Option<(f32, i32, i32)>,
     ) {
         if party_glow(key, crop) && rotation.is_none() {
+            self.damage.track(&mut self.canvas, dest, false);
+            if !self.damage.intersects(dest) {
+                return;
+            }
             return self.paint_sprite(key, crop, dest, tint, alpha, None);
+        }
+        if rotation.is_none() && !self.damage.intersects(dest) {
+            return;
         }
         if rotation.is_none() && dest[2] * dest[3] >= 256 {
             if let Some((&name, _)) = self.art.sheets.get_key_value(key) {
@@ -206,11 +213,12 @@ impl Ui {
             );
         } else {
             let pulse = party_glow(key, crop).then_some(Layer::Sprite("party", crop, tint, 0));
+            let clip = self.damage.clip(&self.canvas);
             if w * h >= 256
                 && self
                     .cache
                     .scaled
-                    .paint(&mut self.canvas, &piece, pulse, dest, alpha)
+                    .paint(&mut self.canvas, &piece, pulse, dest, alpha, clip)
             {
                 return;
             }
@@ -302,19 +310,21 @@ impl Ui {
             };
             Self::tint(&mut crop, tint);
             let dest = [x, y, sz, sz];
+            let clip = ui.damage.clip(&ui.canvas);
             if !ui.cache.scaled.paint(
                 &mut ui.canvas,
                 &crop,
                 Some(Layer::Portrait(id, percent, tint)),
                 dest,
                 1.,
+                clip,
             ) {
                 Self::blit(&mut ui.canvas, crop.as_ref(), dest, 1.);
             }
         });
     }
     pub(super) fn shade(&mut self, x: i32, y: i32, w: i32, h: i32, rgb: u32, a: u8) {
-        if a == 0 {
+        if a == 0 || !self.damage.intersects([x, y, w, h]) {
             return;
         }
         if a == 255 {

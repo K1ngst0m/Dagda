@@ -1029,7 +1029,7 @@ impl Desktop {
     pub fn present<'a>(
         &mut self,
         creator: &'a TextureCreator<WindowContext>,
-        surface: &mut Option<Texture<'a>>,
+        surface: &mut Option<presenter::FrameTexture<'a>>,
         overlay: &mut Option<Texture<'a>>,
         ui: &crate::ui::Ui,
         composited: bool,
@@ -1040,17 +1040,16 @@ impl Desktop {
     ) -> Result<()> {
         if !rgba.is_empty() {
             if surface.as_ref().is_none_or(|t| {
-                let q = t.query();
+                let q = t.texture.query();
                 q.width != w || q.height != h
             }) {
                 let mut picture = creator.create_texture_streaming(PixelFormat::RGBA32, w, h)?;
                 picture.set_scale_mode(sdl3::render::ScaleMode::Linear);
-                *surface = Some(picture);
+                *surface = Some(presenter::FrameTexture::new(picture, self.shared.clone()));
             }
-            surface
-                .as_mut()
-                .unwrap()
-                .update(None, rgba, w as usize * 4)?;
+            let image = surface.as_mut().unwrap();
+            image.finish();
+            image.texture.update(None, rgba, w as usize * 4)?;
         }
         self.canvas.set_draw_color(Color::RGB(5, 9, 11));
         self.canvas.clear();
@@ -1058,7 +1057,7 @@ impl Desktop {
         self.overlay_aspect = if self.menu.open { 16. / 9. } else { aspect };
         self.overlay_edges = ui.edges;
         let layout = crate::ui::layout::Layout::new(out, self.overlay_aspect, ui.edges);
-        if let Some(t) = surface.as_ref() {
+        if let Some(t) = surface.as_ref().map(|frame| &frame.texture) {
             let size = t.query();
             let main = viewport(out, aspect);
             let crop = self.playback.movie.then(|| {
@@ -1069,10 +1068,11 @@ impl Desktop {
         }
         if ui.active && !composited {
             let (cw, ch) = (ui.canvas.width(), ui.canvas.height());
-            if overlay.as_ref().is_none_or(|tex| {
+            let replace = overlay.as_ref().is_none_or(|tex| {
                 let q = tex.query();
                 q.width != cw || q.height != ch
-            }) {
+            });
+            if replace {
                 self.overlay_revision = ui.generation.wrapping_sub(1);
                 let layer = creator.create_texture_streaming(PixelFormat::RGBA32, cw, ch)?;
                 // tiny-skia stores premultiplied RGBA. SDL's ordinary Blend would darken translucent edges twice.
@@ -1089,7 +1089,19 @@ impl Desktop {
             }
             let layer = overlay.as_mut().unwrap();
             if self.overlay_revision != ui.generation {
-                layer.update(None, ui.canvas.data(), cw as usize * 4)?;
+                let pitch = cw as usize * 4;
+                if let Some(regions) = ui
+                    .damage()
+                    .filter(|_| !replace && self.overlay_revision.wrapping_add(1) == ui.generation)
+                {
+                    for [l, t, r, b] in regions {
+                        let rect = sdl3::rect::Rect::new(l as i32, t as i32, r - l, b - t);
+                        let start = t as usize * pitch + l as usize * 4;
+                        layer.update(rect, &ui.canvas.data()[start..], pitch)?;
+                    }
+                } else {
+                    layer.update(None, ui.canvas.data(), pitch)?;
+                }
                 self.overlay_revision = ui.generation;
             }
             let (alpha, dy) = ui.presentation();

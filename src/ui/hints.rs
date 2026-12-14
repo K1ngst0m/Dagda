@@ -158,6 +158,8 @@ impl Ui {
                 self.shade(x + 3, y + 5, width - 6, 37, 0x216890, 145);
             }
             if key == Pad::A {
+                self.damage
+                    .track(&mut self.canvas, [x + 7, y + 41, width - 17, 2], false);
                 self.shade(
                     x + 7,
                     y + 41,

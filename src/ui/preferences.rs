@@ -6,6 +6,7 @@ impl Ui {
         if self.key.as_ref() == Some(&key) {
             return;
         }
+        self.damage = Default::default();
         self.edges = false;
         self.active = true;
         self.key = Some(key);

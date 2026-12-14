@@ -10,6 +10,9 @@ impl Ui {
     // strips are reusable. Cursor animation, hints and save data stay live.
     // Resizing the drawable invalidates Plates, including fractional edges.
     pub(super) fn slot_background(&mut self, t: i32, h: i32) {
+        if self.damage.replaying() {
+            return;
+        }
         if let Some((header, footer)) = &self.plates.slot_bands {
             let dst = self.canvas.data_mut();
             let start = dst.len() - footer.len();

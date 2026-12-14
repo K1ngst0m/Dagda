@@ -78,27 +78,65 @@ pub fn open(window: Window) -> crate::Result<(WindowCanvas, Arc<SharedDevice>)> 
     }
 }
 
+/// A queued copy can outlive display_top. Drain it on texture replacement
+/// or a CPU upload, including early returns and renderer shutdown.
+pub struct FrameTexture<'a> {
+    pub(super) texture: Texture<'a>,
+    pending: std::cell::Cell<bool>,
+    device: Option<Arc<SharedDevice>>,
+}
+
+impl<'a> FrameTexture<'a> {
+    pub(super) fn new(texture: Texture<'a>, device: Option<Arc<SharedDevice>>) -> Self {
+        Self {
+            texture,
+            device,
+            pending: std::cell::Cell::new(false),
+        }
+    }
+    pub(super) fn finish(&mut self) {
+        if self.pending.get() {
+            if let Some(device) = &self.device {
+                // SAFETY: SDL rendering and submission both run on this thread.
+                unsafe { device.finish_presentation() };
+            }
+            self.pending.set(false);
+        }
+    }
+}
+impl Drop for FrameTexture<'_> {
+    fn drop(&mut self) {
+        self.finish();
+    }
+}
+
 impl super::Desktop {
     pub(crate) fn target<'a>(
         &'a self,
-        surface: Option<&'a Texture<'_>>,
+        surface: Option<&'a FrameTexture<'_>>,
         size: (u32, u32),
     ) -> Option<PresentImage<'a>> {
-        let device = self.shared.as_deref()?;
         let surface = surface?;
-        let query = surface.query();
+        let device = surface.device.as_deref()?;
+        if !std::ptr::eq(device, self.shared.as_deref()?) {
+            return None;
+        }
+        let query = surface.texture.query();
         if (query.width, query.height) != size {
             return None;
         }
         // SAFETY: present() creates streaming RGBA32 textures, initializes
         // them by a normal SDL upload and samples them on this very queue.
         // The first frame after any resize uses that same initialization.
-        // The borrow ends after display_top has completed its fenced copy.
+        // FrameTexture drains the queue before the image can be destroyed.
         unsafe {
-            let props = SDL_GetTextureProperties(surface.raw());
+            let props = SDL_GetTextureProperties(surface.texture.raw());
             let image =
                 SDL_GetNumberProperty(props, SDL_PROP_TEXTURE_VULKAN_TEXTURE_NUMBER, 0) as u64;
-            (image != 0).then(|| PresentImage::borrow(device, image, [size.0, size.1]))
+            (image != 0).then(|| {
+                surface.pending.set(true);
+                PresentImage::queued(device, image, [size.0, size.1])
+            })
         }
     }
 }

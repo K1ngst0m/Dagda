@@ -163,6 +163,8 @@ pub struct DisplayParams<'a> {
     pub pixels: &'a [u8],
     /// Increment whenever the premultiplied overlay changes.
     pub revision: u64,
+    /// Changed pixels since revision - 1, in half-open [left, top, right, bottom] coordinates.
+    pub damage: Option<&'a [[u32; 4]]>,
     pub offset: [f32; 2],
     pub gap: f32,
     pub opacity: f32,
@@ -477,18 +479,13 @@ impl Gpu {
                 Err(error) => log::error!("the GPU could not transfer a buffer, {error}"),
             }
         }
-        // four bytes a pixel covers every format either side uses
-        self.sync_memory(memory, input_base, input_width * input_height * 4);
-        self.sync_memory(memory, output_base, output_width * output_height * 4);
+        // Sync only the actual transfer footprints. A 16-bit colour buffer
+        // may sit immediately before an unrelated high-resolution depth image.
+        self.sync_memory(memory, input_base, input_width * input_height * input_bpp as u32);
+        self.sync_memory(memory, output_base, output_width * output_height * output_bpp as u32);
         if copy_width == 0 || copy_height == 0 {
             return;
         }
-
-        let mut input = vec![0u8; (input_width * input_height) as usize * input_bpp];
-        memory.read(input_base, &mut input);
-        let mut output = vec![0u8; (output_width * output_height) as usize * output_bpp];
-        // keep whatever was already there outside the copied rectangle
-        memory.read(output_base, &mut output);
 
         // halving a tiled RGBA8 or RGB565 buffer into another (titles do it to a frame every frame for their effects) goes a tile at a time
         let whole_tiles = [copy_width, copy_height, input_width, output_width].iter().all(|n| n % 8 == 0);
@@ -502,15 +499,36 @@ impl Gpu {
             && copy_width * 2 <= input_width
             && copy_height * 2 <= input_height
         {
-            if input_format == ColorFormat::Rgb565 {
-                halve_565(&input, input_width, &mut output, output_width, (copy_width, copy_height));
+            let mut output = vec![0u8; (output_width * output_height) as usize * output_bpp];
+            if copy_width != output_width || copy_height != output_height {
+                memory.read(output_base, &mut output);
+            }
+            let in_bytes = (input_width * input_height) as usize * input_bpp;
+            let mut storage;
+            let input = if let Some(span) = memory.slice(input_base, in_bytes) {
+                span
             } else {
-                halve_tiles(&input, input_width, &mut output, output_width, (copy_width, copy_height));
+                storage = vec![0u8; in_bytes];
+                memory.read(input_base, &mut storage);
+                &storage
+            };
+            // Finish reading the input before writing any output, even for
+            // in-place mip generation.
+            if input_format == ColorFormat::Rgb565 {
+                halve_565(input, input_width, &mut output, output_width, (copy_width, copy_height));
+            } else {
+                halve_tiles(input, input_width, &mut output, output_width, (copy_width, copy_height));
             }
             memory.write(output_base, &output);
             self.transfers += 1;
             return;
         }
+
+        let mut input = vec![0u8; (input_width * input_height) as usize * input_bpp];
+        memory.read(input_base, &mut input);
+        let mut output = vec![0u8; (output_width * output_height) as usize * output_bpp];
+        // keep whatever was already there outside the copied rectangle
+        memory.read(output_base, &mut output);
 
         let trace_pixels = std::env::var("ZAKURO_TRACE_PIXELS").is_ok();
         let mut distinct = std::collections::HashSet::new();

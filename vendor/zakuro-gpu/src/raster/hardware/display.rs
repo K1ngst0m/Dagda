@@ -9,6 +9,7 @@ pub(super) struct Display {
     pub(super) output: Option<Buffer>,
     pub(super) ui: Option<Buffer>,
     uploaded: Option<(u64, [u32; 2])>,
+    reader: Option<u64>,
 }
 
 impl Hardware {
@@ -147,6 +148,15 @@ impl Hardware {
         if target.is_none() {
             self.reserve_output(bytes)?;
         }
+        // A queued display reads the coherent overlay until its own fence
+        // signals. The host is free to simulate and paint the next frame in
+        // the meantime. Reusing the same bytes needs no host wait.
+        if self.display.uploaded != Some((params.revision, params.canvas)) {
+            if let Some(reader) = self.display.reader {
+                self.wait_for(reader)?;
+                self.display.reader = None;
+            }
+        }
         if self.display.ui.as_ref().is_none_or(|b| b.size < ui_bytes) {
             let next = self.buffer(ui_bytes, vk::BufferUsageFlags::STORAGE_BUFFER, false)?;
             if let Some(old) = self.display.ui.replace(next) {
@@ -180,7 +190,21 @@ impl Hardware {
         unsafe {
             let revision = (params.revision, params.canvas);
             if self.display.uploaded != Some(revision) {
-                std::ptr::copy_nonoverlapping(params.pixels.as_ptr(), ui.mapped, params.pixels.len());
+                let previous = (params.revision.wrapping_sub(1), params.canvas);
+                let patches = params.damage.filter(|rects| {
+                    self.display.uploaded == Some(previous)
+                        && rects.iter().all(|&[l, t, r, b]| l < r && t < b && r <= cw && b <= ch)
+                });
+                if let Some(patches) = patches {
+                    for &[l, t, r, b] in patches {
+                        for row in t..b {
+                            let start = ((row * cw + l) * 4) as usize;
+                            std::ptr::copy_nonoverlapping(params.pixels.as_ptr().add(start), ui.mapped.add(start), ((r-l)*4) as usize);
+                        }
+                    }
+                } else {
+                    std::ptr::copy_nonoverlapping(params.pixels.as_ptr(), ui.mapped, params.pixels.len());
+                }
                 self.display.uploaded = Some(revision);
             }
             self.unfenced = true;
@@ -233,8 +257,16 @@ impl Hardware {
                 self.device.cmd_pipeline_barrier2(self.commands, &vk::DependencyInfo::default().memory_barriers(&host));
             }
         }
+        let reader = self.batch;
         self.submit()?;
+        if target.is_some_and(|t| t.queued) {
+            // The transfer-to-sampler barrier above also orders the draw in
+            // SDL's following submission. No round trip through the CPU.
+            self.display.reader = Some(reader);
+            return Ok(Some(&[]));
+        }
         self.wait()?;
+        self.display.reader = None;
         if target.is_some() {
             return Ok(Some(&[]));
         }

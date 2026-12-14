@@ -33,6 +33,9 @@ pub(super) struct Cache {
 
 impl Ui {
     pub(super) fn cached(&mut self, layer: Layer, dest: [i32; 4], draw: impl FnOnce(&mut Self)) {
+        if !self.cache.drawing && !self.damage.intersects(dest) {
+            return;
+        }
         let [x, y, w, h] = dest;
         if self.cache.drawing
             || w < 4
@@ -87,6 +90,9 @@ impl Ui {
         if bytes > LIMIT / 4 {
             return draw(self);
         }
+        if self.damage.replaying() {
+            return draw(self);
+        }
         if self.cache.bytes + bytes > LIMIT {
             // Don't let an animated sprite evict the fixed panels under it.
             // Retain the working set of the current and preceding draw.
@@ -125,7 +131,7 @@ impl Ui {
 // pen and device scale to preserve hinting and accumulated advance errors.
 #[derive(Default)]
 pub(super) struct Glyphs {
-    masks: HashMap<(char, bool, [u32; 4]), Vec<(u32, f32)>>,
+    masks: HashMap<(char, bool, [u32; 4]), ([u32; 4], Vec<(u32, f32)>)>,
     bytes: usize,
 }
 
@@ -133,6 +139,7 @@ impl Glyphs {
     pub(super) fn paint(
         &mut self,
         canvas: &mut Pixmap,
+        damage: &damage::Damage,
         font: &FontArc,
         glyph: ab_glyph::Glyph,
         c: char,
@@ -154,8 +161,9 @@ impl Glyphs {
             self.masks.clear();
             self.bytes = 0;
         }
-        let mask = self.masks.entry(key).or_insert_with(|| {
+        let (bounds, mask) = self.masks.entry(key).or_insert_with(|| {
             let mut mask = Vec::new();
+            let mut bounds = [canvas.width(), canvas.height(), 0, 0];
             if let Some(outline) = font.outline_glyph(glyph) {
                 let b = outline.px_bounds();
                 outline.draw(|i, j, coverage| {
@@ -164,13 +172,20 @@ impl Glyphs {
                         (b.min.y as i32 + j as i32) as u32,
                     );
                     if coverage != 0. && x < canvas.width() && y < canvas.height() {
+                        bounds[0] = bounds[0].min(x);
+                        bounds[1] = bounds[1].min(y);
+                        bounds[2] = bounds[2].max(x + 1);
+                        bounds[3] = bounds[3].max(y + 1);
                         mask.push((y * canvas.width() + x, coverage));
                     }
                 });
             }
             self.bytes += mask.capacity() * std::mem::size_of::<(u32, f32)>();
-            mask
+            (bounds, mask)
         });
+        if !damage.hits(canvas, *bounds) {
+            return;
+        }
         let [_, r, g, b] = col.to_be_bytes();
         let rgba = [r, g, b, 255];
         let pixels = canvas.data_mut().as_chunks_mut::<4>().0;

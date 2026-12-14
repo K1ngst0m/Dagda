@@ -5,6 +5,7 @@ pub(crate) mod assets;
 mod battle;
 mod cache;
 use cache::Layer;
+mod damage;
 mod database;
 mod field;
 mod fusion;
@@ -115,6 +116,7 @@ pub struct Ui {
     fonts: [FontArc; 2],
     plates: metal::Plates,
     cache: cache::Cache,
+    damage: damage::Damage,
     art: assets::Art,
     hints: hints::Hints,
     camera: field::Camera,
@@ -173,6 +175,7 @@ impl Ui {
             fallback,
             strings: crate::i18n::Catalog::new(locale, strings),
             key: None,
+            damage: Default::default(),
             motion: Default::default(),
             generation: 0,
             active: false,
@@ -190,6 +193,7 @@ impl Ui {
         }
         if let Some(canvas) = Pixmap::new(w, h) {
             self.canvas = canvas;
+            self.damage = Default::default();
             self.plates = Default::default();
             self.cache = Default::default();
             self.invalidate();
@@ -207,6 +211,9 @@ impl Ui {
         Transform::from_scale(sx, sy)
     }
     fn rect(&mut self, x: i32, y: i32, w: i32, h: i32, col: u32) {
+        if !self.damage.intersects([x, y, w, h]) {
+            return;
+        }
         let (sx, sy) = self.density();
         if sx.fract() == 0. && sy.fract() == 0. {
             let width = self.canvas.width() as usize;
@@ -296,6 +303,7 @@ impl Ui {
             let id = scale.glyph_id(c);
             self.cache.glyphs.paint(
                 &mut self.canvas,
+                &self.damage,
                 font,
                 id.with_scale_and_position(size, pen),
                 c,
@@ -1211,9 +1219,16 @@ impl Ui {
         if self.key.as_ref() == Some(&key) {
             return self.active;
         }
+        let same = self
+            .key
+            .as_ref()
+            .is_some_and(|old| old.0 == key.0 && old.1 == key.1 && old.2.is_none());
+        let paint = self.start_paint(game, same, keyboard.is_some());
         self.key = Some(key);
         self.generation = self.generation.wrapping_add(1);
-        self.canvas.data_mut().fill(0);
+        if !paint {
+            return self.active;
+        }
         self.active = true;
         self.edges = false;
         if game.view.field_prompt {
@@ -1298,6 +1313,10 @@ impl Ui {
         if let Some((req, text)) = keyboard {
             self.keyboard(req, text);
             self.active = true
+        }
+        if !self.finish_paint() {
+            self.invalidate();
+            return self.compose(game, pointer, keyboard);
         }
         self.active
     }

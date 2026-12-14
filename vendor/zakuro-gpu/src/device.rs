@@ -28,6 +28,15 @@ impl SharedDevice {
         crate::raster::hardware::make_device(&pointers, &[ash::khr::swapchain::NAME.as_ptr()])
     }
 
+    /// Finish queued presentation before destroying or updating a borrowed image.
+    ///
+    /// # Safety
+    /// The calling thread must have exclusive access to the presentation queue.
+    pub unsafe fn finish_presentation(&self) {
+        // Device loss is terminal. There is no further work to wait for.
+        let _ = unsafe { self.device.queue_wait_idle(self.queue) };
+    }
+
     pub fn presentation_handles(&self) -> (u64, u64, u64, u32) {
         (self.instance.handle().as_raw(), self.physical.as_raw(), self.device.handle().as_raw(), self.family)
     }
@@ -60,6 +69,7 @@ pub struct PresentImage<'a> {
     pub(crate) device: &'a SharedDevice,
     pub(crate) image: vk::Image,
     pub(crate) size: [u32; 2],
+    pub(crate) queued: bool,
 }
 
 impl<'a> PresentImage<'a> {
@@ -69,6 +79,14 @@ impl<'a> PresentImage<'a> {
     /// dimensions. Keep it alive and use only the same queue until display
     /// returns. The copy completes before returning control to the presenter.
     pub unsafe fn borrow(device: &'a SharedDevice, image: u64, size: [u32; 2]) -> Self {
-        Self { device, image: vk::Image::from_raw(image), size }
+        Self { device, image: vk::Image::from_raw(image), size, queued: false }
+    }
+
+    /// # Safety
+    /// Same image requirements as [Self::borrow]. The presenter must use only
+    /// the shared queue and retain the texture until [SharedDevice::finish_presentation]
+    /// returns, including on resize, window closure and error paths.
+    pub unsafe fn queued(device: &'a SharedDevice, image: u64, size: [u32; 2]) -> Self {
+        Self { device, image: vk::Image::from_raw(image), size, queued: true }
     }
 }

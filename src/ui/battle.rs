@@ -32,6 +32,10 @@ impl Ui {
         }
         // Party panel cycles every 24 game frames, sliding for the last
         // four. Crop both tiles in source space to stay inside the face.
+        if count > 1 {
+            self.damage
+                .track(&mut self.canvas, [x, y, size, size], true);
+        }
         let tick = self.motion.status_phase();
         let index = (tick / 48) as usize % count;
         let shift = if count == 1 {
@@ -119,6 +123,8 @@ impl Ui {
         }
         // The guest adds warm light to the whole portrait tile, including
         // the plate behind the artwork. Badges are drawn afterwards.
+        self.damage
+            .track(&mut self.canvas, [x, y, size, size], true);
         let mut light = Paint {
             blend_mode: tiny_skia::BlendMode::Plus,
             ..Default::default()
@@ -161,6 +167,10 @@ impl Ui {
         self.center(x + 179, y + 23, 103, 22., LIGHT, &u.name);
         self.gauge(x + 99, y + 33, 180, u, 0, 28);
         self.label(x + 99, y + 84, 18., LIGHT, true, crate::i18n::ASSIST, 53);
+        if assist == 8 {
+            self.damage
+                .track(&mut self.canvas, [x + 154, y + 67, 126, 19], false);
+        }
         let pulse = self.motion.pulse();
         for n in 0..8 {
             let on = n < assist;
@@ -566,6 +576,7 @@ impl Ui {
         }
     }
     fn horde_target(&mut self, faces: [u16; 5], x: i32, y: i32) {
+        self.damage.track(&mut self.canvas, [x, y, 305, 30], false);
         let glow = (84. * self.motion.pulse()) as u8;
         for (i, face) in faces.into_iter().enumerate() {
             let id = i32::from(face);

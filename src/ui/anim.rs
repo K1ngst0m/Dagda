@@ -269,6 +269,18 @@ impl Motion {
             0.
         }
     }
+    pub fn steady(&self) -> bool {
+        self.slide() == 1.
+            && self.flash() == 0.
+            && self
+                .hits
+                .iter()
+                .all(|a| a.iter().flatten().all(Option::is_none))
+            && self
+                .bars
+                .values()
+                .all(|bar| bar.source == bar.target || self.now.saturating_sub(bar.start) >= 15)
+    }
     pub fn pulse(&self) -> f32 {
         let v = ((self.now - self.moved) % 48) as f32 * std::f32::consts::TAU / 48.;
         0.5 + 0.5 * v.cos()
