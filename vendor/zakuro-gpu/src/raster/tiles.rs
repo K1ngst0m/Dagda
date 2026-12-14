@@ -42,6 +42,15 @@ fn unpack_tile<const N: usize, const FLIP: bool>(
     }
 }
 
+fn decode_rgba<const FLIP: bool>(bytes: &[u8], dst: &mut [Pixel], stride: usize) {
+    #[cfg(target_arch = "x86_64")]
+    if std::is_x86_feature_detected!("avx2") {
+        // SAFETY: each input block and output row is checked before use.
+        return unsafe { avx::unpack_rgba::<FLIP>(bytes, dst, stride) };
+    }
+    unpack_tile::<4, FLIP>(crate::texture::TextureFormat::Rgba8, bytes, dst, stride);
+}
+
 /// Decode a full tile into a possibly wider atlas. ETC levels with no
 /// previous version are decoded in a single pass by the caller.
 pub(super) fn decode(
@@ -53,7 +62,7 @@ pub(super) fn decode(
     use crate::texture::TextureFormat::*;
     match format {
         Rgb565 => decode_565::<false>(bytes, dst, stride),
-        Rgba8 => unpack_tile::<4, false>(Rgba8, bytes, dst, stride),
+        Rgba8 => decode_rgba::<false>(bytes, dst, stride),
         Rgb8 => unpack_tile::<3, false>(Rgb8, bytes, dst, stride),
         Rgba5551 => unpack_tile::<2, false>(Rgba5551, bytes, dst, stride),
         Rgba4 => unpack_tile::<2, false>(Rgba4, bytes, dst, stride),
@@ -96,7 +105,7 @@ pub(super) fn upload(
     use crate::texture::TextureFormat as T;
     match format {
         C::Rgb565 => decode_565::<true>(bytes, dst, stride),
-        C::Rgba8 => unpack_tile::<4, true>(T::Rgba8, bytes, dst, stride),
+        C::Rgba8 => decode_rgba::<true>(bytes, dst, stride),
         C::Rgb8 => unpack_tile::<3, true>(T::Rgb8, bytes, dst, stride),
         C::Rgb5A1 => unpack_tile::<2, true>(T::Rgba5551, bytes, dst, stride),
         C::Rgba4 => unpack_tile::<2, true>(T::Rgba4, bytes, dst, stride),
@@ -132,6 +141,11 @@ pub(super) fn readback(
     use crate::format::ColorFormat::*;
     match format {
         Rgb565 => encode_565_flipped(src, stride, bytes),
+        #[cfg(target_arch = "x86_64")]
+        Rgba8 if std::is_x86_feature_detected!("avx2") => {
+            // SAFETY: AVX2 is present and the kernel bounds every load and store.
+            unsafe { avx::pack_rgba(src, stride, bytes) }
+        }
         Rgba8 => pack_tile::<4>(Rgba8, src, stride, bytes),
         Rgb8 => pack_tile::<3>(Rgb8, src, stride, bytes),
         Rgb5A1 => pack_tile::<2>(Rgb5A1, src, stride, bytes),
@@ -258,6 +272,57 @@ pub(crate) fn halve_565(
 mod avx {
     use super::*;
     use std::arch::x86_64::*;
+
+    // One vector holds two four-pixel rows in Morton order, or a
+    // whole linear row. Reverse the ABGR bytes within each pixel while
+    // exchanging the middle two pairs of each 4x2 block.
+    #[target_feature(enable = "avx2")]
+    fn swap_rgba(row: __m256i) -> __m256i {
+        let order = _mm_setr_epi8(3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12);
+        _mm256_shuffle_epi8(row, _mm256_broadcastsi128_si256(order))
+    }
+
+    #[cfg(feature = "vulkan")]
+    #[target_feature(enable = "avx2")]
+    pub(super) unsafe fn pack_rgba(src: &[Pixel], stride: usize, bytes: &mut [u8]) {
+        let blocks: &mut [[u8; 32]; 8] = bytes.as_chunks_mut::<32>().0.try_into().unwrap();
+        for (pair, base) in PAIRS.into_iter().enumerate() {
+            let a = &src[(7 - 2 * pair) * stride..][..8];
+            let b = &src[(6 - 2 * pair) * stride..][..8];
+            // SAFETY: rows and blocks contain exactly 32 bytes. PAIRS is
+            // in pixels and the right half of the tile is 16 pixels later.
+            unsafe {
+                let a = swap_rgba(_mm256_loadu_si256(a.as_ptr().cast()));
+                let b = swap_rgba(_mm256_loadu_si256(b.as_ptr().cast()));
+                let lo = _mm256_unpacklo_epi64(a, b);
+                let hi = _mm256_unpackhi_epi64(a, b);
+                let left = _mm256_permute2x128_si256::<0x20>(lo, hi);
+                let right = _mm256_permute2x128_si256::<0x31>(lo, hi);
+                _mm256_storeu_si256(blocks[base / 8].as_mut_ptr().cast(), left);
+                _mm256_storeu_si256(blocks[base / 8 + 2].as_mut_ptr().cast(), right);
+            }
+        }
+    }
+
+    #[target_feature(enable = "avx2")]
+    pub(super) unsafe fn unpack_rgba<const FLIP: bool>(src: &[u8], dst: &mut [Pixel], stride: usize) {
+        let blocks: &[[u8; 32]; 8] = src.as_chunks::<32>().0.try_into().unwrap();
+        for (pair, base) in PAIRS.into_iter().enumerate() {
+            let pair = if FLIP { 3 - pair } else { pair };
+            let (top, bottom) = dst[pair * 2 * stride..].split_at_mut(stride);
+            let (a, b) = (&mut top[..8], &mut bottom[..8]);
+            let (a, b) = if FLIP { (b, a) } else { (a, b) };
+            // SAFETY: the two source blocks and disjoint rows each span 32 bytes.
+            unsafe {
+                let left = swap_rgba(_mm256_loadu_si256(blocks[base / 8].as_ptr().cast()));
+                let right = swap_rgba(_mm256_loadu_si256(blocks[base / 8 + 2].as_ptr().cast()));
+                let lo = _mm256_permute2x128_si256::<0x20>(left, right);
+                let hi = _mm256_permute2x128_si256::<0x31>(left, right);
+                _mm256_storeu_si256(a.as_mut_ptr().cast(), _mm256_unpacklo_epi64(lo, hi));
+                _mm256_storeu_si256(b.as_mut_ptr().cast(), _mm256_unpackhi_epi64(lo, hi));
+            }
+        }
+    }
 
     // A tile contains 16 consecutive 2x2 blocks. Horizontal adds keep
     // 128-bit lanes separate until we put the final pairs back in order.
@@ -410,5 +475,35 @@ fn all_words_at_a_padded_stride() {
         let mut encoded = [0u8; 128];
         encode_565_flipped(&image, 13, &mut encoded);
         assert_eq!(encoded, bytes);
+    }
+}
+
+#[cfg(all(test, feature = "vulkan"))]
+#[test]
+fn rgba_morton_tiles_preserve_row_padding_and_byte_order() {
+    use crate::format::ColorFormat;
+    use crate::texture::TextureFormat;
+    for stride in [8, 13, 512] {
+        let mut raw = [0x5a; 258];
+        let mut source = raw;
+        for (i, v) in source[1..257].iter_mut().enumerate() {
+            *v = (i * 197 + 57) as u8;
+        }
+        for flipped in [false, true] {
+            let mut expected = vec![[0xaa; 4]; 7 * stride + 10];
+            let mut actual = expected.clone();
+            let dst = &mut actual[1..1 + 7 * stride + 8];
+            let bytes = &source[1..257];
+            if flipped {
+                unpack_tile::<4, true>(TextureFormat::Rgba8, bytes, &mut expected[1..], stride);
+                upload(ColorFormat::Rgba8, bytes, dst, stride);
+                readback(ColorFormat::Rgba8, dst, stride, &mut raw[1..257]);
+                assert_eq!(raw, source);
+            } else {
+                unpack_tile::<4, false>(TextureFormat::Rgba8, bytes, &mut expected[1..], stride);
+                decode(TextureFormat::Rgba8, bytes, dst, stride);
+            }
+            assert_eq!(expected, actual);
+        }
     }
 }
