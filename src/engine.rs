@@ -108,6 +108,11 @@ pub fn boot(
         },
     )?;
     if !options.console {
+        // Queue masked pipelines alongside code generation, including the
+        // first F1 switch from an unfiltered desktop session.
+        if !options.headless || options.prefs.filtered() {
+            system.gpu.prewarm_display_layers();
+        }
         system.gpu.enable_anisotropy();
         if let Some(entry) = managed {
             active.live_textures.mount(data, &mut system.gpu, &entry);

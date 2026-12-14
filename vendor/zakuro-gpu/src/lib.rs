@@ -741,6 +741,13 @@ impl Gpu {
     }
 
     #[cfg(feature = "vulkan")]
+    pub fn prewarm_display_layers(&mut self) {
+        if let Some(hardware) = self.resources.hardware.as_mut() {
+            hardware.warm_generic(true);
+        }
+    }
+
+    #[cfg(feature = "vulkan")]
     pub fn display_layers(&mut self, layers: std::collections::HashMap<u64, u8>) {
         if let Some(hardware) = self.resources.hardware.as_mut() {
             hardware.set_layers(!layers.is_empty());

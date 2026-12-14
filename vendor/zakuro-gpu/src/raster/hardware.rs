@@ -1283,7 +1283,7 @@ pub(crate) struct Dynamic {
 }
 
 /// every generic pipeline a draw can need when the blend state is dynamic, w/ the vertex stages draws have
-fn generic_keys(shades: bool) -> Vec<PipelineKey> {
+fn generic_keys(shades: bool, layered: bool) -> Vec<PipelineKey> {
     let vertices: &[VertexStage] = if shades { &[VertexStage::Interpreted, VertexStage::Placed] } else { &[VertexStage::Placed] };
     let mut keys = Vec::new();
     for &vertex in vertices {
@@ -1291,7 +1291,7 @@ fn generic_keys(shades: bool) -> Vec<PipelineKey> {
             for writes in [0, WRITES_DEPTH] {
                 let mut fragment = GENERIC;
                 fragment[28] = writes;
-                keys.push(PipelineKey { layered: false, blend: None, logic_op: None, mask: 0xF, depth, vertex, fragment });
+                keys.push(PipelineKey { layered, blend: None, logic_op: None, mask: 0xF, depth, vertex, fragment });
             }
         }
     }
@@ -2178,13 +2178,21 @@ impl Hardware {
                 vk::ImageAspectFlags::COLOR,
             )?;
             // the generic pipelines, while the title starts, a draw that needs one b4 it's made makes it itself, like b4
-            if dynamic.blend && !hardware.waits {
-                for key in generic_keys(hardware.shades) {
-                    let module = hardware.vertex_module(key.vertex);
-                    hardware.compiler.send_generic(Job::Compile(key, module));
+            hardware.warm_generic(false);
+            Ok(hardware)
+        }
+    }
+
+    /// A layer mask adds another color attachment, so it cannot use the
+    /// same fallback pipeline even when all blend state is dynamic.
+    pub(crate) fn warm_generic(&mut self, layered: bool) {
+        if self.dynamic.blend && !self.waits {
+            for key in generic_keys(self.shades, layered) {
+                if self.compiler.asked.insert(key) {
+                    let module = self.vertex_module(key.vertex);
+                    self.compiler.send_generic(Job::Compile(key, module));
                 }
             }
-            Ok(hardware)
         }
     }
 
@@ -6601,7 +6609,8 @@ mod tests {
     /// the generic pipelines made at the start are every one a draw can ask for while the blend state is dynamic
     #[test]
     fn the_generic_pipelines_made_at_the_start_are_all_a_draw_needs() {
-        let made: QuickSet<PipelineKey> = generic_keys(true).into_iter().collect();
+        let made: QuickSet<PipelineKey> = [false, true].into_iter().flat_map(|layered| generic_keys(true, layered)).collect();
+        assert_eq!(made.len(), 16);
         let mut seed = 5u32;
         let mut random = move || {
             seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
@@ -6612,10 +6621,11 @@ mod tests {
             // is the draw lit
             fragment[26] &= 1;
             for vertex in [VertexStage::Placed, VertexStage::Interpreted] {
-                let key =
-                    PipelineKey { layered: false, blend: None, logic_op: None, mask: 0xF, depth: random() & 1 != 0, vertex, fragment };
-                // like pipeline_for asks for it
-                assert!(made.contains(&PipelineKey { fragment: generic(&key.fragment), ..key }));
+                for layered in [false, true] {
+                    let key = PipelineKey { layered, blend: None, logic_op: None, mask: 0xF, depth: random() & 1 != 0, vertex, fragment };
+                    // like pipeline_for asks for it
+                    assert!(made.contains(&PipelineKey { fragment: generic(&key.fragment), ..key }));
+                }
             }
         }
     }
