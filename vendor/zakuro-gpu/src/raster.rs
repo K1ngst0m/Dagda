@@ -6225,7 +6225,7 @@ mod tests {
             seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
             (seed >> 8) as f32 / (1 << 24) as f32
         };
-        for scale in [1, 2] {
+        for scale in [1, 2, 4] {
             let Ok(mut hardware) = hardware::Hardware::new() else { return };
             let scale = hardware.set_scale(scale);
             let mut resources = Resources { hardware: Some(hardware), ..Default::default() };
@@ -6245,6 +6245,9 @@ mod tests {
                     (COLOR + row + 2 * tile, 8 * tile, (4 * tile, 4 * tile), (4 * tile, 0)),
                     // into lines w/ gaps after them
                     (COLOR, 12 * tile, (3 * tile, 5 * tile), (3 * tile, 2 * tile)),
+                    // Same output twice with a single tile of changing padding on every row.
+                    (COLOR, 4 * row, (row, 0), (row, tile)),
+                    (COLOR, 4 * row, (row, 0), (row, tile)),
                     // one run
                     (COLOR, 4 * row, (0, 0), (0, 0)),
                     // a zero width on one side skips nothing on either
@@ -6253,10 +6256,10 @@ mod tests {
                     (COLOR + row, 3 * row, (row, 0), (row, 2 * tile)),
                 ];
                 let gap = |(line, skip): (u32, u32)| line / 16 | (skip / 16) << 16;
-                for (input, size, input_line, output_line) in cases {
+                for (case, (input, size, input_line, output_line)) in cases.into_iter().enumerate() {
                     let lines = if input_line.0 == 0 || output_line.0 == 0 { 1 } else { size / input_line.0 };
                     let len = (size + lines * output_line.1) as usize + 512;
-                    let before: Vec<u8> = (0..len).map(|i| (i * 7 % 251) as u8).collect();
+                    let before: Vec<u8> = (0..len).map(|i| ((i * 7 + case) % 251) as u8).collect();
                     let mut memory = ConsoleMemory::default();
                     memory.write(OUTPUT, &before);
                     // rectangles on the console's pixels, so scaled up each pixel is all one color and comes back the same

@@ -497,6 +497,14 @@ impl Kind {
     }
 }
 
+#[derive(Clone, Copy)]
+enum SurfaceRead {
+    All,
+    Rows((u32, u32)),
+    /// A tile copy immediately replaces every column before this one in both pictures.
+    RightEdge(u32),
+}
+
 /// a color or depth buffer of the guest's, kept on the GPU w/ its rows bottom first, the other way from memory, see draw
 struct Surface {
     // Display-only coverage, real and interpolated. Never copied into guest memory.
@@ -2441,19 +2449,6 @@ impl Hardware {
         unsafe { std::slice::from_raw_parts_mut(self.ring.mapped.add(offset as usize), size as usize) }
     }
 
-    /// the surface for a guest buffer, matching guest memory
-    fn surface<M: GpuMemory>(
-        &mut self,
-        memory: &mut M,
-        addr: u32,
-        size: (u32, u32),
-        kind: Kind,
-        tiled: bool,
-    ) -> Result<usize, String> {
-        self.surface_rows(memory, addr, size, kind, tiled, None)
-    }
-
-    /// the surface for a guest buffer, matching guest memory over the rows of memory given, or all of them
     /// clears rows of memory of a surface to one pixel, on the GPU
     fn clear_rows(&mut self, index: usize, rows: (u32, u32), pixel: &[u8]) -> Result<(), String> {
         self.begin()?;
@@ -2536,14 +2531,15 @@ impl Hardware {
             .fold(height, u32::max)
     }
 
-    fn surface_rows<M: GpuMemory>(
+    /// Match guest memory where the caller will read the surface.
+    fn surface<M: GpuMemory>(
         &mut self,
         memory: &mut M,
         addr: u32,
         (width, height): (u32, u32),
         kind: Kind,
         tiled: bool,
-        rows: Option<(u32, u32)>,
+        read: SurfaceRead,
     ) -> Result<usize, String> {
         let index = match self
             .surfaces
@@ -2602,7 +2598,10 @@ impl Hardware {
         // what another surface over the same memory drew has to reach guest memory b4 this one reads it, where this one is used
         let size = self.surfaces[index].size();
         let row = self.surfaces[index].row_bytes();
-        let (from, to) = rows.map_or((addr, size), |(start, end)| (addr + start * row, (end - start) * row));
+        let (from, to) = match read {
+            SurfaceRead::Rows((start, end)) => (addr + start * row, (end - start) * row),
+            _ => (addr, size),
+        };
         let others: Vec<usize> = (0..self.surfaces.len())
             .filter(|&i| i != index && self.surfaces[i].dirty_overlaps(from, to))
             .collect();
@@ -2632,7 +2631,13 @@ impl Hardware {
                 self.begin()?;
                 memory.read(addr, &mut bytes);
             }
-            self.upload(index, &bytes)?;
+            // Preserve the full shadow for merging later CPU writes, even when
+            // the pending copy only needs padding from the old contents.
+            let skip = match read {
+                SurfaceRead::RightEdge(x) => x,
+                _ => 0,
+            };
+            self.upload(index, &bytes, skip)?;
             self.surfaces[index].keep(&bytes);
         }
         self.scratch = bytes;
@@ -2744,7 +2749,7 @@ impl Hardware {
     }
 
     /// copies a guest buffer's bytes into its surface
-    fn upload(&mut self, index: usize, bytes: &[u8]) -> Result<(), String> {
+    fn upload(&mut self, index: usize, bytes: &[u8], skip: u32) -> Result<(), String> {
         self.end_rendering();
         // what drew into or cleared the surface's image in this batch comes first, the copy can go straight into the image it draws in
         self.barrier();
@@ -2786,16 +2791,19 @@ impl Hardware {
                 unsafe { self.device.cmd_clear_color_image(self.commands, image, vk::ImageLayout::GENERAL, &color, &range) };
             }
             Kind::Color(format) => {
-                let offset = self.stage(pixels * 4, 16)?;
+                debug_assert!(skip == 0 || (skip < width && tiled && (width | height | skip) & 7 == 0));
+                let pitch = width - skip;
+                let size = u64::from(pitch) * u64::from(height) * 4;
+                let offset = self.stage(size, 16)?;
                 let bpp = format.bytes_per_pixel();
-                let staging = self.ring(offset, pixels * 4);
+                let staging = self.ring(offset, size);
                 if tiled && (width | height) & 7 == 0 {
                     let dst = staging.as_chunks_mut::<4>().0;
                     for y in (0..height).step_by(8) {
-                        for x in (0..width).step_by(8) {
-                            let at = ((height-y-8)*width+x) as usize;
+                        for x in (skip..width).step_by(8) {
+                            let at = ((height - y - 8) * pitch + (x - skip)) as usize;
                             let start = (y * width + x * 8) as usize * bpp;
-                            super::tiles::upload(format, &bytes[start..start + 64 * bpp], &mut dst[at..], width as usize);
+                            super::tiles::upload(format, &bytes[start..start + 64 * bpp], &mut dst[at..], pitch as usize);
                         }
                     }
                 } else {
@@ -2808,7 +2816,9 @@ impl Hardware {
                         }
                     }
                 }
-                let regions = [region(offset, vk::ImageAspectFlags::COLOR)];
+                let regions = [region(offset, vk::ImageAspectFlags::COLOR)
+                    .image_offset(vk::Offset3D { x: skip as i32, y: 0, z: 0 })
+                    .image_extent(vk::Extent3D { width: pitch, height, depth: 1 })];
                 // safe bc we're recording, and the regions lie inside the ring
                 unsafe {
                     self.unfenced = true;
@@ -2871,7 +2881,7 @@ impl Hardware {
         }
         if self.scale > 1 {
             self.barrier();
-            self.blit(index, true);
+            self.blit(index, true, skip);
         }
         self.uploads = true;
         // what memory holds is the same in between
@@ -2883,7 +2893,7 @@ impl Hardware {
     /// records a blit between a scaled surface and its image at the console's res, up or down, taking the nearest pixel either way
     /// a surface w/ no such image (a depth buffer on a GPU that can't blit them) gets scaled on the CPU instead,
     /// see stage_depth and scale_down_depth
-    fn blit(&mut self, index: usize, up: bool) {
+    fn blit(&mut self, index: usize, up: bool, skip: u32) {
         let s = &self.surfaces[index];
         let Some(native) = &s.native else { return };
         let aspect = match s.kind {
@@ -2891,9 +2901,12 @@ impl Hardware {
             Kind::Depth(_) => vk::ImageAspectFlags::DEPTH | vk::ImageAspectFlags::STENCIL,
         };
         let layers = vk::ImageSubresourceLayers::default().aspect_mask(aspect).layer_count(1);
-        let corner = |width: u32, height: u32| [vk::Offset3D::default(), vk::Offset3D { x: width as i32, y: height as i32, z: 1 }];
-        let small = corner(s.width, s.height);
-        let big = corner(s.width * self.scale, s.height * self.scale);
+        let corners = |n: u32| [
+            vk::Offset3D { x: (skip * n) as i32, y: 0, z: 0 },
+            vk::Offset3D { x: (s.width * n) as i32, y: (s.height * n) as i32, z: 1 },
+        ];
+        let small = corners(1);
+        let big = corners(self.scale);
         let (from, to, from_corner, to_corner) =
             if up { (native.image, s.image.image, small, big) } else { (s.image.image, native.image, big, small) };
         let region = [vk::ImageBlit::default()
@@ -3933,9 +3946,9 @@ impl Hardware {
         // a flush looking one of them up drops what the other had checked
         let (color, depth) = loop {
             let size = (draw.width, height);
-            let color = self.surface_rows(memory, draw.target, size, Kind::Color(draw.format), true, Some(rows))?;
+            let color = self.surface(memory, draw.target, size, Kind::Color(draw.format), true, SurfaceRead::Rows(rows))?;
             let depth = match draw.depth {
-                Some((addr, bytes)) => Some(self.surface_rows(memory, addr, size, Kind::Depth(bytes), true, Some(rows))?),
+                Some((addr, bytes)) => Some(self.surface(memory, addr, size, Kind::Depth(bytes), true, SurfaceRead::Rows(rows))?),
                 None => None,
             };
             if self.surfaces[color].checked && depth.is_none_or(|d| self.surfaces[d].checked) {
@@ -4543,8 +4556,8 @@ impl Hardware {
         // a flush looking one of them up drops what the other had checked
         let (source, target) = loop {
             // the rows it reads, what's drawn over the rest stays on the GPU
-            let source = self.surface_rows(memory, addr, input_size, input_kind, tiled, Some((row, row + rows)))?;
-            let target = self.surface(memory, t.output, output_size, output_kind, t.output_tiled)?;
+            let source = self.surface(memory, addr, input_size, input_kind, tiled, SurfaceRead::Rows((row, row + rows)))?;
+            let target = self.surface(memory, t.output, output_size, output_kind, t.output_tiled, SurfaceRead::All)?;
             if self.surfaces[source].checked && self.surfaces[target].checked {
                 break (source, target);
             }
@@ -4673,11 +4686,17 @@ impl Hardware {
         if read < output_end && (c.output as u64) < read_end {
             return Ok(false);
         }
+        let separate = c.output as u64 >= addr as u64 + height as u64 * row_bytes || output_end <= addr as u64;
+        let preserve = if separate && copy_width < out_width {
+            SurfaceRead::RightEdge(copy_width)
+        } else {
+            SurfaceRead::All
+        };
         self.begin()?;
         // a flush looking one of them up drops what the other had checked
         let (source, target) = loop {
-            let source = self.surface_rows(memory, addr, (width, height), kind, true, Some((y, y + rows)))?;
-            let target = self.surface(memory, c.output, (out_width, rows), kind, true)?;
+            let source = self.surface(memory, addr, (width, height), kind, true, SurfaceRead::Rows((y, y + rows)))?;
+            let target = self.surface(memory, c.output, (out_width, rows), kind, true, preserve)?;
             if self.surfaces[source].checked && self.surfaces[target].checked {
                 break (source, target);
             }
@@ -5026,7 +5045,7 @@ impl Hardware {
         self.end_rendering();
         self.barrier();
         if self.scale > 1 {
-            self.blit(index, false);
+            self.blit(index, false, 0);
             self.barrier();
         }
         let batch = self.batch;
@@ -5751,7 +5770,7 @@ impl Hardware {
         self.barrier();
         if self.scale > 1 {
             for &i in &dirty {
-                self.blit(i, false);
+                self.blit(i, false, 0);
             }
             self.barrier();
         }
