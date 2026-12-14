@@ -570,7 +570,11 @@ impl Ui {
                 continue;
             };
             self.bust(u.portrait, u.ailments, x + 2, y + 2, h - 4);
-            if u.id != 0 && game.fusion_parents.contains(&u.id) {
+            if u.lost() {
+                self.shade(x + 2, y + 2, w - 4, h - 4, 0x07111a, 101);
+                self.condition(u, x + 13, y + 16);
+                self.center(x + 40, y + 30, w - 40, 24., 0xffdf56, crate::i18n::LOST);
+            } else if u.id != 0 && game.fusion_parents.contains(&u.id) {
                 self.shade(x, y, w, h, 0x07111a, 171);
                 self.center(x + 40, y + 30, w - 40, 23., 0xb9fa4d, crate::i18n::FUSE);
             } else if i >= 4 && game.roster.iter().take(4).flatten().any(|a| a.id == u.id) {
@@ -727,16 +731,23 @@ impl Ui {
                         &u.name,
                         112 - status_width,
                     );
-                    self.gauges(left + 10, top + 34, 143, u);
-                    if u.id != 0 && game.fusion_parents.contains(&u.id) {
-                        self.shade(left + 2, top + 2, 155, 76, 0x07111a, 181);
-                        self.center(left + 4, top + 50, 151, 29., 0xb9fa4d, crate::i18n::FUSE);
-                    } else if i >= 4 && game.roster.iter().take(4).flatten().any(|a| a.id == u.id) {
-                        self.shade(left + 2, top + 2, 155, 76, 0x07111a, 181);
-                        self.center(left + 4, top + 50, 151, 29., LIGHT, crate::i18n::PARTY);
-                    } else if matches!(game.view.mode, 2 | 3) {
-                        // A deployed demon shares its HP history with the disabled stock copy.
-                        self.shade(left, top, 159, 80, 0x31f6ff, self.motion.recovery(u.id));
+                    if u.lost() {
+                        self.shade(left + 2, top + 2, 155, 76, 0x07111a, 96);
+                        self.center(left + 4, top + 65, 151, 30., 0xffdf56, crate::i18n::LOST);
+                    } else {
+                        self.gauges(left + 10, top + 34, 143, u);
+                        if u.id != 0 && game.fusion_parents.contains(&u.id) {
+                            self.shade(left + 2, top + 2, 155, 76, 0x07111a, 181);
+                            self.center(left + 4, top + 50, 151, 29., 0xb9fa4d, crate::i18n::FUSE);
+                        } else if i >= 4
+                            && game.roster.iter().take(4).flatten().any(|a| a.id == u.id)
+                        {
+                            self.shade(left + 2, top + 2, 155, 76, 0x07111a, 181);
+                            self.center(left + 4, top + 50, 151, 29., LIGHT, crate::i18n::PARTY);
+                        } else if matches!(game.view.mode, 2 | 3) {
+                            // A deployed demon shares its HP history with the disabled stock copy.
+                            self.shade(left, top, 159, 80, 0x31f6ff, self.motion.recovery(u.id));
+                        }
                     }
                 } else {
                     self.center(
@@ -802,6 +813,11 @@ impl Ui {
                     &format!("Lv.{}", u.level),
                     60,
                 );
+                if u.lost() {
+                    self.shade(left + 2, top + 2, 282, 88, 0x06101c, 96);
+                    self.center(left + 95, top + 71, 184, 35., 0xffdf56, crate::i18n::LOST);
+                    continue;
+                }
                 self.gauges(left + 98, top + 33, 181, u);
                 if i >= 4 && game.roster.iter().take(4).flatten().any(|a| a.id == u.id) {
                     self.shade(left + 2, top + 2, 282, 88, 0x06101c, 169);

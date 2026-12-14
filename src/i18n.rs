@@ -353,6 +353,7 @@ catalog! {
     PARENT_SKILLS => "Parent skills", "素材のスキル", "素材技能";
     PARTNER => "Partner", "パートナー", "搭档";
     PARTY => "Party", "パーティ", "队伍";
+    LOST => "Lost", "行方不明", "失踪";
     PENDING => "Pending", "適用待ち", "待应用";
     PHYS => "Phys", "物理", "物理";
     PLAY_LOG => "Play Log", "プレイ記録", "游戏记录";

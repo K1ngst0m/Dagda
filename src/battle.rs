@@ -84,6 +84,13 @@ pub struct Unit {
     pub skills: Vec<u16>,
 }
 
+impl Unit {
+    // A demon blown away in battle still occupies stock with its saved HP.
+    pub fn lost(&self) -> bool {
+        self.id != 0 && self.ailments & (1 << 10) != 0
+    }
+}
+
 // Status portraits use the model field, not the demon id. Slot zero is the player.
 pub fn demon_model(m: &Memory, id: u16) -> Option<u16> {
     Some(m.plain_read32(demon_record(m, id)? + 0x9c)? as u16)
@@ -816,6 +823,24 @@ impl Battle {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn lost_stock_is_independent_of_hp_and_knockout() {
+        let mut demon = super::Unit {
+            id: 1,
+            hp: 230,
+            ailments: 0x400,
+            ..Default::default()
+        };
+        assert!(demon.lost());
+        demon.ailments |= 2;
+        assert!(demon.lost());
+        demon.hp = 0;
+        demon.ailments = 2;
+        assert!(!demon.lost());
+        demon.ailments = 0;
+        assert!(!demon.lost());
+    }
+
     #[test]
     fn empty_demon_slots_never_repeat_the_hero() {
         let slots = |a: [i16; 4]| std::array::from_fn(|i| super::party_slot(i, a[i]));
