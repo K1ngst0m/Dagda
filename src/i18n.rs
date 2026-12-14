@@ -253,6 +253,13 @@ catalog! {
     SCENE_LAYER => "Scene and background", "シーンと背景", "场景与背景";
     ACTOR_LAYER => "Characters and demons", "キャラクターと悪魔", "角色与恶魔";
     UI_LAYER => "UI and text", "UI と文字", "UI 与文字";
+    GAME_SPEED => "Fast-forward", "ゲームの早送り", "游戏加速";
+    MULTIPLIER => "Speed", "速度", "加速倍率";
+    SPEED_HOLD => "Hold", "押している間", "按住";
+    SPEED_TOGGLE => "Toggle", "押すたびに切替", "按一次切换";
+    RIGHT_TRIGGER => "Right trigger (RT / R2)", "右トリガー (RT / R2)", "右扳机 (RT / R2)";
+    SPEED_HINT => "Opening settings returns the game to normal speed.", "設定を開くと通常の速度に戻ります", "打开设置会恢复正常速度";
+    TRIGGER_HINT => "Use the trigger for ZR or fast-forward with the same mode.", "ZR または左 Shift と同じ早送りに切替", "可选 ZR 或加速，加速模式与左 Shift 相同";
     FRAME_INTERPOLATION => "Frame interpolation", "フレーム補間", "补帧";
     FULLSCREEN => "Fullscreen", "フルスクリーン", "全屏";
     FUNDRAISE => "Fundraise", "ファンド", "筹款";

@@ -49,6 +49,12 @@ dagda --game /path/to/smt4a-usa-v2.3ds \
 - Use `--safe-mode` to start without mods or donor overrides, or `--data DIR` for a portable profile folder.
 - For manual backups, keep `user/savedata` and `user/extdata` together.
 
+### Fast-forward
+
+Hold **Left Shift** for 2× speed. Open **F1 or L3 → Fast-forward** to choose 1.5×, 2× or 3×, switch between Hold and Toggle, or assign RT/R2 to fast-forward in place of ZR. Opening settings returns to normal speed.
+
+Fast-forward speeds up gameplay and raises audio pitch. Actual speed depends on system performance. Frame interpolation smooths motion at normal speed and pauses at 2× and above.
+
 ### Import saves from Citra or Azahar
 
 Close the emulator and save your current progress. Open **F1 → Save backups → Import saves**. Preview a detected profile or choose the emulator’s `sdmc` folder or the original USA save directory. Dagda pairs the cartridge and SD slots from that profile.
@@ -79,7 +85,6 @@ The Bonds route has been completed on Skirmish in recorded chapters, including t
 
 ## Roadmap
 
-- Add adjustable game speed.
 - Improve frame rates and frame pacing in demanding scenes.
 - Improve Vulkan pipeline caching to reduce shader compilation stutter.
 - Preload HD textures to reduce pauses when they first appear.

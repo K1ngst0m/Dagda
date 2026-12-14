@@ -426,6 +426,7 @@ fn play(
     let mut timings = Vec::new();
     let mut completed = 0;
     let mut between = 0u64;
+    let smooth = system.gpu.interpolates();
     let start = std::time::Instant::now();
     let capture = options.data.join("captures");
     if !options.dump.is_empty() {
@@ -586,6 +587,9 @@ fn play(
             } else {
                 host.stop_turning();
                 host.map_drag(false);
+            }
+            if smooth && system.gpu.interpolates() != host.interpolate() {
+                system.set_interpolation(host.interpolate());
             }
             input = host.input;
         }

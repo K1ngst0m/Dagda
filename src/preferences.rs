@@ -34,6 +34,9 @@ pub struct Preferences {
     pub fullscreen: bool,
     pub follow_launcher: bool,
     pub interpolation: bool,
+    pub speed_tenths: u8,
+    pub speed_toggle: bool,
+    pub speed_trigger: bool,
     pub volume: u8,
     pub mute: bool,
     pub keyboard: BTreeMap<String, String>,
@@ -60,6 +63,9 @@ impl Default for Preferences {
             fullscreen: false,
             follow_launcher: true,
             interpolation: true,
+            speed_tenths: 20,
+            speed_toggle: false,
+            speed_trigger: false,
             volume: 100,
             mute: false,
             keyboard: BTreeMap::new(),
@@ -130,6 +136,7 @@ impl Preferences {
         }
     }
 }
+const SPEEDS: [u8; 3] = [15, 20, 30];
 pub const RATIOS: [(&str, f32); 4] = [
     ("5:3", projection::BASE),
     ("16:9", projection::WIDE),
@@ -170,6 +177,9 @@ impl Preferences {
         v.filter_gain = v.filter_gain.clamp(10, 13);
         v.sharpness = v.sharpness.min(100);
         v.volume = v.volume.min(100);
+        if !SPEEDS.contains(&v.speed_tenths) {
+            v.speed_tenths = Self::default().speed_tenths;
+        }
         Ok(v)
     }
     pub fn write(&self, data: &Path) -> Result<()> {
@@ -242,7 +252,9 @@ impl Rows {
         let columns = if page == Page::Keys { 2 } else { 1 };
         let per_column = count.div_ceil(columns);
         let w = if columns == 2 { 505 } else { 668 };
-        let h = if per_column > 13 {
+        let h = if per_column > 15 {
+            32
+        } else if per_column > 13 {
             34
         } else if per_column > 10 {
             38
@@ -284,6 +296,7 @@ impl Rows {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Page {
     Main,
+    Speed,
     Custom,
     Style,
     Gain,
@@ -481,6 +494,7 @@ impl Menu {
         fn on(b: bool) -> String {
             if b { crate::i18n::ON } else { crate::i18n::OFF }.into()
         }
+        let speed = || format!("{:.1}×", p.speed_tenths as f32 / 10.);
         match self.page {
             Page::Main => vec![
                 (crate::i18n::RESUME.into(), String::new()),
@@ -524,6 +538,28 @@ impl Menu {
                 ),
                 (crate::i18n::DISPLAY_PRESET.into(), p.preset_label().into()),
                 (crate::i18n::CUSTOM_FILTER.into(), ">".into()),
+                (crate::i18n::GAME_SPEED.into(), speed()),
+            ],
+            Page::Speed => vec![
+                (crate::i18n::MULTIPLIER.into(), speed()),
+                (
+                    crate::i18n::KEY_LSHIFT.into(),
+                    if p.speed_toggle {
+                        crate::i18n::SPEED_TOGGLE
+                    } else {
+                        crate::i18n::SPEED_HOLD
+                    }
+                    .into(),
+                ),
+                (
+                    crate::i18n::RIGHT_TRIGGER.into(),
+                    if p.speed_trigger {
+                        crate::i18n::GAME_SPEED
+                    } else {
+                        "ZR"
+                    }
+                    .into(),
+                ),
             ],
             Page::Custom => vec![
                 (crate::i18n::FILTER_STYLE.into(), p.filter.label().into()),
@@ -756,6 +792,7 @@ impl Menu {
                     self.row = self.selected - self.offset + 1;
                 } else {
                     self.row = match self.page {
+                        Page::Speed => 15,
                         Page::Custom => 14,
                         Page::Languages => 12,
                         Page::Keys => 6,
@@ -797,6 +834,10 @@ impl Menu {
                         13 => {
                             p.preset(Filter::ALL[(p.filter as i32 + delta).rem_euclid(3) as usize]);
                             self.dirty = true;
+                        }
+                        15 if d == Accept => {
+                            self.page = Page::Speed;
+                            self.row = 0;
                         }
                         14 if d == Accept => {
                             self.page = Page::Custom;
@@ -840,6 +881,22 @@ impl Menu {
                     if (1..=5).contains(&self.row) {
                         self.dirty = true;
                     }
+                }
+                Page::Speed => {
+                    let p = &mut self.prefs;
+                    match self.row {
+                        0 => {
+                            let i = SPEEDS
+                                .iter()
+                                .position(|v| *v == p.speed_tenths)
+                                .unwrap_or(1);
+                            p.speed_tenths =
+                                SPEEDS[(i as i32 + delta).rem_euclid(SPEEDS.len() as i32) as usize];
+                        }
+                        1 => p.speed_toggle = !p.speed_toggle,
+                        _ => p.speed_trigger = !p.speed_trigger,
+                    }
+                    self.dirty = true;
                 }
                 Page::Custom => {
                     let p = &mut self.prefs;
@@ -1338,7 +1395,7 @@ fn independent_display_layers_and_legacy_settings() -> Result<()> {
     fs::write(dir.path().join("settings.toml"), "filter='crt'")?;
     assert_eq!(Preferences::load(dir.path())?.filter_gain, 11);
     let mut m = Menu::new(old, dir.path().to_owned());
-    assert_eq!(m.rows().len(), 15);
+    assert_eq!(m.rows().len(), 16);
     for style in Filter::ALL {
         m.prefs.preset(style);
         assert_eq!(m.prefs.layers(), 3);
@@ -1386,6 +1443,7 @@ fn custom_dropdowns_preserve_layers_and_allow_empty_selection() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let mut m = Menu::new(Preferences::default(), dir.path().to_owned());
     m.toggle();
+    m.action(Up);
     m.action(Up);
     m.action(Accept);
     assert_eq!(m.page, Page::Custom);

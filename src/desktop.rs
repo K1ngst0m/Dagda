@@ -1,3 +1,4 @@
+mod speed;
 use crate::{
     preferences::{held_actions, Direction, Menu},
     Result,
@@ -47,6 +48,14 @@ fn open_sound(sdl: &sdl3::Sdl) -> Result<AudioStreamOwner> {
         audio.current_audio_driver(),
     );
     Ok(stream)
+}
+
+fn set_frequency(stream: &AudioStreamOwner, ratio: f32) -> Result<()> {
+    // SDL synchronizes with its device thread. The owner outlives this call.
+    if !unsafe { sdl3::sys::audio::SDL_SetAudioStreamFrequencyRatio(stream.raw(), ratio) } {
+        return Err(sdl3::get_error().into());
+    }
+    Ok(())
 }
 
 #[derive(Default)]
@@ -153,7 +162,7 @@ pub struct Desktop {
     pub text: Option<String>,
     pub confirm_text: Option<usize>,
     pub muted: bool,
-    pub fast: bool,
+    speed: speed::Speed,
     pub toggle_map: bool,
     pub audio_frames: u64,
     pub presented: u64,
@@ -233,7 +242,7 @@ impl Desktop {
             text: None,
             confirm_text: None,
             muted: prefs.mute,
-            fast: false,
+            speed: Default::default(),
             toggle_map: false,
             audio_frames: 0,
             presented: 0,
@@ -396,7 +405,7 @@ impl Desktop {
             if axis(Axis::TriggerLeft) > 0.5 {
                 buttons |= Pad::ZL
             }
-            if axis(Axis::TriggerRight) > 0.5 {
+            if !self.menu.prefs.speed_trigger && axis(Axis::TriggerRight) > 0.5 {
                 buttons |= Pad::ZR
             }
             if left == (0., 0.) {
@@ -429,6 +438,9 @@ impl Desktop {
             return Ok(false);
         }
         if matches!(key, Some(Key::F1 | Key::F6)) || button == Some(Button::LeftStick) {
+            if !self.menu.open {
+                self.speed.cancel();
+            }
             self.menu.toggle();
             self.mouse_pulse = (Pad::empty(), 0);
             self.neutral = true;
@@ -658,6 +670,14 @@ impl Desktop {
                     }
                     continue;
                 }
+                if self.focus
+                    && !self.naming
+                    && request.is_none()
+                    && !self.menu.open
+                    && !self.menu.replaying
+                {
+                    self.speed.input(&event, &self.menu.prefs);
+                }
                 if self.focus && !self.naming && request.is_none() && !self.neutral {
                     match event {
                         Event::KeyDown {
@@ -711,6 +731,7 @@ impl Desktop {
                         ..
                     } => {
                         self.focus = false;
+                        self.speed.cancel();
                         self.taps = Taps::default();
                         taps = Taps::default();
                         self.mouse_pulse = Default::default();
@@ -731,6 +752,7 @@ impl Desktop {
                     }
                     Event::GamepadAdded { .. } | Event::GamepadRemoved { .. } => {
                         if !self.pad.as_ref().is_some_and(Gamepad::connected) {
+                            self.speed.cancel();
                             taps.controller = Pad::empty();
                             self.taps.controller = Pad::empty();
                         }
@@ -870,14 +892,29 @@ impl Desktop {
             self.toggle_map = false;
         }
         self.peek = self.events.keyboard_state().is_scancode_pressed(Key::F2);
-        self.fast = !self.menu.open
-            && !self.naming
-            && self
-                .events
-                .keyboard_state()
-                .is_scancode_pressed(Key::LShift)
-            && request.is_none();
+        if self.menu.open || self.naming || request.is_some() || !self.focus || self.menu.replaying
+        {
+            self.speed.cancel();
+            self.speed.block_trigger(
+                self.pad
+                    .as_ref()
+                    .is_some_and(|p| p.axis(Axis::TriggerRight) > 13107),
+            );
+        }
+        if self.speed.update(&self.menu.prefs) {
+            self.deadline = Instant::now();
+            self.pause_audio()?;
+            self.playback.adjustment = 0.;
+            if let Some(stream) = &self.sound {
+                stream.clear()?;
+                set_frequency(stream, self.speed.ratio())?;
+            }
+        }
         Ok(true)
+    }
+    pub fn interpolate(&self) -> bool {
+        // At 2x the title already supplies a fresh image every 1/60 s.
+        self.speed.ratio() < 2.
     }
     pub fn pause_audio(&mut self) -> Result<()> {
         self.playback.work = Duration::ZERO;
@@ -892,22 +929,20 @@ impl Desktop {
         Ok(())
     }
     pub fn push_audio(&mut self, samples: &[[i16; 2]]) -> Result<()> {
-        if self.fast {
-            self.pause_audio()?;
-            if let Some(stream) = &self.sound {
-                if stream.queued_bytes()? != 0 {
-                    stream.clear()?;
-                }
-            }
-            return Ok(());
-        }
         let Some(stream) = &self.sound else {
             return Ok(());
         };
         if samples.is_empty() {
             return Ok(());
         }
+        // SDL reports source bytes. Keep the buffer budget in device time
+        // while the stream consumes 1.5, 2 or 3 times as much guest PCM.
+        let speed = self.speed.ratio();
         let queued = stream.queued_bytes()? as usize / STEREO_BYTES;
+        // Faster consumption leaves less time to recover from a room load.
+        // Keep an extra prebuffer only during fast-forward.
+        let reserve = if self.speed.boosted() { PREBUFFER } else { 0 };
+        let queued = ((queued as f32 / speed) as usize).saturating_sub(reserve);
         self.playback.low = self.playback.playing && queued < PREBUFFER / 2;
         // The resampler retains a handful of input samples even when the
         // device has run out of playable output.
@@ -922,11 +957,7 @@ impl Desktop {
             self.playback.playing = false;
         }
         if self.playback.playing {
-            let ratio = self.playback.ratio(queued);
-            // SDL synchronizes with its device thread. The owner outlives this call.
-            if !unsafe { sdl3::sys::audio::SDL_SetAudioStreamFrequencyRatio(stream.raw(), ratio) } {
-                return Err(sdl3::get_error().into());
-            }
+            set_frequency(stream, speed * self.playback.ratio(queued))?;
         }
         if queued < MAX_BUFFER {
             stream.put_data_i16(samples.as_flattened())?;
@@ -934,16 +965,16 @@ impl Desktop {
         } else {
             self.playback.discarded += samples.len() as u64;
         }
-        if !self.playback.playing && queued + samples.len() >= PREBUFFER {
+        if !self.playback.playing && queued + (samples.len() as f32 / speed) as usize >= PREBUFFER {
             stream.resume()?;
             self.playback.playing = true;
         }
         Ok(())
     }
-    pub fn draw_frame(&mut self, frame: u64, dump: bool, movie: bool, started: Instant) -> bool {
+    pub fn draw_frame(&mut self, _frame: u64, dump: bool, movie: bool, started: Instant) -> bool {
         self.playback.films += movie as u64;
-        let draw = if self.fast {
-            dump || frame.is_multiple_of(4)
+        let draw = if self.speed.boosted() {
+            self.speed.draw(self.deadline, dump)
         } else {
             self.playback.draw(
                 started.saturating_duration_since(self.deadline),
@@ -952,7 +983,7 @@ impl Desktop {
         };
         if draw {
             self.playback.movie = movie;
-            self.playback.started = (!self.fast).then_some(started);
+            self.playback.started = (!self.speed.boosted()).then_some(started);
         }
         draw
     }
@@ -1055,6 +1086,7 @@ impl Desktop {
                 self.canvas.copy(layer, src, dst)?;
             }
         }
+        self.speed.indicator(&mut self.canvas, out.1)?;
         self.canvas.present();
         if let Some(started) = self.playback.started.take() {
             self.playback.observe(started.elapsed());
@@ -1063,9 +1095,10 @@ impl Desktop {
         Ok(())
     }
     pub fn pace(&mut self) {
-        self.deadline += STEP;
+        let step = self.speed.step();
+        self.deadline += step;
         let now = Instant::now();
-        if self.fast || now.saturating_duration_since(self.deadline) > STEP * 3 {
+        if now.saturating_duration_since(self.deadline) > step * 3 {
             self.deadline = now
         } else if now < self.deadline {
             std::thread::sleep(self.deadline - now)
@@ -1155,6 +1188,7 @@ fn desktop_options_round_trip() -> crate::Result<()> {
         let mut m = Menu::new(prefs.clone(), data.path().to_owned());
         let root = std::path::Path::new(&out);
         m.toggle();
+        m.action(Up);
         m.action(Up);
         m.action(Up);
         m.action(Right);
@@ -1430,6 +1464,17 @@ fn virtual_pad_round_trip(host: &mut Desktop) -> crate::Result<()> {
             VirtualJoystickDescription::new()
                 .joystick_type(JoystickType::Gamepad)
                 .with_axis(Axis::LeftX)
+                .with_axis(Axis::LeftY)
+                .with_axis(Axis::RightX)
+                .with_axis(Axis::RightY)
+                .with_axis(Axis::TriggerLeft)
+                .with_axis(Axis::TriggerRight)
+                .with_button(Button::North)
+                .with_button(Button::West)
+                .with_button(Button::Back)
+                .with_button(Button::Guide)
+                .with_button(Button::Start)
+                .with_button(Button::LeftStick)
                 .with_button(Button::South)
                 .with_button(Button::East)
                 .with_button(Button::RightStick),
@@ -1451,6 +1496,47 @@ fn virtual_pad_round_trip(host: &mut Desktop) -> crate::Result<()> {
     assert!(host.input.buttons.contains(Pad::A));
     assert!(host.poll(None)?);
     assert!(!host.input.buttons.contains(Pad::A));
+    let rt = Axis::TriggerRight as u32;
+    stick.set_virtual_axis(rt, 32767)?;
+    assert!(host.poll(None)?);
+    assert!(
+        host.input.buttons.contains(Pad::ZR) && !host.speed.boosted(),
+        "axis={} buttons={:?}",
+        host.pad.as_ref().unwrap().axis(Axis::TriggerRight),
+        host.input.buttons
+    );
+    stick.set_virtual_axis(rt, -32768)?;
+    assert!(host.poll(None)?);
+    host.menu.prefs.speed_trigger = true;
+    for toggle in [false, true] {
+        host.menu.prefs.speed_toggle = toggle;
+        for (value, active) in [
+            (32767, true),
+            (20000, true),
+            (-32768, toggle),
+            (32767, !toggle),
+            (-32768, false),
+        ] {
+            stick.set_virtual_axis(rt, value)?;
+            assert!(host.poll(None)?);
+            assert_eq!(host.speed.boosted(), active);
+            assert!(!host.input.buttons.contains(Pad::ZR));
+        }
+    }
+    stick.set_virtual_axis(rt, 32767)?;
+    assert!(host.poll(None)? && host.speed.boosted());
+    for open in [true, false] {
+        stick.set_virtual_button(Button::LeftStick as u32, true)?;
+        assert!(host.poll(None)?);
+        assert_eq!(host.menu.open, open);
+        assert!(!host.speed.boosted());
+        stick.set_virtual_button(Button::LeftStick as u32, false)?;
+        assert!(host.poll(None)?);
+    }
+    stick.set_virtual_axis(rt, 30000)?;
+    assert!(host.poll(None)? && !host.speed.boosted());
+    stick.set_virtual_axis(rt, -32768)?;
+    assert!(host.poll(None)?);
     let second = connect()?;
     let spare = hub.open(second.id())?;
     assert!(host.poll(None)?);
@@ -1574,7 +1660,15 @@ fn language_restart_cycle() -> crate::Result<()> {
             return Ok(());
         }
         let keys: &[Key] = match step {
-            0 => &[Key::F1, Key::Up, Key::Up, Key::Up, Key::Return, Key::Down],
+            0 => &[
+                Key::F1,
+                Key::Up,
+                Key::Up,
+                Key::Up,
+                Key::Up,
+                Key::Return,
+                Key::Down,
+            ],
             1 => {
                 assert_eq!(host.menu.page, Page::Languages);
                 assert_eq!(host.menu.row, 1);
@@ -1731,7 +1825,7 @@ fn localized_guest_menus() -> crate::Result<()> {
             match stage {
                 0 => {
                     m.toggle();
-                    for _ in 0..3 {
+                    for _ in 0..4 {
                         m.action(Up);
                     }
                     m.action(Accept);

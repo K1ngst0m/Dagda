@@ -27,6 +27,7 @@ impl Ui {
             Tab::Gain => crate::i18n::FILTER_GAIN,
             Tab::Languages => crate::i18n::LANGUAGES,
             Tab::Main => crate::i18n::PC_SETTINGS,
+            Tab::Speed => crate::i18n::GAME_SPEED,
             Tab::Keys => crate::i18n::KEYBOARD,
             Tab::Buttons => crate::i18n::CONTROLLER,
             Tab::ModFailure => crate::i18n::COULD_NOT_LOAD_MODS,
@@ -352,6 +353,12 @@ impl Ui {
             crate::i18n::ENTER_TOGGLE_PACKAGE_ESC_DISCARD
         } else if m.page == Tab::ApplyMods {
             crate::i18n::RESTARTING_DISCARDS_UNSAVED_PROGRESS
+        } else if m.page == Tab::Speed {
+            if m.row == 2 {
+                crate::i18n::TRIGGER_HINT
+            } else {
+                crate::i18n::SPEED_HINT
+            }
         } else if m.page == Tab::Sources {
             source = m.source_hint();
             &source
