@@ -2431,16 +2431,13 @@ impl FnEmitter<'_> {
         self.buf.setcc_r8(cc::Z, RCX);
         self.buf.setcc_r8(if sub { cc::NC } else { cc::C }, RDX);
         self.buf.setcc_r8(cc::O, R11);
-        self.buf.movzx_r32_r8(RAX, RAX);
-        self.buf.movzx_r32_r8(RCX, RCX);
-        self.buf.movzx_r32_r8(RDX, RDX);
-        self.buf.movzx_r32_r8(R11, R11);
+        // SETcc replaces the entire low byte with 0 or 1. LEA cannot
+        // carry high bytes into the low nibble and SHL discards the rest.
         // Parallel LEA packing tree: ((N*2 + Z)*4 + (C*2 + V)) << 28
         self.buf.lea_r32_sib(RAX, RCX, RAX, 2, 0);
         self.buf.lea_r32_sib(RDX, R11, RDX, 2, 0);
-        self.buf.lea_r32_sib(RAX, RDX, RAX, 4, 0);
-        self.buf.shift_r32_imm(ShiftOp::Shl, RAX, 28);
-        self.buf.mov_r32_r32(R15, RAX);
+        self.buf.lea_r32_sib(R15, RDX, RAX, 4, 0);
+        self.buf.shift_r32_imm(ShiftOp::Shl, R15, 28);
     }
 
     /// Captures live x86 `SF, ZF, CF, OF` after an `ADD`/`ADC` operation into `r15d[31:28]`
@@ -2827,8 +2824,7 @@ impl FnEmitter<'_> {
 
         self.buf.setcc_r8(cc::S, tmp_n);
         self.buf.setcc_r8(cc::Z, tmp_z);
-        self.buf.movzx_r32_r8(tmp_n, tmp_n);
-        self.buf.movzx_r32_r8(tmp_z, tmp_z);
+        // As in set_nzcv, only the low bits survive the final shift.
         self.buf.lea_r32_sib(tmp_n, tmp_z, tmp_n, 2, 0); // (N << 1) | Z
 
         match effective_carry {
