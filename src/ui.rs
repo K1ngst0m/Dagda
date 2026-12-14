@@ -90,6 +90,19 @@ fn font(data: &Path, bold: bool) -> Result<FontArc> {
     )
     .into())
 }
+// This subset covers the built-in menus on machines without CJK fonts.
+// User fonts and installed fonts retain priority for translations.
+pub(crate) const MENU_FONT: &[u8] = include_bytes!("../vendor/menu-font.ttf");
+
+fn font_for<'a>(primary: &'a FontArc, fallback: &'a [FontArc], c: char) -> &'a FontArc {
+    if primary.glyph_id(c).0 != 0 {
+        return primary;
+    }
+    fallback
+        .iter()
+        .find(|f| f.glyph_id(c).0 != 0)
+        .unwrap_or(primary)
+}
 fn color(value: u32) -> tiny_skia::Color {
     tiny_skia::Color::from_rgba8((value >> 16) as u8, (value >> 8) as u8, value as u8, 255)
 }
@@ -101,7 +114,7 @@ pub struct Ui {
     art: assets::Art,
     hints: hints::Hints,
     camera: field::Camera,
-    fallback: Option<FontArc>,
+    fallback: Vec<FontArc>,
     strings: crate::i18n::Catalog,
     key: Option<(u64, Option<u8>, Option<String>, u64)>,
     pub motion: anim::Motion,
@@ -117,7 +130,7 @@ impl Ui {
         codec: &zakuro_core::memory::TextCodec,
         locale: &str,
     ) -> Result<Self> {
-        let fallback = [
+        let external = [
             data.join("fonts/Fallback.ttf"),
             "/usr/share/fonts/wqy-microhei/wqy-microhei.ttc".into(),
             "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc".into(),
@@ -127,6 +140,10 @@ impl Ui {
         ]
         .into_iter()
         .find_map(|path| FontArc::try_from_vec(std::fs::read(path).ok()?).ok());
+        let fallback = external
+            .into_iter()
+            .chain([FontArc::try_from_slice(MENU_FONT)?])
+            .collect();
         let mut strings = std::collections::HashMap::<String, String>::new();
         if !safe_mode {
             strings = match std::fs::read_to_string(data.join("ui.toml")) {
@@ -229,13 +246,7 @@ impl Ui {
             return;
         }
         let primary = &self.fonts[bold as usize];
-        let select = |ch| {
-            if primary.glyph_id(ch).0 == 0 {
-                self.fallback.as_ref().unwrap_or(primary)
-            } else {
-                primary
-            }
-        };
+        let select = |ch| font_for(primary, &self.fallback, ch);
         let advance = s
             .chars()
             .map(|c| {

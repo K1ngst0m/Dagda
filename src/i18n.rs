@@ -495,6 +495,24 @@ catalog! {
 mod tests {
     use super::*;
     #[test]
+    fn built_in_menus_have_glyphs_without_system_cjk_fonts() {
+        use ab_glyph::{Font, FontRef};
+        let font = FontRef::try_from_slice(crate::ui::MENU_FONT).unwrap();
+        for m in MESSAGES {
+            for ch in [m.en, m.ja, m.zh]
+                .into_iter()
+                .flat_map(str::chars)
+                .filter(|c| !c.is_ascii())
+            {
+                let glyph = font.glyph_id(ch);
+                assert_ne!(glyph.0, 0, "{ch} in {} needs scripts/subset-font.py", m.en);
+                if !ch.is_whitespace() {
+                    assert!(font.outline(glyph).is_some(), "No outline for {ch}");
+                }
+            }
+        }
+    }
+    #[test]
     fn results_use_the_screen_context_even_when_english_labels_match() {
         assert_eq!(binding("Results"), RESULTS);
         for (locale, battle, fusion) in [

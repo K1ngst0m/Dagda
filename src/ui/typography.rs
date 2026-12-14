@@ -14,10 +14,7 @@ impl Ui {
         self.canvas.height() > H
             && s.chars().all(|c| {
                 self.fonts[bold as usize].glyph_id(c).0 != 0
-                    || self
-                        .fallback
-                        .as_ref()
-                        .is_some_and(|font| font.glyph_id(c).0 != 0)
+                    || self.fallback.iter().any(|font| font.glyph_id(c).0 != 0)
             })
     }
     pub(super) fn measure(&self, s: &str, size: f32, bold: bool) -> f32 {
@@ -34,11 +31,7 @@ impl Ui {
         let primary = &self.fonts[bold as usize];
         s.chars()
             .map(|ch| {
-                let f = if primary.glyph_id(ch).0 == 0 {
-                    self.fallback.as_ref().unwrap_or(primary)
-                } else {
-                    primary
-                };
+                let f = font_for(primary, &self.fallback, ch);
                 f.as_scaled(size).h_advance(f.glyph_id(ch))
             })
             .sum()
