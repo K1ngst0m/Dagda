@@ -70,7 +70,7 @@ pub fn analysis_tab(m: &Memory) -> Option<crate::inventory::List> {
     crate::database::status_tab(m, status, tab)
 }
 
-#[derive(Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Unit {
     pub name: String,
     pub id: u16,
@@ -608,7 +608,7 @@ impl Battle {
     pub fn visible(&self) -> bool {
         !self.rows.is_empty()
             || (self.party.iter().any(Option::is_some)
-                && matches!(self.mode, 1..=25 | 28..=32 | 34..=36 | 40 | 41 | 45))
+                && matches!(self.mode, 1..=25 | 28..=32 | 34..=36 | 40 | 41 | 45..=48))
     }
     fn read_effects(&mut self, m: &Memory, save: u32, samurai: bool) -> Option<()> {
         let hud = m.plain_read32(0x57a9c8)?;
@@ -646,7 +646,21 @@ impl Battle {
         Some(())
     }
 
-    pub fn read(m: &Memory, ptr: u32) -> Option<Self> {
+    // In phase 46 stock already belongs to the incoming team, while the
+    // four slot indices still describe the outgoing one. Only its panel
+    // survives the fade. Commands, hit effects and targets do not.
+    fn outgoing(previous: &Self) -> Self {
+        Self {
+            mode: 46,
+            actor: u8::MAX,
+            party: previous.party.clone(),
+            partner: previous.partner.clone(),
+            assist: previous.assist,
+            order: previous.order,
+            ..Default::default()
+        }
+    }
+    pub fn read(m: &Memory, ptr: u32, previous: Option<&Self>) -> Option<Self> {
         let root = m.plain_read32(0x57f69c)?;
         // The target party cursor lies beyond the fourth list, at +0x424.
         let cmd = words::<{ 0x3dc + 0x48 + 4 }>(m, ptr.checked_add(0x3800)?)?;
@@ -660,6 +674,9 @@ impl Battle {
             _ => return None,
         };
         let mode = u8::try_from(word(&cmd, 0x7c)).ok()?;
+        if mode == 46 {
+            return previous.map(Self::outgoing);
+        }
         if mode > 80 {
             return None;
         }
@@ -917,6 +934,37 @@ mod tests {
         assert_eq!(slots([-1, 1, 3, -1]), [Some(-1), Some(1), Some(3), None]);
         assert_eq!(slots([-1, -4, -4, 4]), [Some(-1), None, None, Some(4)]);
         assert_eq!(slots([-1, -1, 0, 23]), [Some(-1), None, Some(0), Some(23)]);
+    }
+
+    #[test]
+    fn switching_teams_retains_the_outgoing_panel_without_commands_or_targets() {
+        use super::{Battle, Unit};
+        let mut party = Battle {
+            mode: 23,
+            partner: Some(Unit::default()),
+            assist: 6,
+            order: [Some(1), None, Some(0), None],
+            rows: vec!["Next".into()],
+            enemy_targets: 1,
+            impacts: [12; 5],
+            ..Default::default()
+        };
+        party.party[0] = Some(Unit::default());
+        party.party[2] = Some(Unit {
+            id: 32,
+            hp: 317,
+            ..Default::default()
+        });
+        let swap = Battle::outgoing(&party);
+        assert!(swap.visible());
+        assert_eq!(swap.party, party.party);
+        assert_eq!(swap.partner, party.partner);
+        assert_eq!(swap.assist, 6);
+        assert_eq!(swap.order, party.order);
+        assert_eq!(swap.party_focus(), None);
+        assert!(swap.rows.is_empty() && swap.commands.is_empty());
+        assert_eq!(swap.enemy_targets, 0);
+        assert_eq!(swap.impacts, [0; 5]);
     }
 
     #[test]

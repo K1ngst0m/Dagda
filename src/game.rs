@@ -322,7 +322,8 @@ impl Game {
         {
             next.page = Page::Battle;
             if saw(10) || saw(12) {
-                let mut battle = crate::battle::Battle::read(mem, self.command_ptr);
+                let mut battle =
+                    crate::battle::Battle::read(mem, self.command_ptr, self.battle.as_ref());
                 if let (Some(prev), Some(b)) = (&self.battle, &mut battle) {
                     b.follow_attack(prev);
                 }

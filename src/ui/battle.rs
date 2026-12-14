@@ -698,6 +698,16 @@ impl Ui {
                     self.impact(u, y, b.impacts[4], 4);
                 }
             }
+            let opacity = self.motion.party_opacity();
+            if opacity < 255 {
+                let mut fade = Paint {
+                    blend_mode: tiny_skia::BlendMode::DestinationIn,
+                    ..Default::default()
+                };
+                fade.set_color_rgba8(0, 0, 0, opacity);
+                let area = Rect::from_xywh(0., 0., 360., 540.).unwrap();
+                self.canvas.fill_rect(area, &fade, self.transform(), None);
+            }
         }
         if matches!(b.mode, 35 | 36) {
             // Group and self actions have Back and OK but no selectable rows.

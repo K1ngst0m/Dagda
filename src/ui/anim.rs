@@ -11,6 +11,7 @@ pub struct Motion {
     now: u64,
     born: u64,
     moved: u64,
+    phase_started: u64,
     pressed: Option<u64>,
     held: bool,
     before: u8,
@@ -85,6 +86,9 @@ impl Motion {
     pub fn tick(&mut self, game: &Game, now: u64, down: bool) {
         self.now = now;
         let v = game.view;
+        if v.page != self.last.page || v.mode != self.last.mode {
+            self.phase_started = now;
+        }
         // Like the room actors, the hit sprites are submitted before
         // their frame is presented. Drop the queue on leaving battle.
         if v.page == Page::Battle {
@@ -239,6 +243,18 @@ impl Motion {
         };
         eased(self.now - self.born + 1, duration)
     }
+    // The outgoing team holds for four display ticks. The incoming
+    // portraits begin four ticks into phase 47 and finish in phase 48.
+    // The command strip has its own lifetime throughout the handoff.
+    pub fn party_opacity(&self) -> u8 {
+        let age = self.now.saturating_sub(self.phase_started);
+        match self.last.mode {
+            46 => 255 - (age.saturating_sub(4).min(5) * 255 / 5) as u8,
+            47 => (age.saturating_sub(4).min(6) * 255 / 10) as u8,
+            48 => ((age.min(4) + 6) * 255 / 10) as u8,
+            _ => 255,
+        }
+    }
     pub fn slide(&self) -> f32 {
         eased(self.now - self.moved + 1, 6)
     }
@@ -332,6 +348,35 @@ impl Motion {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn both_team_changes_fade_the_party_without_dismissing_the_controls() {
+        let mut game = Game::default();
+        game.view.page = Page::Battle;
+        let mut m = Motion::default();
+        for start in [14021, 16107] {
+            for (t, mode, alpha) in [
+                (0, 46, 255),
+                (4, 46, 255),
+                (8, 46, 51),
+                (10, 47, 0),
+                (14, 47, 0),
+                (16, 47, 51),
+                (20, 48, 153),
+                (23, 48, 229),
+                (24, 14, 255),
+            ] {
+                game.view.mode = mode;
+                game.battle = Some(crate::battle::Battle {
+                    mode,
+                    party: [Some(Unit::default()), None, None, None],
+                    ..Default::default()
+                });
+                m.tick(&game, start + t, false);
+                assert_eq!(m.party_opacity(), alpha);
+                assert!(m.live && !m.exiting());
+            }
+        }
+    }
     #[test]
     fn scan_strip_finishes_after_the_controller_unlocks() {
         let mut m = Motion::default();
