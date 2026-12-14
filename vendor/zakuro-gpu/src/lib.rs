@@ -888,6 +888,15 @@ impl Gpu {
         None
     }
 
+    /// The single-screen compositor consumes the live transfer in its
+    /// original orientation. Only materialize standalone images on request.
+    #[cfg(feature = "vulkan")]
+    pub fn compose_transfers(&mut self) {
+        if let Some(hardware) = self.resources.hardware.as_mut() {
+            hardware.compose_transfers();
+        }
+    }
+
     /// Prepare lossless movie readbacks as part of the next transfer.
     #[cfg(feature = "vulkan")]
     pub fn movie_playback(&mut self, active: bool) {

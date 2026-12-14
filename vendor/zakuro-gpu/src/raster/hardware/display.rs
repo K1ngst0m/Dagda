@@ -7,6 +7,7 @@ pub(super) struct Display {
     pub(super) movie: Option<Compute>,
     pub(super) reduced: Option<Buffer>,
     pub(super) playing: bool,
+    pub(super) composed: bool,
     // Match the image the LCD actually selects. A later transfer can be
     // in flight by then, even to another surface for the same screen.
     pub(super) movies: VecDeque<(vk::ImageView, u64, Buffer)>,
@@ -30,6 +31,10 @@ fn movie_bytes(w: u32, h: u32) -> u64 {
 }
 
 impl Hardware {
+    pub(crate) fn compose_transfers(&mut self) {
+        self.display.composed = true;
+    }
+
     pub(crate) fn movie_playback(&mut self, active: bool) {
         self.display.playing = active;
     }
@@ -207,8 +212,9 @@ impl Hardware {
             Some((screen, i))
         };
         let Some((screen, index)) = previous.and_then(find).or_else(|| find(current)) else { return Ok(None) };
-        let twin =
-            between && self.surfaces[index].twinned && self.surfaces[index].twin_upright.as_ref().is_some_and(|u| u.batch == screen.batch);
+        let target = &self.surfaces[index];
+        let twin = between && target.twinned && (target.pending_screen == Some((screen.batch, true))
+            || target.twin_upright.as_ref().is_some_and(|u| u.batch == screen.batch));
         let source = self.surface_view(index, twin);
         // Both bindings are read-only rgba8. With the filter off the shader
         // ignores the role value, so no coverage attachment or grid is needed.

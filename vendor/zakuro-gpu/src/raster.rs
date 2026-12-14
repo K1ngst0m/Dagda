@@ -6806,10 +6806,13 @@ mod tests {
             output_format: Rgba8,
         };
         // each scene drawn plainly, and with what moved in between
-        let scene = |red: f32, between: Option<f32>, scale: u32| -> Option<(Vec<u8>, Option<Vec<u8>>)> {
+        let scene = |red: f32, between: Option<f32>, scale: u32, composed: bool| -> Option<(Vec<u8>, Option<Vec<u8>>)> {
             let device = hardware::own_device().ok()?;
             let mut hardware = hardware::Hardware::with_device(std::sync::Arc::new(device), true, None).unwrap();
             assert_eq!(hardware.set_scale(scale), scale);
+            if composed {
+                hardware.compose_transfers();
+            }
             hardware.set_twins(between.is_some());
             let mut resources = Resources { hardware: Some(hardware), ..Default::default() };
             let mut memory = ConsoleMemory::default();
@@ -6828,7 +6831,12 @@ mod tests {
             let hardware = resources.hardware.as_mut().unwrap();
             assert!(hardware.display_transfer(&mut memory, &transfer).unwrap());
             let screen = hardware.screen(OUTPUT, (SIZE, SIZE), SIZE, Rgba8, &[]).expect("drawn on the GPU");
+            if composed {
+                hardware.set_twins(false);
+            }
             let (own, _) = hardware.upright_pixels(screen, false).unwrap();
+            assert!(hardware.screen_image(screen).unwrap().is_some());
+            assert_eq!(hardware.between_image(screen).unwrap().is_some(), between.is_some());
             let twin = between.map(|_| {
                 let expected = hardware.upright_pixels(screen, true).unwrap().0;
                 let (view, _) = hardware.upright_view(screen, true).expect("borrowed twin");
@@ -6846,24 +6854,35 @@ mod tests {
                     }
                     result
                 };
-                for (image, interpolated) in [(&own, false), (twin.as_ref().unwrap(), true)] {
+                for (image, interpolated) in std::iter::once((&own, false)).chain(twin.as_ref().map(|image| (image, true))) {
                     let (movie, actual_scale) = hardware.movie_view(screen, interpolated).expect("integer-enlarged frame");
                     assert_eq!(actual_scale, 1);
                     assert!(movie == reduced(image), "native samples must match the same picture");
                 }
             }
+            // Reusing the address replaces its earlier standalone view,
+            // including when this transfer has not yet needed conversion.
+            assert!(hardware.display_transfer(&mut memory, &transfer).unwrap());
+            assert!(hardware.screen_image(screen).unwrap().is_none());
+            let latest = hardware.screen(OUTPUT, (SIZE, SIZE), SIZE, Rgba8, &[]).unwrap();
+            assert_ne!(latest.batch, screen.batch);
+            assert!(hardware.screen_image(latest).unwrap().is_some());
             Some((own, twin))
         };
-        let Some((own, Some(between))) = scene(-1.0, Some(-0.5), 1) else { return };
-        let (plain, _) = scene(-1.0, None, 1).unwrap();
-        let (halfway, _) = scene(-0.5, None, 1).unwrap();
+        let Some((own, Some(between))) = scene(-1.0, Some(-0.5), 1, false) else { return };
+        let (plain, _) = scene(-1.0, None, 1, false).unwrap();
+        let (halfway, _) = scene(-0.5, None, 1, false).unwrap();
         let colors: std::collections::HashSet<&[u8]> = own.chunks(4).collect();
         assert_eq!(colors.len(), 3, "the background and both bands");
         assert!(own == plain, "the title's own picture");
         assert!(between == halfway, "the picture in between");
         assert!(own != between);
-        for scale in 2..=4 {
-            scene(-1.0, Some(-0.5), scale).unwrap();
+        for scale in 1..=4 {
+            for offset in [None, Some(-0.5)] {
+                let eager = scene(-1.0, offset, scale, false).unwrap();
+                let composed = scene(-1.0, offset, scale, true).unwrap();
+                assert!(composed == eager, "standalone views at {scale}x with twin {offset:?}");
+            }
         }
     }
 }

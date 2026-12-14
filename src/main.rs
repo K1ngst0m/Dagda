@@ -392,6 +392,9 @@ fn play(
         .transpose()?;
     let shared = desktop.as_ref().and_then(|d| d.shared.clone());
     let mut system = engine::boot(options, clock, &mut active, shared)?;
+    if desktop.is_some() && !options.console {
+        system.gpu.compose_transfers();
+    }
     if let Some(session) = achievements {
         session.boot(active.modified);
     }

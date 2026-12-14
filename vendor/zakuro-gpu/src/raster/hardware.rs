@@ -669,6 +669,9 @@ struct Surface {
     screen: Option<Capture>,
     /// the picture screen would copy out, kept on the GPU instead when the presenter shares the device
     upright: Option<Upright>,
+    /// Transfer batch and whether it supplied an interpolated partner.
+    /// The compositor reads both in their original orientation.
+    pending_screen: Option<(u64, bool)>,
     /// counts the changes to the image, for the textures copied from it
     generation: u64,
     /// the buffer as frame interpolation's in between picture has it, kept made for next time once it no longer differs
@@ -823,6 +826,7 @@ impl Surface {
 
     /// the image holds something new, the copies of it are old
     fn replaced(&mut self) {
+        self.pending_screen = None;
         self.generation += 1;
         for capture in [&mut self.capture, &mut self.screen].into_iter().flatten() {
             capture.current = false;
@@ -2684,6 +2688,7 @@ impl Hardware {
                     native,
                     screen: None,
                     upright: None,
+                    pending_screen: None,
                     generation: 0,
                     twin: None,
                     layers: [None, None],
@@ -4728,10 +4733,13 @@ impl Hardware {
         if !self.direct {
             self.capture(target)?;
         }
-        // turned upright for showing at any scale, at the console's own too, that beats the CPU waiting for the GPU and decoding the buffer
-        self.capture_screen(target)?;
-        if twinned && self.direct {
-            self.upright_image(target, true)?;
+        if self.direct && self.display.composed && !self.display.playing {
+            self.surfaces[target].pending_screen = Some((self.batch, twinned));
+        } else {
+            self.capture_screen(target)?;
+            if twinned && self.direct {
+                self.upright_image(target, true)?;
+            }
         }
         self.submit()?;
         Ok(true)
@@ -5265,8 +5273,14 @@ impl Hardware {
         self.end_rendering();
         self.barrier();
         let batch = self.batch;
-        let from = self.surface_view(index, twin);
         let surface = &mut self.surfaces[index];
+        // A transfer keeps its partner even if the following refresh
+        // switches interpolation off before a screenshot is requested.
+        let from = if twin {
+            surface.twin.as_ref().ok_or("missing transfer partner")?.view
+        } else {
+            surface.image.view
+        };
         let upright = match twin {
             true => surface.twin_upright.as_mut(),
             false => surface.upright.as_mut(),
@@ -5298,7 +5312,7 @@ impl Hardware {
         }
         // Start the lossless movie check in the transfer batch. The
         // front buffer may not be selected until a later guest refresh.
-        if upright.playback_source && self.display.playing && (2..=4).contains(&self.scale)
+        if upright.playback_source && surface.pending_screen.is_none() && self.display.playing && (2..=4).contains(&self.scale)
             && surface.height == 400 && surface.width == 240
         {
             let view = upright.image.view;
@@ -5306,6 +5320,26 @@ impl Hardware {
                 log::debug!("skipping movie prefetch: {err}");
             }
         }
+        Ok(())
+    }
+
+    /// A screenshot, a movie transition or a non-composited fallback
+    /// needs standalone views. Keep the original transfer's identity for
+    /// both pictures, even when conversion happens several batches later.
+    fn prepare_upright(&mut self, index: usize) -> Result<(), String> {
+        let Some((batch, twin)) = self.surfaces[index].pending_screen else { return Ok(()) };
+        self.begin()?;
+        self.upright_image(index, false)?;
+        if twin {
+            self.upright_image(index, true)?;
+        }
+        self.submit()?;
+        let surface = &mut self.surfaces[index];
+        surface.upright.as_mut().expect("recorded above").batch = batch;
+        if twin {
+            surface.twin_upright.as_mut().expect("recorded above").batch = batch;
+        }
+        surface.pending_screen = None;
         Ok(())
     }
 
@@ -5318,6 +5352,7 @@ impl Hardware {
     fn read_upright(&mut self, screen: ScreenRef, twin: bool, crop: bool, movie: bool) -> Result<(&[u8], u32), String> {
         let (row_pixels, rows) = screen.size;
         let index = self.surfaces.iter().position(|s| s.addr == screen.addr && s.width == row_pixels && s.height == rows).ok_or("no surface")?;
+        self.prepare_upright(index)?;
         let upright = match twin {
             true => self.surfaces[index].twin_upright.as_mut().filter(|upright| upright.batch == screen.batch),
             false => self.surfaces[index].upright.as_mut(),
@@ -5430,6 +5465,7 @@ impl Hardware {
             s.addr == screen.addr && s.width == row_pixels && s.height == rows && s.kind == Kind::Color(screen.format) && !s.tiled
         });
         let Some(index) = found else { return Ok(None) };
+        self.prepare_upright(index)?;
         let upright = match twin {
             true => self.surfaces[index].twin_upright.as_ref(),
             false => self.surfaces[index].upright.as_ref(),
@@ -5477,9 +5513,10 @@ impl Hardware {
             return None;
         }
         let (surface, size) = (s.addr, (s.width, s.height));
-        let batch = match &mut s.upright {
-            Some(upright) => upright.current.then_some(upright.batch)?,
-            None => {
+        let batch = match (s.pending_screen, &s.upright) {
+            (Some((batch, _)), _) => batch,
+            (None, Some(upright)) => upright.current.then_some(upright.batch)?,
+            (None, None) => {
                 let screen = s.screen.as_mut().filter(|screen| screen.current)?;
                 screen.watched = true;
                 screen.batch
@@ -6590,6 +6627,7 @@ mod tests {
                 native: None,
                 screen: None,
                 upright: None,
+                pending_screen: None,
                 generation: 0,
                 twin: None,
                 layers: [None, None],
