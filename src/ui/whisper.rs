@@ -30,10 +30,13 @@ impl Ui {
                 if pinned {
                     self.shade(x, top, w, h - 2, 0x12608d, 190);
                 }
-                if slot.boosted {
-                    self.shade(x, top + 3, w, h - 6, 0x315908, 115);
-                }
-                self.skill_strip((x, top + h / 2, w, h), &slot.entry, &slot.skill, on);
+                self.tinted_skill_strip(
+                    (x, top + h / 2, w, h),
+                    &slot.entry,
+                    &slot.skill,
+                    on,
+                    slot.boosted.then_some(0xb3f442),
+                );
                 if slot.blocked {
                     self.shade(x + 2, top + 3, w - 4, h - 6, 0x030407, 142);
                 }

@@ -24,6 +24,46 @@ pub struct Whisper {
     pub source: u8,
     pub help: Vec<String>,
 }
+// Both columns show zero MP for passives, but they cannot be taught.
+// The empty hero slot and End have neither a cost nor a skill.
+fn lesson(id: u16, active: impl FnOnce() -> Option<SkillInfo>) -> (SkillInfo, bool) {
+    match id {
+        0 | u16::MAX => (SkillInfo::default(), false),
+        401.. => (
+            SkillInfo {
+                cost: Some(0),
+                ..Default::default()
+            },
+            false,
+        ),
+        _ => {
+            let skill = active().unwrap_or_default();
+            let teachable = skill.cost.is_some();
+            (skill, teachable)
+        }
+    }
+}
+
+#[test]
+fn passive_cost_does_not_make_a_skill_teachable() {
+    for id in [441, 466, 494] {
+        let (skill, teachable) = lesson(id, || None);
+        assert_eq!(skill.cost, Some(0));
+        assert!(!teachable);
+    }
+    assert_eq!(lesson(0, || None).0.cost, None);
+    assert_eq!(lesson(u16::MAX, || None).0.cost, None);
+    assert_eq!(lesson(24, || None).0.cost, None);
+    let (skill, teachable) = lesson(24, || {
+        Some(SkillInfo {
+            cost: Some(48),
+            rank: 1,
+            ..Default::default()
+        })
+    });
+    assert_eq!((skill.cost, skill.rank, teachable), (Some(48), 1, true));
+}
+
 impl Whisper {
     pub fn read(m: &Memory, p: u32) -> Option<Self> {
         let phase = m.plain_read32(p.checked_add(0x436c)?)?;
@@ -68,15 +108,12 @@ impl Whisper {
                 // The left grid stages rank increases before they reach the save.
                 // +0xc8 holds the skill ids, followed by the eight upgrade flags.
                 let boosted = !teach && id != 0 && half(&work, 0xd8 + i * 2) != 0;
-                let skill = if id == 0 {
-                    SkillInfo::default()
-                } else {
+                let (skill, teachable) = lesson(id, || {
                     teaching_skill(m, if teach { index } else { -1 }, id, boosted)
-                        .unwrap_or_default()
-                };
+                });
                 let blocked = teach
                     && !end
-                    && (skill.cost.is_none() || slots[0].iter().any(|s: &Slot| s.entry.id == id));
+                    && (!teachable || slots[0].iter().any(|s: &Slot| s.entry.id == id));
                 slots[side].push(Slot {
                     entry: Entry {
                         id,

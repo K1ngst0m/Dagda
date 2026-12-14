@@ -320,10 +320,21 @@ impl Ui {
     }
     pub(super) fn skill_strip(
         &mut self,
+        bounds: (i32, i32, i32, i32),
+        entry: &crate::inventory::Entry,
+        info: &crate::inventory::SkillInfo,
+        on: bool,
+    ) {
+        self.tinted_skill_strip(bounds, entry, info, on, None);
+    }
+
+    pub(super) fn tinted_skill_strip(
+        &mut self,
         (x, mid, w, h): (i32, i32, i32, i32),
         entry: &crate::inventory::Entry,
         info: &crate::inventory::SkillInfo,
         on: bool,
+        tint: Option<u32>,
     ) {
         let tall = h > 37;
         let mut left = x + if on { -8 } else { 8 };
@@ -391,7 +402,7 @@ impl Ui {
             } else if on {
                 AQUA
             } else {
-                LIGHT
+                tint.unwrap_or(LIGHT)
             },
             true,
             &entry.name,
