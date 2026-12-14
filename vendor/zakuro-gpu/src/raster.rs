@@ -6673,7 +6673,11 @@ mod tests {
                         assert!((l - x - half[0]).abs() < 1e-6 && (t - y - half[1]).abs() < 1e-6);
                         assert!((x + w - r - half[0]).abs() < 1e-6 && (y + h - b - half[1]).abs() < 1e-6);
                         let width = width as usize;
-                        (top..bottom).flat_map(|row| pixels[(row * width + left) * 4..(row * width + right) * 4].to_vec()).collect()
+                        let expected: Vec<_> = (top..bottom).flat_map(|row| pixels[(row * width + left) * 4..(row * width + right) * 4].to_vec()).collect();
+                        let (view, actual_scale) = hardware.upright_view(screen, false).expect("borrowed crop");
+                        assert_eq!(actual_scale, scale);
+                        assert!(view == expected, "direct readback must crop the same texels at {scale}x");
+                        expected
                     }
                     None => hardware.picture(screen).unwrap().expect("copied").0.to_vec(),
                 };
@@ -6744,7 +6748,12 @@ mod tests {
             assert!(hardware.display_transfer(&mut memory, &transfer).unwrap());
             let screen = hardware.screen(OUTPUT, (SIZE, SIZE), SIZE, Rgba8, &[]).expect("drawn on the GPU");
             let (own, _) = hardware.upright_pixels(screen, false).unwrap();
-            let twin = between.map(|_| hardware.upright_pixels(screen, true).unwrap().0);
+            let twin = between.map(|_| {
+                let expected = hardware.upright_pixels(screen, true).unwrap().0;
+                let (view, _) = hardware.upright_view(screen, true).expect("borrowed twin");
+                assert!(view == expected, "the second read must still sample the interpolated picture");
+                expected
+            });
             Some((own, twin))
         };
         let Some((own, Some(between))) = scene(-1.0, Some(-0.5)) else { return };

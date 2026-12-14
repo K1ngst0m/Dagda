@@ -885,33 +885,32 @@ fn play(
                     options.aspect,
                 )?;
             } else {
-                let direct = source.and_then(|((screen, between), _, _)| {
-                    system
-                        .gpu
-                        .upright_picture(screen, between)
-                        .map(|(pixels, scale)| {
-                            uploaded_movie = source;
-                            (
-                                pixels,
-                                Screen::Top.width() * scale,
-                                Screen::Top.height() * scale,
-                            )
-                        })
-                });
-                let (pixels, w, h) = direct
-                    .or_else(|| {
-                        system
-                            .gpu
-                            .shows_directly()
-                            .then(|| system.upright_screen(Screen::Top, system.shows_between()))
-                            .flatten()
-                    })
-                    .or_else(|| system.upright_screen(Screen::Top, false))
-                    .unwrap_or_else(|| system.read_screen_scaled(Screen::Top));
-                let (pixels, w, h) = if movie {
-                    film.fit(&pixels, w, h, options.aspect)
+                let direct = match source {
+                    Some(((screen, between), _, _)) => system.gpu.upright_view(screen, between),
+                    None => None,
+                };
+                let fallback;
+                let (pixels, w, h) = if let Some((pixels, scale)) = direct {
+                    uploaded_movie = source;
+                    (
+                        pixels,
+                        Screen::Top.width() * scale,
+                        Screen::Top.height() * scale,
+                    )
                 } else {
-                    (pixels.as_slice(), w, h)
+                    fallback = system
+                        .gpu
+                        .shows_directly()
+                        .then(|| system.upright_screen(Screen::Top, system.shows_between()))
+                        .flatten()
+                        .or_else(|| system.upright_screen(Screen::Top, false))
+                        .unwrap_or_else(|| system.read_screen_scaled(Screen::Top));
+                    (fallback.0.as_slice(), fallback.1, fallback.2)
+                };
+                let (pixels, w, h) = if movie {
+                    film.fit(pixels, w, h, options.aspect)
+                } else {
+                    (pixels, w, h)
                 };
                 if let Some(host) = &mut desktop {
                     host.present(

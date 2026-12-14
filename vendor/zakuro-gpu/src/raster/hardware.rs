@@ -5163,7 +5163,7 @@ impl Hardware {
     }
 
     /// the image a screen's picture (or the in between one) is upright in, read back, and its width, it waits for the GPU
-    pub(crate) fn upright_pixels(&mut self, screen: ScreenRef, twin: bool) -> Result<(Vec<u8>, u32), String> {
+    fn read_upright(&mut self, screen: ScreenRef, twin: bool, crop: bool) -> Result<(&[u8], u32), String> {
         let (row_pixels, rows) = screen.size;
         let index = self.surfaces.iter().position(|s| s.addr == screen.addr && s.width == row_pixels && s.height == rows).ok_or("no surface")?;
         let upright = match twin {
@@ -5171,7 +5171,22 @@ impl Hardware {
             false => self.surfaces[index].upright.as_ref(),
         };
         let image = upright.ok_or("nothing upright")?.image.image;
-        let (width, height) = (rows * self.scale, row_pixels * self.scale);
+        // A landscape image stores the screen's buffer rows as columns.
+        // Copy the exact visible rectangle directly into a packed buffer.
+        let (first, count, columns) = if crop {
+            (screen.rows.0, screen.rows.1, screen.columns)
+        } else {
+            (0, rows, row_pixels)
+        };
+        if count == 0 || columns == 0 || first > rows || count > rows - first || columns > row_pixels {
+            return Err("invalid upright crop".into());
+        }
+        let (width, height) = (count * self.scale, columns * self.scale);
+        let offset = vk::Offset3D {
+            x: (first * self.scale) as i32,
+            y: ((row_pixels - columns) * self.scale) as i32,
+            z: 0,
+        };
         self.reserve_output(u64::from(width * height * 4))?;
         let dst = self.display.output.as_ref().unwrap().buffer;
         self.begin()?;
@@ -5180,6 +5195,7 @@ impl Hardware {
         self.barrier();
         let region = vk::BufferImageCopy::default()
             .image_subresource(vk::ImageSubresourceLayers::default().aspect_mask(vk::ImageAspectFlags::COLOR).layer_count(1))
+            .image_offset(offset)
             .image_extent(vk::Extent3D { width, height, depth: 1 });
         let to_host = [vk::MemoryBarrier2::default()
             .src_stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
@@ -5194,15 +5210,28 @@ impl Hardware {
         self.submit()?;
         self.wait()?;
         let buffer = self.display.output.as_ref().unwrap();
-        // The host copy finishes while we still exclusively own the mapped buffer.
+        // The fence has retired. The slice borrows the device exclusively
+        // until the caller finishes sampling it, including any SDL upload.
         unsafe {
             if buffer.incoherent {
                 let range = [vk::MappedMemoryRange::default().memory(buffer.memory).offset(0).size(vk::WHOLE_SIZE)];
                 self.device.invalidate_mapped_memory_ranges(&range).map_err(vk_error("invalidate memory"))?;
             }
-            let pixels = std::slice::from_raw_parts(buffer.mapped, (width * height * 4) as usize).to_vec();
+            let pixels = std::slice::from_raw_parts(buffer.mapped, (width * height * 4) as usize);
             Ok((pixels, width))
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn upright_pixels(&mut self, screen: ScreenRef, twin: bool) -> Result<(Vec<u8>, u32), String> {
+        let (pixels, width) = self.read_upright(screen, twin, false)?;
+        Ok((pixels.to_vec(), width))
+    }
+
+    pub(crate) fn upright_view(&mut self, screen: ScreenRef, between: bool) -> Option<(&[u8], u32)> {
+        let scale = self.scale;
+        let (pixels, _) = self.read_upright(screen, between, true).ok()?;
+        Some((pixels, scale))
     }
 
     /// the image a screen's picture is upright in, for a presenter sharing the device,
@@ -5210,13 +5239,6 @@ impl Hardware {
     /// the batch that drew it goes to the GPU first, so it runs b4 whatever the presenter submits next
     pub(crate) fn screen_image(&mut self, screen: ScreenRef) -> Result<Option<crate::GpuScreen>, String> {
         self.upright_screen(screen, false)
-    }
-
-    /// a screen's picture or the in between one, upright RGBA like the screen shows it, plus the scale it's at,
-    /// read back from the GPU, which it waits for
-    pub(crate) fn upright_picture(&mut self, screen: ScreenRef, between: bool) -> Option<Picture> {
-        let (pixels, _) = self.upright_pixels(screen, between).ok()?;
-        Some((crop(Arc::new(pixels), screen, self.scale), self.scale))
     }
 
     /// the image the picture between a screen's picture and the one b4 is upright in,

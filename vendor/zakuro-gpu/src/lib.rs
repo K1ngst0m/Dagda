@@ -863,9 +863,16 @@ impl Gpu {
     /// a screen's picture or the in between one, upright RGBA like the screen shows it, plus the scale it's at,
     /// read back from the GPU showing the screens for saving it, it waits for the GPU
     pub fn upright_picture(&mut self, screen: ScreenRef, between: bool) -> Option<Picture> {
+        let (pixels, scale) = self.upright_view(screen, between)?;
+        Some((std::sync::Arc::new(pixels.to_vec()), scale))
+    }
+
+    /// Borrow a packed upright picture until the next graphics operation.
+    /// Suitable for immediate playback without allocating an owned snapshot.
+    pub fn upright_view(&mut self, screen: ScreenRef, between: bool) -> Option<(&[u8], u32)> {
         #[cfg(feature = "vulkan")]
         if let Some(hardware) = self.resources.hardware.as_mut() {
-            return hardware.upright_picture(screen, between);
+            return hardware.upright_view(screen, between);
         }
         #[cfg(not(feature = "vulkan"))]
         let _ = (screen, between);
