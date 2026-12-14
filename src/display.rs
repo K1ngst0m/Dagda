@@ -83,11 +83,13 @@ pub fn render<'a>(
     mask: u32,
     gain: u8,
     sharpness: u8,
+    target: Option<zakuro_gpu::PresentImage<'_>>,
 ) -> crate::Result<Option<&'a [u8]>> {
     let layout = crate::ui::layout::Layout::new(size, aspect, ui.edges);
     let (opacity, dy) = ui.presentation();
     let (cw, ch) = (ui.canvas.width(), ui.canvas.height());
     let params = zakuro_gpu::DisplayParams {
+        target,
         size: [size.0, size.1],
         canvas: if ui.active { [cw, ch] } else { [0, 0] },
         revision: ui.generation,
@@ -157,6 +159,7 @@ pub fn compare(
                     11
                 },
                 if name == "sharpen-scene" { 80 } else { 0 },
+                None,
             )?
             .ok_or("No layered screen for comparison")?;
             println!(

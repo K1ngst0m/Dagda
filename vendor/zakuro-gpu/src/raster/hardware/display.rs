@@ -143,7 +143,10 @@ impl Hardware {
         }
         // The preceding display submission is complete before these mapped
         // buffers are reused. No per-frame Vulkan allocation or guest write.
-        self.reserve_output(bytes)?;
+        let target = params.target.as_ref().filter(|t| std::ptr::eq(t.device, &*self._shared) && t.size == [w, h]);
+        if target.is_none() {
+            self.reserve_output(bytes)?;
+        }
         if self.display.ui.as_ref().is_none_or(|b| b.size < ui_bytes) {
             let next = self.buffer(ui_bytes, vk::BufferUsageFlags::STORAGE_BUFFER, false)?;
             if let Some(old) = self.display.ui.replace(next) {
@@ -159,7 +162,6 @@ impl Hardware {
         self.end_rendering();
         self.barrier();
         self.mark(Work::Capture, false);
-        let output = self.display.output.as_ref().unwrap();
         let ui = self.display.ui.as_ref().unwrap();
         let images = [source, tag].map(|v| [vk::DescriptorImageInfo::default().image_view(v).image_layout(vk::ImageLayout::GENERAL)]);
         let mut buffers = [(scratch, grid_size), (ui.buffer, ui_bytes), (scratch, bytes)]
@@ -197,17 +199,45 @@ impl Hardware {
                     .dst_access_mask(vk::AccessFlags2::SHADER_READ | vk::AccessFlags2::TRANSFER_READ)];
                 self.device.cmd_pipeline_barrier2(self.commands, &vk::DependencyInfo::default().memory_barriers(&barrier));
             }
-            let copy = [vk::BufferCopy::default().src_offset(grid_size).size(bytes)];
-            self.device.cmd_copy_buffer(self.commands, scratch, output.buffer, &copy);
-            let host = [vk::MemoryBarrier2::default()
-                .src_stage_mask(vk::PipelineStageFlags2::TRANSFER)
-                .src_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
-                .dst_stage_mask(vk::PipelineStageFlags2::HOST)
-                .dst_access_mask(vk::AccessFlags2::HOST_READ)];
-            self.device.cmd_pipeline_barrier2(self.commands, &vk::DependencyInfo::default().memory_barriers(&host));
+            if let Some(target) = target {
+                // SDL samples this exact image on the same queue. Order
+                // against its previous draw and return it in its original
+                // layout. The scratch buffer never leaves device memory.
+                let color = vk::ImageAspectFlags::COLOR;
+                let range = vk::ImageSubresourceRange::default().aspect_mask(color).level_count(1).layer_count(1);
+                let read = vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL;
+                let write = vk::ImageLayout::TRANSFER_DST_OPTIMAL;
+                let image = vk::ImageMemoryBarrier2::default().image(target.image).subresource_range(range)
+                    .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED).dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED);
+                let to_copy = [image.old_layout(read).new_layout(write)
+                    .src_stage_mask(vk::PipelineStageFlags2::FRAGMENT_SHADER).src_access_mask(vk::AccessFlags2::SHADER_SAMPLED_READ)
+                    .dst_stage_mask(vk::PipelineStageFlags2::TRANSFER).dst_access_mask(vk::AccessFlags2::TRANSFER_WRITE)];
+                self.device.cmd_pipeline_barrier2(self.commands, &vk::DependencyInfo::default().image_memory_barriers(&to_copy));
+                let copy = [vk::BufferImageCopy::default().buffer_offset(grid_size)
+                    .image_subresource(vk::ImageSubresourceLayers::default().aspect_mask(color).layer_count(1))
+                    .image_extent(vk::Extent3D { width: w, height: h, depth: 1 })];
+                self.device.cmd_copy_buffer_to_image(self.commands, scratch, target.image, write, &copy);
+                let to_sample = [image.old_layout(write).new_layout(read)
+                    .src_stage_mask(vk::PipelineStageFlags2::TRANSFER).src_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
+                    .dst_stage_mask(vk::PipelineStageFlags2::FRAGMENT_SHADER).dst_access_mask(vk::AccessFlags2::SHADER_SAMPLED_READ)];
+                self.device.cmd_pipeline_barrier2(self.commands, &vk::DependencyInfo::default().image_memory_barriers(&to_sample));
+            } else {
+                let output = self.display.output.as_ref().unwrap();
+                let copy = [vk::BufferCopy::default().src_offset(grid_size).size(bytes)];
+                self.device.cmd_copy_buffer(self.commands, scratch, output.buffer, &copy);
+                let host = [vk::MemoryBarrier2::default()
+                    .src_stage_mask(vk::PipelineStageFlags2::TRANSFER)
+                    .src_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
+                    .dst_stage_mask(vk::PipelineStageFlags2::HOST)
+                    .dst_access_mask(vk::AccessFlags2::HOST_READ)];
+                self.device.cmd_pipeline_barrier2(self.commands, &vk::DependencyInfo::default().memory_barriers(&host));
+            }
         }
         self.submit()?;
         self.wait()?;
+        if target.is_some() {
+            return Ok(Some(&[]));
+        }
         let out = self.display.output.as_ref().unwrap();
         // Wait above covers the dispatch and host-read barrier.
         unsafe {

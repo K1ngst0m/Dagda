@@ -61,17 +61,20 @@ pub fn boot(
     options: &crate::Options,
     clock: Option<u64>,
     active: &mut crate::mods::Active,
+    shared: Option<std::sync::Arc<zakuro_gpu::SharedDevice>>,
 ) -> Result<System> {
     let (path, data) = (&options.game, &options.data);
-    let device = options
-        .interpolate
-        .then(|| {
-            zakuro_gpu::SharedDevice::new()
-                .map(std::sync::Arc::new)
-                .map_err(|e| log::warn!("Vulkan: {e}"))
-                .ok()
-        })
-        .flatten();
+    let device = shared.or_else(|| {
+        options
+            .interpolate
+            .then(|| {
+                zakuro_gpu::SharedDevice::new()
+                    .map(std::sync::Arc::new)
+                    .map_err(|e| log::warn!("Vulkan: {e}"))
+                    .ok()
+            })
+            .flatten()
+    });
     let managed = if options.safe_mode || options.console || active.selection.failure().is_some() {
         None
     } else {

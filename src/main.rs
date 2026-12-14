@@ -380,7 +380,18 @@ fn play(
     }
     let mut replay = options.replay.as_deref().map(Replay::open).transpose()?;
     let clock = replay.as_ref().map(Replay::clock).or(options.clock);
-    let mut system = engine::boot(options, clock, &mut active)?;
+    let mut desktop = (!options.headless)
+        .then(|| {
+            desktop::Desktop::open_game(
+                &options.prefs,
+                &options.data,
+                options.frames.is_some(),
+                options.interpolate,
+            )
+        })
+        .transpose()?;
+    let shared = desktop.as_ref().and_then(|d| d.shared.clone());
+    let mut system = engine::boot(options, clock, &mut active, shared)?;
     if let Some(session) = achievements {
         session.boot(active.modified);
     }
@@ -395,9 +406,6 @@ fn play(
     }
     println!("startup safe={} manage_mods={} fullscreen={} ui={} text={} voice={} movies={} layers={} gain={} sharpness={}",
         options.safe_mode,options.manage_mods,options.prefs.full_screen(),options.prefs.ui_locale, options.prefs.text_locale,options.prefs.voice_locale, options.prefs.movie_policy,options.prefs.layers(),options.prefs.filter_gain,options.prefs.sharpness);
-    let mut desktop = (!options.headless)
-        .then(|| desktop::Desktop::open(&options.prefs, &options.data, options.frames.is_some()))
-        .transpose()?;
     if let Some(host) = &mut desktop {
         host.menu.isolated = options.safe_mode;
         host.menu.textures.live = std::mem::take(&mut active.live_textures);
@@ -418,12 +426,20 @@ fn play(
     let mut overlay = None;
     let frames = options.frames.unwrap_or(u64::MAX);
     // Benchmark only bounded desktop replays. Never skip late pictures. Keep
-    // measurement I/O outside the timed loop and preserve the recorded clock.
+    // measurement I/O outside each timed interval and preserve the recorded clock.
     let bench = desktop.is_some()
         && options.frames.is_some()
         && replay.is_some()
-        && std::env::var_os("DAGDA_BENCHMARK").is_some();
-    let mut timings = Vec::new();
+        && std::env::var("DAGDA_BENCHMARK").as_deref() == Ok("1");
+    let mut timings = if bench {
+        use std::io::Write;
+        let mut file =
+            std::io::BufWriter::new(fs::File::create(options.data.join("benchmark.tsv"))?);
+        writeln!(file, "frame\tbetween\tmovie\tdump\tinput_ns\tguest_ns\tstate_ns\tui_ns\tdisplay_ns\tpresent_ns")?;
+        Some(file)
+    } else {
+        None
+    };
     let mut completed = 0;
     let mut between = 0u64;
     let smooth = system.gpu.interpolates();
@@ -786,6 +802,13 @@ fn play(
                     prefs.layers(),
                     prefs.filter_gain,
                     prefs.sharpness,
+                    if dump {
+                        None
+                    } else {
+                        desktop
+                            .as_ref()
+                            .and_then(|host| host.target(texture.as_ref(), size))
+                    },
                 )?
             } else {
                 None
@@ -856,9 +879,14 @@ fn play(
                 save_ppm(&capture.join(format!("{name}-{frame}.ppm")), &pixels, w, h)?;
             }
         }
-        if let (Some(first), Some(guest), Some(state), Some(overlay), Some(output)) =
-            (begin, guest_end, composed, overlay_end, output_end)
-        {
+        if let (Some(file), Some(first), Some(guest), Some(state), Some(overlay), Some(output)) = (
+            &mut timings,
+            begin,
+            guest_end,
+            composed,
+            overlay_end,
+            output_end,
+        ) {
             let stamp = [
                 first,
                 started,
@@ -870,7 +898,13 @@ fn play(
             ];
             let ns: [u64; 6] =
                 std::array::from_fn(|i| stamp[i + 1].duration_since(stamp[i]).as_nanos() as u64);
-            timings.push((frame, system.shows_between(), movie, dump, ns));
+            use std::io::Write;
+            let [i, g, s, u, o, p] = ns;
+            writeln!(
+                file,
+                "{frame}\t{}\t{movie}\t{dump}\t{i}\t{g}\t{s}\t{u}\t{o}\t{p}",
+                system.shows_between()
+            )?;
         } else if let Some(host) = &mut desktop {
             host.pace()
         }
@@ -889,14 +923,8 @@ fn play(
             start.elapsed().as_millis()
         )
     }
-    if bench {
+    if let Some(mut file) = timings {
         use std::io::Write;
-        let mut file =
-            std::io::BufWriter::new(fs::File::create(options.data.join("benchmark.tsv"))?);
-        writeln!(file, "frame\tbetween\tmovie\tdump\tinput_ns\tguest_ns\tstate_ns\tui_ns\tdisplay_ns\tpresent_ns")?;
-        for (f, b, m, d, [i, g, s, u, o, p]) in timings {
-            writeln!(file, "{f}\t{b}\t{m}\t{d}\t{i}\t{g}\t{s}\t{u}\t{o}\t{p}")?;
-        }
         file.flush()?;
     }
     let stats = system.recompiled.as_mut().unwrap().plugin_state().unwrap();

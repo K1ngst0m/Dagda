@@ -6152,10 +6152,14 @@ fn dynamic_state(instance: &ash::Instance, physical: vk::PhysicalDevice, logic_o
 
 /// a device of the renderer's own, on the GPU pick chooses
 pub(crate) fn own_device() -> Result<SharedDevice, String> {
+    make_device(&[], &[])
+}
+
+pub(crate) fn make_device(instance_extensions: &[*const std::ffi::c_char], device_extensions: &[*const std::ffi::c_char]) -> Result<SharedDevice, String> {
     let entry = crate::instance::entry().map_err(|e| format!("no Vulkan loader, {e}"))?;
     let app = vk::ApplicationInfo::default().application_name(c"zakuro").api_version(vk::API_VERSION_1_3);
-    let instance = crate::instance::new(&entry, &app, &[]).map_err(vk_error("create an instance"))?;
-    let made = pick(&instance).and_then(|(physical, family)| render_device(&entry, &instance, physical, family, &[]));
+    let instance = crate::instance::new(&entry, &app, instance_extensions).map_err(vk_error("create an instance"))?;
+    let made = pick(&instance).and_then(|(physical, family)| render_device(&entry, &instance, physical, family, device_extensions));
     if made.is_err() {
         // safe bc nothing made from the instance is left
         unsafe { instance.destroy_instance(None) };

@@ -27,7 +27,7 @@ use registers::*;
 pub use backend::{layout, place, GpuScreen, Overlay, OverlayMesh, OverlayTexture, OverlayVertex, PresentError, Presenter, ScreenFilter, ScreenImage, ScreenLayout, ScreenOrientation, Shown, Stereo, StereoMode, Viewport};
 pub use renderer::{DrawCall, Renderer, RendererKind, SoftwareRenderer};
 #[cfg(feature = "vulkan")]
-pub use device::SharedDevice;
+pub use device::{PresentImage, SharedDevice};
 
 /// how the GPU reaches guest memory
 pub trait GpuMemory {
@@ -156,6 +156,8 @@ pub struct ScreenRef {
 /// Final display grid and optional premultiplied PC overlay.
 #[cfg(feature = "vulkan")]
 pub struct DisplayParams<'a> {
+    /// On a direct copy, display returns Some(&[]) instead of a CPU image.
+    pub target: Option<PresentImage<'a>>,
     pub size: [u32; 2],
     pub canvas: [u32; 2],
     pub pixels: &'a [u8],

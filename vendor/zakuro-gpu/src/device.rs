@@ -2,7 +2,7 @@
 //! so the screens the renderer draws get shown straight from its images instead of copied out to the host and back
 //! up
 
-use ash::vk;
+use ash::vk::{self, Handle};
 
 /// a device, the instance it came from and its one queue, gone once the last of the renderer and presenter lets go of it
 /// both record and submit on the window's thread, so the queue needs no lock
@@ -21,6 +21,17 @@ pub struct SharedDevice {
 }
 
 impl SharedDevice {
+    /// Create a presentation-capable device for an SDL Vulkan window.
+    pub fn for_window(extensions: &[String]) -> Result<Self, String> {
+        let names = extensions.iter().map(|e| std::ffi::CString::new(e.as_bytes())).collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?;
+        let pointers = names.iter().map(|name| name.as_ptr()).collect::<Vec<_>>();
+        crate::raster::hardware::make_device(&pointers, &[ash::khr::swapchain::NAME.as_ptr()])
+    }
+
+    pub fn presentation_handles(&self) -> (u64, u64, u64, u32) {
+        (self.instance.handle().as_raw(), self.physical.as_raw(), self.device.handle().as_raw(), self.family)
+    }
+
     /// a device on the GPU the renderer would pick, w/ no presenter, to time showing the screens straight from the GPU w/o a window
     pub fn new() -> Result<SharedDevice, String> {
         crate::raster::hardware::own_device()
@@ -41,5 +52,23 @@ impl Drop for SharedDevice {
             self.device.destroy_device(None);
             self.instance.destroy_instance(None);
         }
+    }
+}
+
+/// Borrow of a texture on the shared presentation device.
+pub struct PresentImage<'a> {
+    pub(crate) device: &'a SharedDevice,
+    pub(crate) image: vk::Image,
+    pub(crate) size: [u32; 2],
+}
+
+impl<'a> PresentImage<'a> {
+    /// # Safety
+    /// The image must belong to this device, be a single-sample RGBA8
+    /// TRANSFER_DST in SHADER_READ_ONLY_OPTIMAL layout, with the given
+    /// dimensions. Keep it alive and use only the same queue until display
+    /// returns. The copy completes before returning control to the presenter.
+    pub unsafe fn borrow(device: &'a SharedDevice, image: u64, size: [u32; 2]) -> Self {
+        Self { device, image: vk::Image::from_raw(image), size }
     }
 }

@@ -138,8 +138,10 @@ impl Taps {
     }
 }
 
+mod presenter;
 pub struct Desktop {
     pub canvas: WindowCanvas,
+    pub shared: Option<std::sync::Arc<zakuro_gpu::SharedDevice>>,
     pub menu: Menu,
     pub peek: bool,
     pub typed: String,
@@ -179,10 +181,11 @@ pub struct Desktop {
     _sdl: sdl3::Sdl,
 }
 impl Desktop {
-    pub fn open(
+    pub fn open_game(
         prefs: &crate::preferences::Preferences,
         data: &std::path::Path,
         bounded: bool,
+        share: bool,
     ) -> Result<Self> {
         let fullscreen = prefs.full_screen();
         let sdl = sdl3::init()?;
@@ -199,17 +202,37 @@ impl Desktop {
             height
         };
         let width = (height as f32 * ratio).round() as u32;
-        let mut window = video
-            .window("Dagda — SMT IV: Apocalypse / FINAL", width, height)
-            .resizable()
-            .high_pixel_density()
-            .position_centered()
-            .build()?;
-        window.set_minimum_size(640, 360)?;
-        if fullscreen {
-            window.set_fullscreen(true)?
-        }
-        let canvas = window.into_canvas();
+        let window = |vulkan: bool| -> Result<_> {
+            let mut builder = video.window("Dagda — SMT IV: Apocalypse / FINAL", width, height);
+            builder.resizable().high_pixel_density().position_centered();
+            if vulkan {
+                builder.vulkan();
+            }
+            let mut window = builder.build()?;
+            window.set_minimum_size(640, 360)?;
+            if fullscreen {
+                window.set_fullscreen(true)?
+            }
+            Ok(window)
+        };
+        let use_vulkan = share
+            && matches!(video.current_video_driver(), "windows" | "wayland" | "x11")
+            && std::env::var_os("SDL_RENDER_DRIVER").is_none()
+            && std::env::var_os("DAGDA_READBACK").is_none();
+        let direct = use_vulkan
+            .then(|| {
+                window(true)
+                    .and_then(presenter::open)
+                    .map_err(|e| log::warn!("Vulkan presentation unavailable: {e}"))
+                    .ok()
+            })
+            .flatten();
+        let (canvas, shared) = if let Some((canvas, device)) = direct {
+            println!("presentation=shared-vulkan");
+            (canvas, Some(device))
+        } else {
+            (window(false)?.into_canvas(), None)
+        };
         let sound = open_sound(&sdl)
             .map_err(|e| log::warn!("Audio unavailable: {e}"))
             .ok();
@@ -220,6 +243,7 @@ impl Desktop {
         let events = sdl.event_pump()?;
         let mut desktop = Self {
             canvas,
+            shared,
             menu: Menu::new(prefs.clone(), data.to_owned()),
             peek: false,
             typed: String::new(),
@@ -1172,7 +1196,7 @@ fn desktop_options_round_trip() -> crate::Result<()> {
         .unwrap_or_else(|| "en".into())
         .into_string()
         .map_err(|_| "Invalid test locale")?;
-    let mut host = Desktop::open(&prefs, data.path(), true)?;
+    let mut host = Desktop::open_game(&prefs, data.path(), true, false)?;
     let title = zakuro_fs::Title::load(std::path::Path::new(&path))?;
     let mut ui = crate::ui::Ui::new(
         data.path(),

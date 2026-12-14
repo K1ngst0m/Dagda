@@ -55,6 +55,22 @@ pub(crate) fn new(entry: &ash::Entry, application: &vk::ApplicationInfo, extensi
     let available = unsafe { entry.enumerate_instance_extension_properties(None) }.unwrap_or_default();
     let portable = available.iter().any(|e| e.extension_name_as_c_str() == Ok(ash::khr::portability_enumeration::NAME));
     let mut extensions = extensions.to_vec();
+    // Gamescope's WSI layer can enable swapchain_maintenance1 on the
+    // logical device. Request its instance dependencies when advertised.
+    // SAFETY: All extensions passed to vkCreateInstance are live C strings.
+    let enabled = |name: &CStr| extensions.iter().any(|&p| unsafe { CStr::from_ptr(p) } == name);
+    let has_surface = enabled(ash::khr::surface::NAME);
+    if has_surface {
+        let extra = [ash::khr::get_surface_capabilities2::NAME, ash::ext::surface_maintenance1::NAME];
+        for name in extra {
+            if !available.iter().any(|e| e.extension_name_as_c_str() == Ok(name)) {
+                break;
+            }
+            if !extensions.iter().any(|&p| unsafe { CStr::from_ptr(p) } == name) {
+                extensions.push(name.as_ptr());
+            }
+        }
+    }
     let mut flags = vk::InstanceCreateFlags::empty();
     if portable {
         extensions.push(ash::khr::portability_enumeration::NAME.as_ptr());
