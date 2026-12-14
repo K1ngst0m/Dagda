@@ -457,6 +457,7 @@ fn play(
     };
     let mut observer = game::Game::default();
     let mut film = film::Film::default();
+    let mut uploaded_movie = None;
     let mut nav = controls::Navigation::default();
     let mut ui = if !options.console && (!options.headless || !options.dump.is_empty()) {
         Some(ui::Ui::new(
@@ -788,6 +789,13 @@ fn play(
                     dump_size,
                 )?;
             }
+            // Repeated film frames need the same SDL texture, even if
+            // the UI over it changed. A capture always reads the source.
+            let source = (movie && desktop.is_some())
+                .then(|| system.direct_source(Screen::Top))
+                .flatten()
+                .map(|id| (id, system.gpu.scale(), options.aspect.to_bits()));
+            let previous = uploaded_movie.take();
             // Compose once at window resolution for SDL. Unfiltered sparse
             // captures need the retained picture from the preceding readback,
             // which can already be gone from the live GPU surface. Movies
@@ -836,12 +844,41 @@ fn play(
                         size.1,
                     )?;
                 }
+            } else if !dump && source.is_some() && source == previous && texture.is_some() {
+                uploaded_movie = previous;
+                desktop.as_mut().unwrap().present(
+                    creator.as_ref().unwrap(),
+                    &mut texture,
+                    &mut overlay,
+                    ui,
+                    false,
+                    &[],
+                    0,
+                    0,
+                    options.aspect,
+                )?;
             } else {
-                let (pixels, w, h) = system
-                    .gpu
-                    .shows_directly()
-                    .then(|| system.upright_screen(Screen::Top, system.shows_between()))
-                    .flatten()
+                let direct = source.and_then(|((screen, between), _, _)| {
+                    system
+                        .gpu
+                        .upright_picture(screen, between)
+                        .map(|(pixels, scale)| {
+                            uploaded_movie = source;
+                            (
+                                pixels,
+                                Screen::Top.width() * scale,
+                                Screen::Top.height() * scale,
+                            )
+                        })
+                });
+                let (pixels, w, h) = direct
+                    .or_else(|| {
+                        system
+                            .gpu
+                            .shows_directly()
+                            .then(|| system.upright_screen(Screen::Top, system.shows_between()))
+                            .flatten()
+                    })
                     .or_else(|| system.upright_screen(Screen::Top, false))
                     .unwrap_or_else(|| system.read_screen_scaled(Screen::Top));
                 let (pixels, w, h) = if movie {

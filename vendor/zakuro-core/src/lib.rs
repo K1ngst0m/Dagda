@@ -1245,6 +1245,21 @@ impl System {
         self.gpu.screen_image(now)
     }
 
+    /// Identify the currently available image, including a real interpolated
+    /// twin only when it exists. A new transfer to the same address carries
+    /// a new batch after readback. Delayed and software presenters have no
+    /// such guarantee and keep their normal one-refresh latch.
+    pub fn direct_source(&mut self, screen: zakuro_common::Screen) -> Option<(zakuro_gpu::ScreenRef, bool)> {
+        if !self.gpu.shows_directly() {
+            return None;
+        }
+        let now = self.screen_ref(screen, false)?;
+        if self.pacing.between && self.gpu.between_image(now).is_some() {
+            return Some((now, true));
+        }
+        self.gpu.screen_image(now).map(|_| (now, false))
+    }
+
     /// a screen's picture as the GPU showing the screens has it, or the in between of it and the previous (see pace), for saving
     /// waits for the GPU
     pub fn upright_screen(&mut self, screen: zakuro_common::Screen, between: bool) -> Option<Screen> {
