@@ -471,6 +471,16 @@ fn partner(m: &Memory, save: u32, id: u16) -> Option<Unit> {
     }
     None
 }
+// Only slot zero can refer to the hero. Some scripted battles mark
+// a fallen demon with -1 instead of the usual -4, even during dialogue.
+fn party_slot(slot: usize, index: i16) -> Option<i16> {
+    match index {
+        -1 if slot == 0 => Some(-1),
+        stock @ 0..=23 => Some(stock),
+        _ => None,
+    }
+}
+
 // The HUD caches the last turn queue as ranks indexed by party slot
 // (0x4a9b50). During a phase change it clears all four ranks to -1.
 fn turn_order(ranks: [u16; 4]) -> [Option<u8>; 4] {
@@ -595,7 +605,8 @@ impl Battle {
         let root = m.plain_read32(0x57f69c)?;
         // The target party cursor lies beyond the fourth list, at +0x424.
         let cmd = words::<{ 0x3dc + 0x48 + 4 }>(m, ptr.checked_add(0x3800)?)?;
-        let slots = words::<12>(m, ptr.checked_add(0x4210)?)?;
+        let raw = words::<8>(m, ptr.checked_add(0x4210)?)?;
+        let slots: [_; 4] = std::array::from_fn(|i| party_slot(i, half(&raw, i * 2) as i16));
         // During an ambush the actor is -1 until our first opportunity
         // to act. Slots and damage effects are already valid at that point.
         let actor = match word(&cmd, 0x90) {
@@ -607,7 +618,7 @@ impl Battle {
         if mode > 80 {
             return None;
         }
-        let party = std::array::from_fn(|i| unit(m, root, half(&slots, i * 2) as i16));
+        let party = slots.map(|index| index.and_then(|i| unit(m, root, i)));
         let mut b = Battle {
             mode,
             actor: actor as u8,
@@ -670,7 +681,7 @@ impl Battle {
             }
             8 => {
                 b.row = selected as u8;
-                if let Some((rows, ids, gun)) = skills() {
+                if let (Some(user), Some((rows, ids, gun))) = (slots[actor], skills()) {
                     b.rows = rows;
                     b.icons.push(Some(7));
                     if gun {
@@ -679,7 +690,6 @@ impl Battle {
                     b.costs.resize(b.icons.len(), 0);
                     b.affinities.resize(b.icons.len(), 0);
                     b.skill_start = word(grid, 0x24).min(skill_count.saturating_sub(6)) as u8;
-                    let user = half(&slots, 2 * actor) as i16;
                     for id in ids {
                         b.icons.push(crate::inventory::skill_icon(m, id));
                         b.affinities
@@ -783,13 +793,12 @@ impl Battle {
         // The group confirmation has no enemy cursor. It retains the
         // selected command and pending cost just like an enemy target.
         if matches!(mode, 19 | 35) && word(list, 0x48) == 0 {
-            if let Some((rows, ids, gun)) = skills() {
+            if let (Some(user), Some((rows, ids, gun))) = (slots[actor], skills()) {
                 b.skill = rows.get(selected as usize).cloned();
                 b.skill_icon = match selected {
                     0 => Some(7),
                     1 if gun => Some(9),
                     n => ids.get(n as usize - 1 - usize::from(gun)).and_then(|&id| {
-                        let user = half(&slots, 2 * actor) as i16;
                         b.skill_rank =
                             crate::inventory::skill_rank(m, user, id).unwrap_or_default();
                         crate::inventory::skill_icon(m, id)
@@ -807,6 +816,14 @@ impl Battle {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn empty_demon_slots_never_repeat_the_hero() {
+        let slots = |a: [i16; 4]| std::array::from_fn(|i| super::party_slot(i, a[i]));
+        assert_eq!(slots([-1, 1, 3, -1]), [Some(-1), Some(1), Some(3), None]);
+        assert_eq!(slots([-1, -4, -4, 4]), [Some(-1), None, None, Some(4)]);
+        assert_eq!(slots([-1, -1, 0, 23]), [Some(-1), None, Some(0), Some(23)]);
+    }
+
     #[test]
     fn battle_callouts_use_live_lower_sprites_even_when_damage_is_absent() {
         use super::{callout, Callout, HitKind::*};
