@@ -75,7 +75,9 @@ The Bonds route has been completed on Skirmish in recorded chapters, including t
 
 - Import saves from Citra and Azahar.
 - Add adjustable game speed.
-- Tune graphics settings automatically for smoother performance.
+- Improve frame rates and frame pacing in demanding scenes.
+- Improve Vulkan pipeline caching to reduce shader compilation stutter.
+- Preload HD textures to reduce pauses when they first appear.
 - Plan demon fusions and skill inheritance using your stock and Compendium.
 - Show routes across floors in the Mapper.
 - Add dialogue history with voice replay.
