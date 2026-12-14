@@ -330,6 +330,32 @@ impl Ui {
         }
         self.hint(1050, 682, 180, Pad::A, confirm, can);
     }
+    pub fn prepare_title(&mut self, size: (u32, u32), aspect: f32) {
+        // Prepare static art at the final size before starting audio.
+        // Keep input, fonts and all animation on the live title page.
+        self.resize(size, aspect);
+        self.title_strip(true);
+        self.canvas.data_mut().fill(0);
+    }
+
+    fn title_strip(&mut self, clear: bool) {
+        let draw = |ui: &mut Self| {
+            ui.art(
+                "panel",
+                [0, 10, 410, 108],
+                [-50, 530, 1380, 193],
+                0xffffff,
+                1.,
+            );
+            ui.art("title", [0, 0, 320, 54], [0, 570, 1280, 150], 0x9dac85, 0.6);
+        };
+        if clear {
+            self.cached(Layer::TitleStrip, [0, 530, 1280, 190], draw);
+        } else {
+            draw(self);
+        }
+    }
+
     fn title(&mut self, game: &Game, hover: Option<u8>) {
         let items = [
             crate::i18n::NEW_GAME,
@@ -339,14 +365,7 @@ impl Ui {
             crate::i18n::IMPORT_SMTIV_SAVE,
         ];
         let (x, t, w, h) = list_geometry(Page::Title);
-        self.art(
-            "panel",
-            [0, 10, 410, 108],
-            [-50, 530, 1380, 193],
-            0xffffff,
-            1.,
-        );
-        self.art("title", [0, 0, 320, 54], [0, 570, 1280, 150], 0x9dac85, 0.6);
+        self.title_strip(!game.view.field_prompt);
         for (i, &name) in items.iter().enumerate() {
             let l = x + i as i32 * w;
             let selected = i == game.view.row as usize;

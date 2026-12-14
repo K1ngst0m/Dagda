@@ -484,6 +484,7 @@ fn play(
             ui.resize(dump_size, options.aspect);
         }
     }
+    let mut preparing_title = true;
     let mut trace = options
         .trace
         .then(|| fs::File::create(options.data.join("state.jsonl")).map(std::io::BufWriter::new))
@@ -762,6 +763,15 @@ fn play(
                 .keyboard_request()
                 .zip(desktop.as_ref().and_then(|d| d.text.as_deref()));
             if let Some(host) = &desktop {
+                // Fullscreen size may be confirmed only after the first present.
+                if host.presented > 0
+                    && std::mem::take(&mut preparing_title)
+                    && !ui.active
+                    && observer.view.page == game::Page::Hidden
+                    && keyboard.is_none()
+                {
+                    ui.prepare_title(host.canvas.output_size()?, options.aspect);
+                }
                 // A movie with no overlay need not recreate a 4K canvas
                 // during the same refresh as the swapchain.
                 if ui.active

@@ -7,6 +7,7 @@ use tiny_skia::IntRect;
 
 #[derive(Clone, Copy, Hash, Eq, PartialEq)]
 pub(super) enum Layer {
+    TitleStrip,
     Panel,
     Row,
     Party,
@@ -49,7 +50,9 @@ impl Ui {
         // At integral density these three painters always overwrite the
         // entire tile with an opaque base. Other draws depend on the backdrop.
         let integral = sx.fract() == 0. && sy.fract() == 0.;
-        let opaque = integral && matches!(layer, Layer::Panel | Layer::Row | Layer::Party);
+        // The title backdrop is the first painter on a clear canvas.
+        let opaque = layer == Layer::TitleStrip
+            || integral && matches!(layer, Layer::Panel | Layer::Row | Layer::Party);
         let fringe = i32::from(!integral);
         let l = ((x as f32 * sx).floor() as i32 - fringe).max(0);
         let t = ((y as f32 * sy).floor() as i32 - fringe).max(0);
