@@ -19,6 +19,7 @@ pub fn run() -> Result<()> {
     let mut data = default_data();
     let (mut game, mut donor, mut archive) = (None, None, None);
     let mut extras = vec![];
+    let mut textures = None;
     while let Some(arg) = args.next() {
         let text = arg.to_str().ok_or("Expected a UTF-8 option")?;
         if text == "--prepare" {
@@ -39,6 +40,7 @@ pub fn run() -> Result<()> {
             "--game" => game = Some(value),
             "--jp-donor" => donor = Some(value),
             "--add-example" => extras.push(value.to_string_lossy().into_owned()),
+            "--install-textures" => textures = Some(value),
             "--install-mod" => archive = Some(value),
             "--data" => data = value,
             _ => return Err(format!("Unknown setup option {key}").into()),
@@ -49,6 +51,10 @@ pub fn run() -> Result<()> {
     if let Some(path) = &donor {
         println!("progress 0.45 Checking Japanese FINAL voices, cutscenes and text");
         check("jp-donor", mods::verify_donor(path))?;
+    }
+    if let Some(source) = textures {
+        println!("progress 0.55 Checking HD texture pack");
+        check("textures", mods::textures::prepare(&data, &source))?;
     }
     if archive.is_some() || !extras.is_empty() {
         println!("progress 0.85 Installing Dagda mod");

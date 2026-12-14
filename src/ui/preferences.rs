@@ -16,7 +16,12 @@ impl Ui {
         let (y, h, w) = (layout.y, layout.h, layout.w);
         let height = layout.per_column as i32 * h;
         let split = layout.columns == 2;
+        let pack_title;
         let title = match m.page {
+            Tab::Textures(s) => {
+                pack_title = m.textures.heading(s);
+                &pack_title
+            }
             Tab::Custom => crate::i18n::CUSTOM_FILTER,
             Tab::Style => crate::i18n::FILTER_STYLE,
             Tab::Gain => crate::i18n::FILTER_GAIN,
@@ -33,7 +38,13 @@ impl Ui {
             Tab::Restore => crate::i18n::RESTORE_BACKUP_PROMPT,
             Tab::Quit => crate::i18n::QUIT_GAME_PROMPT,
         };
+        let summary = if let Tab::Textures(s) = m.page {
+            m.textures.summary(s)
+        } else {
+            None
+        };
         let preview_height = match m.page {
+            _ if summary.is_some() => 48,
             Tab::Restore => 276,
             Tab::ModFailure => 104,
             _ => 0,
@@ -58,6 +69,12 @@ impl Ui {
             0xa5efff,
             1.,
         );
+        if let Some((left, right)) = summary {
+            self.shade(layout.x, title_y, w, 40, 0x06181f, 218);
+            self.rect(layout.x, title_y, 3, 40, AQUA);
+            self.label(layout.x + 15, title_y + 28, 21., LIGHT, true, &left, 328);
+            self.label(layout.x + 356, title_y + 28, 21., AQUA, true, &right, 300);
+        }
         if m.page == Tab::ModFailure {
             let error = m.mods.failure().unwrap_or_default();
             let lines = error
@@ -170,6 +187,14 @@ impl Ui {
             } else {
                 self.metal_row(left, top, w - 2, h - 2);
             }
+            if m.page == Tab::Textures(crate::preferences::TextureScreen::Categories)
+                && !value.is_empty()
+            {
+                self.outline(left + 409, top + h / 2 - 10, 20, 20, 2, AQUA);
+                if value == crate::i18n::ON {
+                    self.rect(left + 413, top + h / 2 - 6, 12, 12, AQUA);
+                }
+            }
             if m.page == Tab::Custom {
                 if (2..=4).contains(&i) {
                     self.outline(left + 410, top + h / 2 - 10, 20, 20, 2, AQUA);
@@ -188,7 +213,13 @@ impl Ui {
                     }
                 }
             }
-            let key = if m.page == Tab::Custom {
+            let key = if matches!(m.page, Tab::Textures(_)) {
+                if value.is_empty() {
+                    w
+                } else {
+                    448
+                }
+            } else if m.page == Tab::Custom {
                 445
             } else if split {
                 290
@@ -196,6 +227,9 @@ impl Ui {
                 423
             };
             self.label(left + 47, top + h / 2 + 9, 26., LIGHT, true, name, key - 56);
+            if value.is_empty() {
+                continue;
+            }
             self.label(
                 left + key,
                 top + h / 2 + 9,
@@ -222,6 +256,16 @@ impl Ui {
                     (East, crate::i18n::BACK),
                     (LeftStick, crate::i18n::RESUME),
                 ],
+                Tab::Textures(
+                    crate::preferences::TextureScreen::Library
+                    | crate::preferences::TextureScreen::Categories,
+                )
+                | Tab::Mods
+                    if m.mods.failure().is_none()
+                        && (m.page != Tab::Mods || m.row + 1 == rows.len()) =>
+                {
+                    &[(South, crate::i18n::SELECT), (East, crate::i18n::BACK)]
+                }
                 Tab::Mods if m.mods.editable() => &[
                     (South, crate::i18n::SELECT),
                     (East, crate::i18n::DISCARD_CHANGES),
@@ -251,6 +295,19 @@ impl Ui {
                     ("Esc", crate::i18n::BACK),
                     ("F1", crate::i18n::RESUME),
                 ],
+                Tab::Textures(
+                    crate::preferences::TextureScreen::Library
+                    | crate::preferences::TextureScreen::Categories,
+                )
+                | Tab::Mods
+                    if m.mods.failure().is_none()
+                        && (m.page != Tab::Mods || m.row + 1 == rows.len()) =>
+                {
+                    &[
+                        (crate::i18n::ENTER, crate::i18n::SELECT),
+                        ("Esc", crate::i18n::BACK),
+                    ]
+                }
                 Tab::Mods if m.mods.editable() && rows.len() > 1 => &[
                     (crate::i18n::ENTER, crate::i18n::TOGGLE_PACKAGE),
                     ("Esc", crate::i18n::DISCARD_CHANGES),
@@ -274,6 +331,8 @@ impl Ui {
         }
         let hint = if !m.notice.is_empty() {
             &m.notice
+        } else if let Tab::Textures(s) = m.page {
+            m.textures.hint(s, m.row)
         } else if m.listening {
             crate::i18n::PRESS_A_KEY_OR_BUTTON_ESC_CANCELS
         } else if m.page == Tab::Main && (3..=5).contains(&m.row) {

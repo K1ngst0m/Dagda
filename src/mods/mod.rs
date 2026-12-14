@@ -19,6 +19,7 @@ mod message;
 mod model;
 mod names;
 mod selection;
+pub mod textures;
 use crate::{
     engine::{CODE_SHA, TITLE},
     Options, Result,
@@ -83,6 +84,7 @@ struct Message {
 #[derive(Default)]
 pub struct Active {
     pub modified: bool,
+    pub live_textures: textures::Live,
     pub textures: Option<zakuro_gpu::pack::Rules>,
     pub codec: charset::Codec,
     pub donor: Option<std::sync::Arc<zakuro_fs::layered::Donor>>,

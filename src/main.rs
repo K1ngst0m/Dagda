@@ -49,7 +49,7 @@ const HELP: &str = "dagda --game <USA v2 .3ds or .cci> [--data <directory>] [--r
     [--jp-donor FILE] [--voice-locale en|ja] [--movie-policy auto|en|ja]
     [--text-locale LOCALE] [--ui-locale en|ja|zh-Hans]
     [--profile profile.toml | --safe-mode] [--manage-mods]
-    --prepare --game FILE [--jp-donor FILE] [--install-mod ZIP]    Check setup without starting
+    --prepare --game FILE [--jp-donor FILE] [--install-mod ZIP] [--install-textures ZIP_OR_FOLDER]
     --backup | --list-backups | --restore <id>    Manage saves under --data
     --verify   Check title and code revision without opening saves";
 struct Options {
@@ -398,6 +398,7 @@ fn play(
         .transpose()?;
     if let Some(host) = &mut desktop {
         host.menu.isolated = options.safe_mode;
+        host.menu.textures.live = std::mem::take(&mut active.live_textures);
         host.menu
             .install_mods(std::mem::take(&mut active.selection));
         if std::mem::take(&mut options.manage_mods)

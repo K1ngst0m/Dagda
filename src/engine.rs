@@ -72,6 +72,18 @@ pub fn boot(
                 .ok()
         })
         .flatten();
+    let managed = if options.safe_mode || options.console || active.selection.failure().is_some() {
+        None
+    } else {
+        crate::mods::textures::Library::read(data)
+            .unwrap_or_else(|e| {
+                log::warn!("Texture packs: {e}");
+                Default::default()
+            })
+            .packs
+            .into_iter()
+            .find(|p| p.enabled)
+    };
     let mod_root = active.root();
     let mut system = loader::load(
         path,
@@ -84,14 +96,19 @@ pub fn boot(
             device,
             interpolate: options.interpolate,
             hardware_renderer: true,
-            texture_packs: !options.console && active.textures.is_none(),
+            texture_packs: !options.safe_mode
+                && !options.console
+                && managed.is_none()
+                && active.textures.is_none(),
             find_recompiled: false,
             ..Default::default()
         },
     )?;
     if !options.console {
         system.gpu.enable_anisotropy();
-        if let Some(rules) = &active.textures {
+        if let Some(entry) = managed {
+            active.live_textures.mount(data, &mut system.gpu, &entry);
+        } else if let Some(rules) = &active.textures {
             let dir = mods::textures(data, TITLE);
             let pack = zakuro_gpu::pack::Pack::open_with(&dir, rules);
             system.gpu.set_texture_pack(pack.map(std::sync::Arc::new));

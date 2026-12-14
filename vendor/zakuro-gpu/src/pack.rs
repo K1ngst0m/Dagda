@@ -8,6 +8,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::format::morton_interleave;
 use crate::texture::TextureFormat;
@@ -55,6 +56,7 @@ pub struct Material {
     /// are the rows stored bottom up, so they get flipped on reading
     flipped: bool,
     state: Mutex<State>,
+    decoded: AtomicBool,
 }
 
 enum State {
@@ -93,6 +95,17 @@ impl Pack {
     }
 
     pub fn open_with(dir: &Path, rules: &Rules) -> Option<Pack> {
+        Self::open_filtered(dir, rules, |_| true)
+    }
+
+    /// Imports reject malformed mappings; loose legacy packs still allow fallback.
+    pub fn validate_config(path: &Path) -> Result<(), String> {
+        Config::parse(&std::fs::read_to_string(path).map_err(|e| e.to_string())?).map(drop)
+    }
+
+    /// Called once per recognized PNG, before duplicate hash resolution.
+    /// Keep pack.json mappings and the normal directory traversal order.
+    pub fn open_filtered(dir: &Path, rules: &Rules, mut include: impl FnMut(&Path) -> bool) -> Option<Pack> {
         if !dir.is_dir() {
             return None;
         }
@@ -114,6 +127,7 @@ impl Pack {
         for path in files {
             let Some(name) = path.file_name().and_then(|name| name.to_str()) else { continue };
             let Some(hashes) = config.hashes(name, &mut other_formats) else { continue };
+            if !include(path.strip_prefix(dir).ok()?) { continue; }
             for hash in hashes {
                 // the first file in the order Windows lists them wins, like in Citra, and packs do hold the same picture twice
                 match materials.entry(hash) {
@@ -123,6 +137,7 @@ impl Pack {
                             hash,
                             path: path.clone(),
                             prewarm: rules.prewarm,
+                            decoded: AtomicBool::new(false),
                             flipped: !config.upright,
                             state: Mutex::new(State::OnDisk),
                         }));
@@ -147,6 +162,11 @@ impl Pack {
             if duplicates > 0 { format!(", {duplicates} files left out for another of the same hash") } else { String::new() }
         );
         Some(Pack { hashing: config.hashing, materials })
+    }
+
+    /// Distinct indexed keys and successful first decodes during this run.
+    pub fn counts(&self) -> (usize, usize) {
+        (self.materials.len(), self.materials.values().filter(|m| m.decoded.load(Ordering::Relaxed)).count())
     }
 
     /// the picture replacing a texture of these bytes, format and size,
@@ -219,7 +239,10 @@ impl Material {
                 log::warn!("could not read the texture pack's {}, {error}", self.path.display());
                 State::Broken
             }
-            (State::Reading { wanted: true }, Ok(picture)) => State::Read(Arc::new(picture)),
+            (State::Reading { wanted: true }, Ok(picture)) => {
+                self.decoded.store(true, Ordering::Relaxed);
+                State::Read(Arc::new(picture))
+            }
             // let go of while it was read
             _ => State::OnDisk,
         };
@@ -943,7 +966,7 @@ mod tests {
         let bytes = hash(Hashing::Bytes, &data, format, 8, 8, &mut rows).unwrap();
         let laid_out = hash(Hashing::Rows, &data, format, 8, 8, &mut rows).unwrap();
         let material =
-            |hash| Arc::new(Material { prewarm: false, hash, path: PathBuf::new(), flipped: false, state: Mutex::new(State::OnDisk) });
+            |hash| Arc::new(Material { decoded: AtomicBool::new(false), prewarm: false, hash, path: PathBuf::new(), flipped: false, state: Mutex::new(State::OnDisk) });
         for hashing in [Hashing::Bytes, Hashing::Rows] {
             for named in [bytes, laid_out] {
                 let pack = Pack { hashing, materials: HashMap::from([(named, material(named))]) };
@@ -958,7 +981,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("zakuro-material-{}.png", std::process::id()));
         write_png(&path, 1, 1, &[1, 2, 3, 255]);
         let material =
-            Material { prewarm: false, hash: 1, path: path.clone(), flipped: false, state: Mutex::new(State::Reading { wanted: true }) };
+            Material { decoded: AtomicBool::new(false), prewarm: false, hash: 1, path: path.clone(), flipped: false, state: Mutex::new(State::Reading { wanted: true }) };
         material.release();
         material.read(4096);
         assert!(matches!(*material.state.lock().unwrap(), State::OnDisk));

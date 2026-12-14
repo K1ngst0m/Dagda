@@ -26,6 +26,14 @@
       "label": "Install a Dagda mod ZIP (optional)",
       "help": "One package per ZIP. Choose another to add more. Switch packages on or off in the Mods menu. Only install mods you trust.",
       "formats": [{"type":"file","extensions":["zip"]}]
+    },
+    {
+      "id": "textures",
+      "role": "other",
+      "optional": true,
+      "label": "HD Texture Pack (optional)",
+      "help": "Select a Citra or Azahar texture ZIP or folder. Keep numbered Google Drive ZIPs together. Manage texture categories in F1 or L3 → Mods → Texture Packs.",
+      "formats": [{"type":"file","extensions":["zip"]},{"type":"folder"}]
     }
   ],
   "start": {
@@ -241,8 +249,8 @@
   ],
   "prepare": {
     "program": ["dagda.exe","dagda","Dagda-x86_64.AppImage","Dagda.app"],
-    "args": ["--prepare","--game={input:game}","--jp-donor={input:jp-donor}","--install-mod={input:mod}"],
-    "label": "Checking game revisions and installing selected mods",
+    "args": ["--prepare","--game={input:game}","--jp-donor={input:jp-donor}","--install-mod={input:mod}","--install-textures={input:textures}"],
+    "label": "Checking game files and installing mods and textures",
     "done": ["{data}/setup.json"],
     "options": [
       {

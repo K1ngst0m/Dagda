@@ -12,7 +12,7 @@ pub struct Session {
     _lock: File,
 }
 impl Session {
-    pub fn acquire(data: &Path) -> Result<Self> {
+    pub fn lock(data: &Path) -> Result<Self> {
         fs::create_dir_all(data)?;
         let f = File::options()
             .read(true)
@@ -26,6 +26,10 @@ impl Session {
                 data.display()
             )
         })?;
+        Ok(Self { _lock: f })
+    }
+    pub fn acquire(data: &Path) -> Result<Self> {
+        let session = Self::lock(data)?;
         let user = data.join("user");
         let old = data.join(".restore-old");
         if old.is_dir() {
@@ -37,7 +41,7 @@ impl Session {
                 fs::rename(&old, &user)?;
             }
         }
-        Ok(Self { _lock: f })
+        Ok(session)
     }
 }
 fn now() -> Result<u128> {

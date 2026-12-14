@@ -501,11 +501,24 @@ impl Desktop {
                 match crate::preferences::picker(
                     &mut self.events,
                     Some(self.canvas.window()),
-                    true,
+                    crate::preferences::Picker::Donor,
                     &self.menu.prefs.ui_locale,
                 ) {
                     Ok(Some(path)) => self.menu.staged.jp_donor = Some(path),
                     Ok(None) => {}
+                    Err(e) => self.menu.notice = e.to_string(),
+                }
+                self.menu.touch();
+            }
+            if let Some(kind) = self.menu.textures.picker.take() {
+                match crate::preferences::picker(
+                    &mut self.events,
+                    Some(self.canvas.window()),
+                    kind,
+                    &self.menu.prefs.ui_locale,
+                ) {
+                    Ok(Some(path)) => self.menu.import_textures(path),
+                    Ok(None) => (),
                     Err(e) => self.menu.notice = e.to_string(),
                 }
                 self.menu.touch();
@@ -536,7 +549,7 @@ impl Desktop {
         let path = crate::preferences::picker(
             &mut self.events,
             Some(self.canvas.window()),
-            false,
+            crate::preferences::Picker::Game,
             &self.menu.prefs.ui_locale,
         )?;
         if let Some(game) = path.as_ref() {
@@ -545,6 +558,7 @@ impl Desktop {
         Ok(path)
     }
     pub fn poll(&mut self, request: Option<&Request>) -> Result<bool> {
+        self.menu.poll_textures();
         if let Some(r) = request {
             if self.text.is_none() {
                 self.text = Some(r.text.clone());
@@ -560,6 +574,20 @@ impl Desktop {
         let mut taps = Taps::default();
         loop {
             while let Some(event) = self.events.poll_event() {
+                if let Event::DropFile { filename, .. } = event {
+                    if request.is_none()
+                        && !self.naming
+                        && self.menu.accept_texture_drop(filename.into())
+                    {
+                        self.stop_turning();
+                        self.map_drag(false);
+                        self.mouse_pulse = Default::default();
+                        self.neutral = true;
+                        extra = Pad::empty();
+                        taps = Taps::default();
+                    }
+                    continue;
+                }
                 let previous_source = self.menu.pad_prompts;
                 match event {
                     // Polling and event-driven shortcuts must belong to the

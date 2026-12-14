@@ -14,7 +14,7 @@ Dagda rebuilds *Shin Megami Tensei IV: Apocalypse* for modern PCs in Rust, unify
 - **Widescreen & Smooth Presentation**: 1x–4x Vulkan rendering, 5:3 / 16:10 / 16:9 / 21:9 aspect ratios, and optional 30-to-60 Hz frame interpolation with console-accurate game timing.
 - **Dual Audio & Multi-Language**: Play in English out of the box, or pair a Japanese base copy for Japanese voices, cutscenes, and text. Includes English, Japanese, and Simplified Chinese UI plus support for community translation packs.
 - **PC Controls & Quality of Life**: Keyboard, mouse, and SDL3 controller remapping (Xbox / PlayStation / Switch prompts), mouse and right-stick camera control, in-game `F1` menu, and five-slot save backups.
-- **Modding & Texture Packs**: Mod profiles (`profile.toml`), layered asset/text replacement with extended CJK font support, Rhai scripting, IPS/BPS patches, and Citra/Azahar texture pack loading.
+- **Modding & Texture Packs**: Mod profiles (`profile.toml`), layered asset/text replacement with extended CJK font support, Rhai scripting, IPS/BPS patches, and Citra/Azahar HD texture packs with category controls.
 - **RecompLauncher Ready**: Ships with `recomplauncher.json` for quick setup, launcher-integrated settings, and save/ExtData backups.
 
 ## Screenshots
@@ -61,13 +61,11 @@ When RecompLauncher provides an achievement list, Dagda reports new milestones a
 
 The PC interface renders at the window’s pixel density. Eligible 3D materials use up to 16× anisotropic filtering. In **F1 → Display preset**, Native HD skips post-processing. Handheld LCD and Retro CRT use 1.1× brightness compensation and leave UI and text sharp. Open **Custom** to set the filter, brightness, sharpness and three independent layers. UI and text includes both game HUD and PC controls.
 
-For an optional local Citra/Azahar pack in `mods/000400000019A200/textures` under the data directory, add this section to `profile.toml`. Directory names match whole path components, ignoring ASCII case. Prewarming decodes each image on first use before drawing it. Large images can pause that first frame. Omit `prewarm` for asynchronous loading.
+Drop a Citra or Azahar texture ZIP or folder onto the game window, or select it in RecompLauncher’s **Easy Setup → HD Texture Pack**. For numbered Google Drive ZIPs, keep all parts together and select one.
 
-```toml
-[textures]
-exclude = ["Backgrounds", "Font"]
-prewarm = true
-```
+Press **F1** or **L3** and open **Mods → Texture Packs** to install, update or uninstall a pack. Open **Texture Categories** to choose which artwork to replace. Save your game before applying changes and restarting.
+
+One installed pack can be active at a time. When all are off, Dagda uses the existing `mods/000400000019A200/textures` folder and `[textures]` settings in `profile.toml`.
 
 ## Playthrough status
 
@@ -76,7 +74,6 @@ The Bonds route has been completed on Skirmish in recorded chapters, including t
 ## Roadmap
 
 - Import saves from Citra and Azahar.
-- Install Citra and Azahar HD texture packs directly from archives or folders.
 - Add adjustable game speed.
 - Tune graphics settings automatically for smoother performance.
 - Plan demon fusions and skill inheritance using your stock and Compendium.

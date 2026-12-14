@@ -1,5 +1,6 @@
 //! Host options are consumed outside the emulated clock. A settings edit
 //! never touches the game's options, save slots or replay input stream.
+mod textures;
 use crate::{projection, Result};
 use sdl3::{gamepad::Button, keyboard::Scancode as Key};
 use serde::{Deserialize, Serialize};
@@ -9,6 +10,7 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
 };
+pub use textures::Screen as TextureScreen;
 use zakuro_core::services::hid::PadState as Pad;
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
@@ -283,6 +285,7 @@ pub enum Page {
     Keys,
     Buttons,
     Mods,
+    Textures(TextureScreen),
     ModFailure,
     ApplyMods,
     Restart,
@@ -340,6 +343,7 @@ pub struct Menu {
     pub legends: crate::pad::Legends,
     pub pad_prompts: bool,
     pub mods: crate::mods::Selection,
+    pub textures: textures::Manager,
     recovering: bool,
     backups: Vec<String>,
     pub preview: Option<[crate::saves::Preview; 5]>,
@@ -395,6 +399,7 @@ impl Menu {
             legends: Default::default(),
             pad_prompts: false,
             mods: Default::default(),
+            textures: Default::default(),
             recovering: false,
             backups: vec![],
             preview: None,
@@ -424,6 +429,9 @@ impl Menu {
         }
     }
     pub fn toggle(&mut self) {
+        if matches!(self.page, Page::Textures(_)) {
+            self.close_textures()
+        }
         // F1 and the left stick can back out of editing. Neither should
         // silently start a session with a different set of packages.
         if self.recovering {
@@ -482,7 +490,14 @@ impl Menu {
                     crate::i18n::CONTROLLER.into(),
                     crate::i18n::CHANGE_BUTTONS.into(),
                 ),
-                (crate::i18n::MODS.into(), self.mods.summary()),
+                (
+                    crate::i18n::MODS.into(),
+                    if !self.mods.editable() && self.mods.failure().is_none() {
+                        crate::i18n::TEXTURE_PACKS.into()
+                    } else {
+                        self.mods.summary()
+                    },
+                ),
                 (crate::i18n::RESTART_GAME.into(), String::new()),
                 (crate::i18n::SAVE_BACKUPS.into(), String::new()),
                 (crate::i18n::QUIT_GAME.into(), String::new()),
@@ -570,7 +585,17 @@ impl Menu {
                 (crate::i18n::LANGUAGES.into(), String::new()),
                 (crate::i18n::QUIT.into(), String::new()),
             ],
-            Page::Mods => self.mods.rows(),
+            Page::Mods => {
+                let mut rows = self.mods.rows();
+                if !self.recovering {
+                    if !self.mods.editable() {
+                        rows.clear();
+                    }
+                    rows.push((crate::i18n::TEXTURE_PACKS.into(), String::new()));
+                }
+                rows
+            }
+            Page::Textures(s) => self.textures.rows(s),
             Page::ApplyMods => vec![
                 (crate::i18n::GO_BACK.into(), String::new()),
                 (crate::i18n::APPLY_MODS_AND_RESTART.into(), String::new()),
@@ -675,6 +700,11 @@ impl Menu {
         self.touch();
         self.notice.clear();
         let n = self.rows().len();
+        if let Page::Textures(s) = self.page {
+            if !matches!(d, Up | Down) {
+                return self.texture_action(s, d);
+            }
+        }
         let delta = if d == Left { -1 } else { 1 };
         match d {
             Up => self.row = (self.row + n - 1) % n,
@@ -882,6 +912,11 @@ impl Menu {
                     }
                     _ => return true,
                 },
+                Page::Mods if !self.recovering && self.row + 1 == n => {
+                    if d == Accept {
+                        self.open_textures();
+                    }
+                }
                 Page::Mods if self.row > 0 => self.row = self.mods.toggle(self.row),
                 Page::Mods
                     if d == Accept
@@ -1168,46 +1203,58 @@ pub fn select_game(locale: &str) -> Result<Option<PathBuf>> {
     let sdl = sdl3::init()?;
     let _video = sdl.video()?;
     let mut events = sdl.event_pump()?;
-    picker(&mut events, None, false, locale)
+    picker(&mut events, None, Picker::Game, locale)
+}
+#[derive(Clone, Copy)]
+pub enum Picker {
+    Game,
+    Donor,
+    Textures,
+    Folder,
 }
 pub fn picker(
     events: &mut sdl3::EventPump,
     window: Option<&sdl3::video::Window>,
-    donor: bool,
+    kind: Picker,
     locale: &str,
 ) -> Result<Option<PathBuf>> {
     let dict = crate::i18n::Catalog::new(locale, Default::default());
     let donor_label = dict.get(crate::i18n::JAPANESE_DONOR);
+    let zip_label = dict.get(crate::i18n::PACK_ZIP);
     let all = dict.get(crate::i18n::ALL_FILES);
     use sdl3::dialog::{show_open_file_dialog, DialogError, DialogFileFilter};
     let (tx, rx) = std::sync::mpsc::channel();
-    show_open_file_dialog(
-        &[
-            DialogFileFilter {
-                name: if donor {
-                    &donor_label
-                } else {
-                    "SMT IV: Apocalypse (USA v2)"
+    let callback: sdl3::dialog::DialogCallback = Box::new(move |res, _| {
+        let _ = tx.send(match res {
+            Ok(paths) => Ok(paths.first().filter(|p| !p.as_os_str().is_empty()).cloned()),
+            Err(DialogError::Canceled) => Ok(None),
+            Err(e) => Err(e.to_string()),
+        });
+    });
+    if matches!(kind, Picker::Folder) {
+        sdl3::dialog::show_open_folder_dialog(None::<PathBuf>, false, window, callback);
+    } else {
+        let (name, pattern) = match kind {
+            Picker::Game => ("SMT IV: Apocalypse (USA v2)", "3ds;cci"),
+            Picker::Donor => (donor_label.as_ref(), "cia;3ds;cci"),
+            Picker::Textures => (zip_label.as_ref(), "zip"),
+            Picker::Folder => unreachable!(),
+        };
+        show_open_file_dialog(
+            &[
+                DialogFileFilter { name, pattern },
+                DialogFileFilter {
+                    name: &all,
+                    pattern: "*",
                 },
-                pattern: if donor { "cia;3ds;cci" } else { "3ds;cci" },
-            },
-            DialogFileFilter {
-                name: &all,
-                pattern: "*",
-            },
-        ],
-        None::<PathBuf>,
-        false,
-        window,
-        Box::new(move |res, _| {
-            let _ = tx.send(match res {
-                Ok(paths) => Ok(paths.first().filter(|p| !p.as_os_str().is_empty()).cloned()),
-                Err(DialogError::Canceled) => Ok(None),
-                Err(e) => Err(e.to_string()),
-            });
-        }),
-    )
-    .map_err(|e| e.to_string())?;
+            ],
+            None::<PathBuf>,
+            false,
+            window,
+            callback,
+        )
+        .map_err(|e| e.to_string())?;
+    }
     loop {
         events.pump_events();
         match rx.recv_timeout(std::time::Duration::from_millis(25)) {
