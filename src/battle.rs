@@ -358,6 +358,9 @@ impl Command {
         use Command::*;
         match (actor, count) {
             (0..=3, 3) if samurai => &[Skill, Item, Next],
+            // Virtual battles remove Talk. In the item challenge the
+            // borrowed demons have the same five actions as the hunter.
+            (0..=3, 5) => &[Skill, Item, Swap, Flee, Next],
             (0, 6) => &[Skill, Item, Talk, Swap, Flee, Next],
             // Both Fusion Lite and Flynn independently add a tile.
             // Flynn follows Next, whereas Fusion goes before it.
@@ -1209,6 +1212,17 @@ mod tests {
         joint[0x44] = 0;
         assert_eq!(super::joint_skill(&joint, Some(Flynn)), None);
     }
+    #[test]
+    fn item_training_shares_the_hunters_strip_with_borrowed_demons() {
+        use super::Command::{self, *};
+        for actor in 0..=3 {
+            assert_eq!(
+                Command::strip(actor, 5, false, false),
+                [Skill, Item, Swap, Flee, Next]
+            );
+        }
+    }
+
     #[test]
     fn demon_strip_can_drop_swap_without_changing_the_last_two_commands() {
         use super::Command::{self, *};

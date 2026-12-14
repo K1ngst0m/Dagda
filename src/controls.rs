@@ -1719,7 +1719,7 @@ mod tests {
     }
     #[test]
     fn horizontal_command_rail_has_no_hidden_rows() {
-        for count in [3, 4, 6, 7, 8] {
+        for count in [3, 4, 5, 6, 7, 8] {
             let view = View {
                 page: Page::Battle,
                 mode: 1,
