@@ -924,15 +924,20 @@ impl Gpu {
 
     /// a screen's picture upright, RGBA like the screen shows it, plus the scale it's at, once the GPU finished it
     pub fn scaled_picture(&mut self, screen: ScreenRef) -> Option<Picture> {
+        self.latched_picture(screen, screen)
+    }
+
+    /// Resolve an earlier readback against the currently displayed transfer.
+    pub fn latched_picture(&mut self, screen: ScreenRef, visible: ScreenRef) -> Option<Picture> {
         #[cfg(feature = "vulkan")]
         if let Some(hardware) = self.resources.hardware.as_mut() {
-            match hardware.picture(screen) {
+            match hardware.picture(screen, visible) {
                 Ok(picture) => return picture,
                 Err(error) => log::error!("the GPU could not show a screen, {error}"),
             }
         }
         #[cfg(not(feature = "vulkan"))]
-        let _ = screen;
+        let _ = (screen, visible);
         None
     }
 

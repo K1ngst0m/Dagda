@@ -6690,7 +6690,7 @@ mod tests {
                         assert!(movie == expected, "compact check must not modify a non-repeated frame");
                         expected
                     }
-                    None => hardware.picture(screen).unwrap().expect("copied").0.to_vec(),
+                    None => hardware.picture(screen, screen).unwrap().expect("copied").0.to_vec(),
                 };
                 assert_eq!(picture.len(), (20 * 24 * 4 * scale * scale) as usize);
                 pictures.push(picture);

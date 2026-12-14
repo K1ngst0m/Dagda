@@ -1009,10 +1009,27 @@ struct Capture {
     batch: u64,
     /// nothing changed the surface since
     current: bool,
-    /// a screen shows the surface, so each picture gets read out of the buffer as its batch finishes, b4 a later one fills it again
+    /// Only a transfer observed by the LCD may need a delayed readback.
     watched: bool,
+    /// Two previous distinct writes, in submission order. Retirement can lag
+    /// behind the emulated scanout or race ahead of it.
+    previous: [u64; 2],
     /// the last pictures read out, and the batches that drew them
     pictures: VecDeque<(u64, Arc<Vec<u8>>)>,
+}
+
+fn retained(requested: u64, visible: u64, newest: u64, [older, oldest]: [u64; 2]) -> bool {
+    requested == newest || requested == older || (newest > visible && requested == oldest)
+}
+
+#[test]
+fn delayed_readback_expires_by_lcd_transfer_not_host_completion() {
+    assert!(retained(10, 23, 30, [20, 10]));
+    assert!(!retained(10, 30, 30, [20, 10]));
+    assert!(!retained(10, 31, 30, [20, 10]));
+    assert!(retained(20, 31, 30, [20, 10]));
+    assert!(retained(30, 30, 30, [20, 10]));
+    assert!(!retained(9, 23, 30, [20, 10]));
 }
 
 /// kinds of work the GPU does, to tell where its time goes
@@ -5129,7 +5146,7 @@ impl Hardware {
         let size = (width * height * 4) as u64;
         if self.surfaces[index].capture.is_none() {
             let buffer = self.buffer(size, vk::BufferUsageFlags::TRANSFER_DST, true)?;
-            self.surfaces[index].capture = Some(Capture { buffer, batch: 0, current: false, watched: false, pictures: VecDeque::new() });
+            self.surfaces[index].capture = Some(Capture { buffer, batch: 0, current: false, watched: false, previous: [0; 2], pictures: VecDeque::new() });
         }
         self.end_rendering();
         self.barrier();
@@ -5171,7 +5188,7 @@ impl Hardware {
         let size = (width * height * 4) as u64;
         if self.surfaces[index].screen.is_none() {
             let buffer = self.buffer(size, vk::BufferUsageFlags::STORAGE_BUFFER, true)?;
-            self.surfaces[index].screen = Some(Capture { buffer, batch: 0, current: false, watched: false, pictures: VecDeque::new() });
+            self.surfaces[index].screen = Some(Capture { buffer, batch: 0, current: false, watched: false, previous: [0; 2], pictures: VecDeque::new() });
         }
         let (layout, pipeline) = self.upright_pipeline()?;
         self.end_rendering();
@@ -5207,6 +5224,10 @@ impl Hardware {
             self.unfenced = true;
             self.device.cmd_dispatch(self.commands, width.div_ceil(8), height.div_ceil(8), 1);
             self.device.cmd_pipeline_barrier2(self.commands, &vk::DependencyInfo::default().memory_barriers(&to_host));
+        }
+        if screen.batch != batch {
+            screen.previous = [screen.batch, screen.previous[0]];
+            screen.watched = false;
         }
         screen.batch = batch;
         screen.current = true;
@@ -5412,7 +5433,7 @@ impl Hardware {
 
     /// the newest picture a display transfer left in a buffer for a screen,
     /// while guest memory still holds what the transfer wrote there or the GPU hasn't written it back yet
-    /// from now on each picture it gets is kept as its batch finishes
+    /// keep this transfer for a delayed readback if its batch is pending
     pub(crate) fn screen(&mut self, addr: u32, (width, height): (u32, u32), stride: u32, format: ColorFormat, guest: &[u8]) -> Option<ScreenRef> {
         // the buffer the screen is rows of, maybe some rows into it
         let row_bytes = stride * Kind::Color(format).bytes();
@@ -5445,7 +5466,7 @@ impl Hardware {
 
     /// a screen's picture upright, RGBA like the screen shows it, plus the scale it's at,
     /// waiting for the GPU to finish it when it hasn't yet, none once a later picture took its buffer
-    pub(crate) fn picture(&mut self, screen: ScreenRef) -> Result<Option<Picture>, String> {
+    pub(crate) fn picture(&mut self, screen: ScreenRef, visible: ScreenRef) -> Result<Option<Picture>, String> {
         // a presenter sharing the device has the pictures, the host none
         if self.direct {
             return Ok(None);
@@ -5458,6 +5479,12 @@ impl Hardware {
         };
         let picture = |surfaces: &[Surface], index: usize| {
             let capture = surfaces[index].screen.as_ref()?;
+            // Keep two versions relative to scanout. A transfer drawn ahead
+            // of the visible one cannot evict a still-latched picture just
+            // because its fence happened to signal early.
+            if !retained(screen.batch, visible.batch, capture.batch, capture.previous) {
+                return None;
+            }
             capture.pictures.iter().find(|(batch, _)| *batch == screen.batch).map(|(_, image)| image.clone())
         };
         let Some(index) = find(&self.surfaces) else { return Ok(None) };

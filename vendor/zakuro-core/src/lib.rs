@@ -1316,7 +1316,7 @@ impl System {
         };
         // what the screen had a present ago goes up now, always that one, so each picture stays up as long as the title kept it
         let show = self.showing[index].replace(now).unwrap_or(now);
-        let (image, scale) = self.gpu.scaled_picture(show).or_else(|| self.gpu.scaled_picture(now))?;
+        let (image, scale) = self.gpu.latched_picture(show, now).or_else(|| self.gpu.scaled_picture(now))?;
         Some((image, width * scale, height * scale))
     }
 
