@@ -1342,7 +1342,7 @@ pub(crate) struct DrawnTexture {
 /// texture unit 0's configuration and backing data for one draw call
 struct BoundTexture {
     layer: u8,
-    /// the texture decoded, row by row from the top, none when it's drawn unless it reaches past the rows drawn, its smaller sizes follow
+    /// Decoded rows followed by smaller mip levels. A GPU surface can supply the first rows itself.
     texels: Arc<[[u8; 4]]>,
     drawn: Option<DrawnTexture>,
     /// bilinear instead of point sampling when magnifying
@@ -1590,8 +1590,7 @@ type Found = (Arc<[[u8; 4]]>, Option<Arc<crate::pack::Material>>);
 
 struct Decoded {
     layer: u8,
-    /// the hash of the bytes it was decoded from, plus the bytes, so a change only decodes again the tiles it touched
-    hash: u64,
+    /// The original bytes allow both exact comparisons and partial tile updates.
     bytes: Vec<u8>,
     texels: Arc<[[u8; 4]]>,
     /// the list it was last checked in, and how many writes that list had made by then
@@ -1693,10 +1692,15 @@ impl TextureCache {
                 })
                 .unwrap_or(0)
         };
-        let hash = fingerprint(data);
         let checked = (self.list, self.writes);
         if let Some(decoded) = self.entries.get_mut(&key) {
-            if decoded.hash != hash && decoded.bytes.len() == data.len() && width % 8 == 0 && height % 8 == 0 {
+            // These bytes are already resident for incremental atlas updates.
+            // Comparing directly also notices changes that collide in a hash.
+            if decoded.bytes == data {
+                decoded.checked = checked;
+                return (decoded.texels.clone(), decoded.replacement.clone());
+            }
+            if decoded.bytes.len() == data.len() && width % 8 == 0 && height % 8 == 0 {
                 // a title changing a few sprites of an atlas rewrites a handful of its 8x8 tiles,
                 // only those get decoded again, into a copy, since the old texels may still be uploading
                 let texels = Arc::make_mut(&mut decoded.texels);
@@ -1705,10 +1709,7 @@ impl TextureCache {
                 }
                 decoded.bytes.copy_from_slice(data);
                 decoded.layer = layer(&decoded.texels);
-                decoded.hash = hash;
                 decoded.replacement = picture_for(self.pack.as_deref(), data, &decoded.texels, key, &mut self.rows);
-            }
-            if decoded.hash == hash {
                 decoded.checked = checked;
                 return (decoded.texels.clone(), decoded.replacement.clone());
             }
@@ -1727,7 +1728,6 @@ impl TextureCache {
         let replacement = picture_for(self.pack.as_deref(), data, &texels, key, &mut self.rows);
         let decoded = Decoded {
             layer: layer(&texels),
-            hash,
             bytes: data.to_vec(),
             texels: texels.clone(),
             checked,
@@ -1800,21 +1800,6 @@ fn picture_for(
         crate::pack::record(data, texels, format, width, height);
     }
     pack?.find_decoded(data, format, width, height, rows, texels)
-}
-
-/// a quick hash of a texture's bytes, to notice when they change, four running hashes side by side so the CPU works on them at once
-fn fingerprint(bytes: &[u8]) -> u64 {
-    const K: u64 = 0x517C_C1B7_2722_0A95;
-    let step = |hash: u64, word: u64| (hash.rotate_left(5) ^ word).wrapping_mul(K);
-    let mut lanes = [bytes.len() as u64, 1, 2, 3];
-    let (blocks, rest) = bytes.as_chunks::<32>();
-    for block in blocks {
-        for (lane, word) in lanes.iter_mut().zip(block.as_chunks::<8>().0) {
-            *lane = step(*lane, u64::from_le_bytes(*word));
-        }
-    }
-    let hash = lanes.into_iter().fold(0, step);
-    rest.iter().fold(hash, |hash, &byte| step(hash, byte as u64))
 }
 
 /// how a texture coordinate outside 0..1 is brought back inside
@@ -1961,7 +1946,7 @@ fn bind_texture<M: GpuMemory>(
     cache: &mut TextureCache,
     unit: usize,
     drawn: Option<DrawnTexture>,
-    past: bool,
+    covered: u32,
 ) -> Option<BoundTexture> {
     // one bit per unit in GPUREG_TEXUNIT_CONFIG
     if registers[REG_TEXTURE_CONFIG] & (1 << unit) == 0 {
@@ -1988,11 +1973,25 @@ fn bind_texture<M: GpuMemory>(
     log::trace!("texture unit {unit}: 0x{address:08X} -> 0x{addr:08X}, {width}x{height} {format:?}");
     // a buffer drawn into has the one size
     let levels = if drawn.is_some() { 1 } else { level_count(registers, base, width, height) };
-    let size = texture_bytes(format, width, height, levels);
-
-    let key = (addr, format, width, height, levels);
+    // Rows fully supplied by a GPU surface need no CPU decoding. At a tile
+    // boundary the rest is itself a contiguous texture. Use its actual range
+    // for memory watches and invalidation. A pack or a texture dump still
+    // looks up the entire original image, never an artificial subimage.
+    let mut cpu_height = height;
+    let mut addr = addr;
+    if covered > 0 && covered < height && (covered | width | height) % 8 == 0
+        && cache.pack.is_none() && !crate::pack::recording()
+    {
+        let skip = texture_bytes(format, width, covered, 1) as u32;
+        if let Some(tail) = addr.checked_add(skip) {
+            addr = tail;
+            cpu_height -= covered;
+        }
+    }
+    let size = texture_bytes(format, width, cpu_height, levels);
+    let key = (addr, format, width, cpu_height, levels);
     let (texels, replacement) = match (drawn, cache.checked(key, size as u32)) {
-        (Some(_), _) if !past => (Arc::default(), None),
+        (Some(_), _) if covered == height => (Arc::default(), None),
         (_, Some(found)) => found,
         (_, None) => match cache.unchanged(key, size as u32, memory) {
             Some(found) => found,
@@ -3092,7 +3091,7 @@ fn rasterize<M: GpuMemory>(registers: &[u32], memory: &mut M, resources: &mut Re
     // one the GPU still holds it copies there
     let mut drawn: [Option<DrawnTexture>; 3] = [None; 3];
     // the rest of one reaching past the rows drawn gets read as memory holds it, as of what was written back last
-    let mut past = [false; 3];
+    let mut covered = [0; 3];
     #[cfg(feature = "vulkan")]
     if let Some(hardware) = resources.hardware.as_mut() {
         for (unit, drawn) in drawn.iter_mut().enumerate() {
@@ -3101,7 +3100,7 @@ fn rasterize<M: GpuMemory>(registers: &[u32], memory: &mut M, resources: &mut Re
             *drawn = drawn_texture(registers, memory, unit)
                 .filter(|texture| hardware.holds(texture) || (one_size(texture) && hardware.holds_unchanged(memory, texture)));
             if let Some(texture) = drawn {
-                past[unit] = !hardware.covers(texture);
+                covered[unit] = hardware.covered_rows(texture);
                 continue;
             }
             if let Some((addr, len)) = texture_range(registers, memory, unit) {
@@ -3112,7 +3111,7 @@ fn rasterize<M: GpuMemory>(registers: &[u32], memory: &mut M, resources: &mut Re
         }
     }
     let textures: [Option<BoundTexture>; 3] =
-        std::array::from_fn(|unit| bind_texture(registers, memory, &mut resources.textures, unit, drawn[unit], past[unit]));
+        std::array::from_fn(|unit| bind_texture(registers, memory, &mut resources.textures, unit, drawn[unit], covered[unit]));
     let tex_env = resources.tex_env.read(registers);
     // the lighting only matters to a draw whose combiners read it
     let lighting = if tex_env.reads_lighting() { resources.lighting.read(registers) } else { None };
@@ -4711,10 +4710,16 @@ mod tests {
                 rasterize_shaded(&drawing, &mut memory, &mut resources, triangle);
             }
             if back_first {
-                resources.hardware.as_mut().unwrap().flush(&mut memory).unwrap();
+                // Force the reference through a full memory upload even if
+                // the renderer still has the identical pixels resident.
+                let gpu = resources.hardware.as_mut().unwrap();
+                gpu.flush(&mut memory).unwrap();
+                gpu.forget();
             }
             rasterize_shaded(&sampling, &mut memory, &mut resources, &quad);
             if !back_first {
+                let tail = COLOR + SIZE * SIZE / 2 * 4;
+                assert!(resources.textures.entries.iter().any(|(k, t)| k.0 == tail && t.bytes == past));
                 let mut drawn = vec![0u8; (SIZE * SIZE / 2 * 4) as usize];
                 memory.read(COLOR, &mut drawn);
                 assert!(drawn.iter().all(|&b| b == 0), "the drawing came down for the texture");

@@ -2924,6 +2924,11 @@ impl Hardware {
         if let Some((view, smallest)) = bound.replacement.as_ref().and_then(|material| self.replacement(material, size)) {
             return Ok((view, Some(smallest)));
         }
+        let height = if bound.drawn.is_some() {
+            bound.texels.len() as u32 / bound.width
+        } else {
+            bound.height
+        };
         let key = Arc::as_ptr(&bound.texels) as *const u8 as usize;
         if let Some(texture) = self.textures.get_mut(&key) {
             texture.used = self.batch;
@@ -2933,7 +2938,7 @@ impl Hardware {
         self.end_rendering();
         let image = self.image_levels(
             bound.width,
-            bound.height,
+            height,
             bound.levels,
             COLOR_FORMAT,
             vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::TRANSFER_SRC,
@@ -2942,13 +2947,11 @@ impl Hardware {
         let size = bound.texels.len() as u64 * 4;
         let offset = self.stage(size, 16)?;
         let staging = self.ring(offset, size);
-        for (out, texel) in staging.as_chunks_mut::<4>().0.iter_mut().zip(bound.texels.iter()) {
-            *out = *texel;
-        }
+        staging.copy_from_slice(bound.texels.as_flattened());
         // the sizes one after the other, each half the last
         let regions: Vec<vk::BufferImageCopy> = (0..bound.levels)
             .scan(offset, |start, level| {
-                let (width, height) = (bound.width >> level, bound.height >> level);
+                let (width, height) = (bound.width >> level, height >> level);
                 let region = vk::BufferImageCopy::default()
                     .buffer_offset(*start)
                     .image_subresource(
@@ -4787,9 +4790,9 @@ impl Hardware {
             .max_by_key(|&(i, row)| (row + texture.height <= self.surfaces[i].height, newest(&self.surfaces[i], (row, row + texture.height))))
     }
 
-    /// does the surface a texture is rows of hold all of its rows
-    pub(crate) fn covers(&self, texture: &DrawnTexture) -> bool {
-        self.texture_source(texture).is_some_and(|(index, row)| row + texture.height <= self.surfaces[index].height)
+    /// Number of leading texture rows supplied by the GPU surface.
+    pub(crate) fn covered_rows(&self, texture: &DrawnTexture) -> u32 {
+        self.texture_source(texture).map_or(0, |(i, row)| (self.surfaces[i].height - row).min(texture.height))
     }
 
     /// is a texture rows of a surface the GPU drew and guest memory didn't get back, draw then copies it on the GPU
@@ -4852,7 +4855,8 @@ impl Hardware {
         };
         let rows = (self.surfaces[source].height - row).min(texture.height);
         let memory = if rows < texture.height {
-            if bound.texels.len() != (texture.width * texture.height) as usize {
+            let words = bound.texels.len();
+            if words != (texture.width * texture.height) as usize && words != (texture.width * (texture.height - rows)) as usize {
                 return Err("a texture reaching past the buffer drawn into it came without its texels".to_owned());
             }
             Some(bound.texels.clone())
@@ -4885,12 +4889,14 @@ impl Hardware {
             self.end_rendering();
             self.barrier();
             let n = self.scale;
-            let rect = |n: u32| {
-                let (width, top, bottom) = ((texture.width * n) as i32, (rows * n) as i32, (texture.height * n) as i32);
+            let src_height = bound.texels.len() as u32 / texture.width;
+            let rect = |n: u32, height: u32| {
+                let top = height - (texture.height - rows);
+                let (width, top, bottom) = ((texture.width * n) as i32, (top * n) as i32, (height * n) as i32);
                 [vk::Offset3D { x: 0, y: top, z: 0 }, vk::Offset3D { x: width, y: bottom, z: 1 }]
             };
             let layers = vk::ImageSubresourceLayers::default().aspect_mask(vk::ImageAspectFlags::COLOR).layer_count(1);
-            let region = [vk::ImageBlit::default().src_subresource(layers).src_offsets(rect(1)).dst_subresource(layers).dst_offsets(rect(n))];
+            let region = [vk::ImageBlit::default().src_subresource(layers).src_offsets(rect(1, src_height)).dst_subresource(layers).dst_offsets(rect(n, texture.height))];
             // safe bc we're recording, outside rendering,
             // between two color images in the general layout made for transfers, both their size
             unsafe {
