@@ -69,11 +69,24 @@ exclude = ["Backgrounds", "Font"]
 prewarm = true
 ```
 
-## Playthrough status and roadmap
+## Playthrough status
 
 The Bonds route has been completed on Skirmish in recorded chapters, including the final battle, credits, and both New Game Plus restarts. Single-screen and dual-screen replays produced matching saves for each chapter tested in both modes.
 
-Next steps include testing alternate endings and optional quests, verifying the port on Windows PCs and Apple Silicon Macs, and indexing community mods and translations.
+## Roadmap
+
+- Import saves from Citra and Azahar.
+- Install Citra and Azahar HD texture packs directly from archives or folders.
+- Add adjustable game speed.
+- Tune graphics settings automatically for smoother performance.
+- Plan demon fusions and skill inheritance using your stock and Compendium.
+- Show routes across floors in the Mapper.
+- Add dialogue history with voice replay.
+- Support bilingual subtitles.
+- Make community mods and translations easier to find and install.
+- Test alternate endings and optional quests.
+- Check DLC compatibility.
+- Test on Windows PCs, Steam Deck, and Apple Silicon Macs.
 
 ## Building from Source
 
