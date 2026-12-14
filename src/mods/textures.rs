@@ -82,12 +82,8 @@ impl Entry {
             ]
             .iter()
             .all(|(k, n)| self.counts.get(k) == Some(n));
-        if hd {
-            self.disabled.extend(
-                [Backgrounds, Models, Fonts]
-                    .into_iter()
-                    .filter(|k| self.counts.contains_key(k)),
-            );
+        if hd && self.counts.contains_key(&Backgrounds) {
+            self.disabled.insert(Backgrounds);
         }
         self.prewarm = hd;
     }

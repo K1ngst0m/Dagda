@@ -38,6 +38,8 @@ fn numbered_archive_selection_mapping_and_reload() -> Result<()> {
         &one,
         &[
             (&format!("SMTIVAHD/{DEMON}"), &image),
+            ("SMTIVAHD/3D Models Textures/tex1_8x8_DD_0.png", &image),
+            ("SMTIVAHD/Backgrounds/tex1_8x8_EE_0.png", &image),
             ("SMTIVAHD/UI & Misc/icon.png", &image),
             ("SMTIVAHD/pack.json", br#"{"textures":{"AA":"icon.png"}}"#),
             ("SMTIVAHD/unrelated.png", &image),
@@ -48,22 +50,30 @@ fn numbered_archive_selection_mapping_and_reload() -> Result<()> {
     let first = Library::read(&data)?;
     let p = &first.packs[0];
     assert_eq!(p.name, "SMTIVAHD");
-    assert_eq!(p.counts.len(), 3);
-    assert_eq!(p.selected(), 2);
-    assert_eq!(p.open(&data).unwrap().counts(), (2, 0));
-    assert!(p.prewarm && p.disabled.contains(&Category::Fonts));
+    assert_eq!(p.counts.len(), 5);
+    assert_eq!(p.counts[&Category::Fonts], 1);
+    assert_eq!(p.counts[&Category::Models], 1);
+    assert_eq!(p.disabled, BTreeSet::from([Category::Backgrounds]));
+    assert!(p.prewarm);
+    assert_eq!(p.selected(), 4);
+    assert_eq!(p.open(&data).unwrap().counts(), (4, 0));
     assert!(!root(&data)
         .join(&p.directory)
         .join("SMTIVAHD/mod.toml")
         .exists());
     let mut next = first.clone();
-    next.packs[0].disabled.clear();
+    next.packs[0]
+        .disabled
+        .extend([Category::Models, Category::Fonts]);
     next.packs[0].prewarm = false;
     next.commit(&data, &first, None)?;
     prepare(&data, &one)?;
     let loaded = Library::read(&data)?;
     assert!(loaded == next);
-    assert_eq!(loaded.packs[0].open(&data).unwrap().counts().0, 3);
+    assert_eq!(loaded.packs[0].open(&data).unwrap().counts().0, 2);
+    let mut restored = loaded.packs[0].clone();
+    restored.recommended();
+    assert_eq!(&restored, p);
     assert!(first.commit(&data, &first, None).is_err());
     Ok(())
 }
