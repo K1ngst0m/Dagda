@@ -19,6 +19,7 @@ use std::sync::{mpsc, Arc, Condvar, Mutex, PoisonError};
 use std::thread;
 
 use ash::vk;
+mod depth_scale;
 mod display;
 mod staging;
 
@@ -1799,6 +1800,7 @@ pub struct Hardware {
     transfer: Option<Compute>,
     /// made the first time a texture gets read out of a depth buffer, w/ where the samples go on the way
     depth: Option<Compute>,
+    depth_scale: Option<Compute>,
     /// made the first time a scaled screen is captured
     upright: Option<Compute>,
     /// the same writing an image, made the first time it is needed
@@ -1880,9 +1882,8 @@ pub struct Hardware {
     /// can the GPU blit the color format, scaling needs it
     blits: bool,
     /// can it blit the depth format too
-    /// Intel's Windows drivers can't blit into it,
-    /// so there a depth buffer gets scaled on the CPU on its way to and from memory (that's rare),
-    /// and it has no image at the console's res
+    /// Without depth blits we scale the two planes in a transfer buffer
+    /// and do not allocate an image at the console's resolution.
     depth_blits: bool,
     timing: Option<Timing>,
     barriers: u64,
@@ -2022,7 +2023,7 @@ impl Hardware {
             // ZAKURO_DEPTH_BLITS=0 scales depth buffers the other way anyway, to tell the two apart
             let depth_blits = blits_into(depth_format) && std::env::var("ZAKURO_DEPTH_BLITS").map_or(true, |v| v != "0");
             if !depth_blits {
-                log::info!("the GPU can't blit depth buffers, they are scaled on the CPU on their way to and from memory");
+                log::info!("using buffer transfers for depth scaling");
             }
             let timestamps = instance.get_physical_device_queue_family_properties(physical)[family as usize].timestamp_valid_bits > 0;
             let kept_pipelines: Option<Arc<std::path::Path>> = legacy_cache.as_deref().map(|p| device_cache(p, &properties).into());
@@ -2099,6 +2100,7 @@ impl Hardware {
                 last_pipeline: None,
                 transfer: None,
                 depth: None,
+                depth_scale: None,
                 upright: None,
                 upright_image: None,
                 samples: None,
@@ -2202,6 +2204,10 @@ impl Hardware {
             )?;
             // the generic pipelines, while the title starts, a draw that needs one b4 it's made makes it itself, like b4
             hardware.warm_generic(false);
+            // One 480x400 colour target and both depth planes fit in 2 MiB.
+            // Reserve the cached mapping before play. On constrained hosts
+            // run() can still request just the bytes it needs on demand.
+            hardware.readback = hardware.buffer(2 << 20, vk::BufferUsageFlags::TRANSFER_DST, true).ok();
             Ok(hardware)
         }
     }
@@ -2239,6 +2245,7 @@ impl Hardware {
         if self.surfaces.is_empty() && self.blits {
             // up to 8, and no more than keeps the biggest buffers (1024 pixels across) inside what the GPU makes
             self.scale = scale.clamp(1, 8).min((self.max_image_size / 1024).max(1));
+            self.prepare_depth_scaling();
         }
         self.scale
     }
@@ -2660,7 +2667,7 @@ impl Hardware {
                 let image = self.image(width * self.scale, height * self.scale, format, usage, aspect)?;
                 let native = match self.scale {
                     1 => None,
-                    // scaled on the CPU on its way to and from memory
+                    // scaled in a transfer buffer on its way to and from memory
                     _ if matches!(kind, Kind::Depth(_)) && !self.depth_blits => None,
                     _ => {
                         let usage = vk::ImageUsageFlags::TRANSFER_SRC | vk::ImageUsageFlags::TRANSFER_DST;
@@ -2953,27 +2960,30 @@ impl Hardware {
                         }
                     }
                 }
-                // a depth buffer w/ no image at the console's res goes straight to its scaled one,
-                // scaled here like a blit up scales, thru a buffer of its own when that's more than the ring takes
                 let n = if self.surfaces[index].native.is_some() { 1 } else { self.scale };
                 let texels = pixels * u64::from(n) * u64::from(n);
-                let in_ring = n == 1 || (texels * 5 <= RING_PICTURE && self.used + texels * 5 + 16 <= RING_FLUSH);
-                let (buffer, depths, staging) = if in_ring {
-                    (self.ring.buffer, self.stage(texels * 5, 16)?, None)
+                let floats = self.depth_format == FLOAT_DEPTH_FORMAT;
+                let pass = self.depth_pass(&self.surfaces[index])
+                    .filter(|_| self.used.next_multiple_of(self.storage_alignment) + pixels * 5 <= RING_FLUSH);
+                let (buffer, depths, staging) = if let Some(pass) = pass {
+                    let offset = self.stage(pixels * 5, self.storage_alignment)?;
+                    let out = self.ring(offset, pixels * 5);
+                    stage_depth(out, &values, &stencil, width as usize, 1, floats);
+                    self.expand_depth(pass, offset);
+                    (pass.scratch(), 0, None)
+                } else if n == 1 || (texels * 5 <= RING_PICTURE && self.used + texels * 5 + 16 <= RING_FLUSH) {
+                    let offset = self.stage(texels * 5, 16)?;
+                    let out = self.ring(offset, texels * 5);
+                    stage_depth(out, &values, &stencil, width as usize, n as usize, floats);
+                    (self.ring.buffer, offset, None)
                 } else {
                     let staging = self.buffer(texels * 5, vk::BufferUsageFlags::TRANSFER_SRC, false)?;
+                    // SAFETY: this fresh mapped allocation has not been submitted.
+                    let out = unsafe { std::slice::from_raw_parts_mut(staging.mapped, (texels * 5) as usize) };
+                    stage_depth(out, &values, &stencil, width as usize, n as usize, floats);
                     (staging.buffer, 0, Some(staging))
                 };
                 let stencils = depths + texels * 4;
-                let floats = self.depth_format == FLOAT_DEPTH_FORMAT;
-                let out = match &staging {
-                    Some(staging) => {
-                        // safe bc the buffer is mapped for its whole size (texels * 5 bytes) and the GPU hasn't seen it yet
-                        unsafe { std::slice::from_raw_parts_mut(staging.mapped, (texels * 5) as usize) }
-                    }
-                    None => self.ring(depths, texels * 5),
-                };
-                stage_depth(out, &values, &stencil, width as usize, n as usize, floats);
                 let extent = vk::Extent3D { width: width * n, height: height * n, depth: 1 };
                 let regions = [region(depths, vk::ImageAspectFlags::DEPTH).image_extent(extent), region(stencils, vk::ImageAspectFlags::STENCIL).image_extent(extent)];
                 // safe for the same reason, the regions lie inside the ring or the buffer made for them
@@ -2998,8 +3008,8 @@ impl Hardware {
     }
 
     /// records a blit between a scaled surface and its image at the console's res, up or down, taking the nearest pixel either way
-    /// a surface w/ no such image (a depth buffer on a GPU that can't blit them) gets scaled on the CPU instead,
-    /// see stage_depth and scale_down_depth
+    /// Depth without a native image goes through depth_scale, with
+    /// stage_depth and scale_down_depth as the CPU fallback.
     fn blit(&mut self, index: usize, up: bool, skip: u32) {
         let s = &self.surfaces[index];
         let Some(native) = &s.native else { return };
@@ -5691,10 +5701,12 @@ impl Hardware {
         if let Some(samples) = self.samples.as_ref().filter(|samples| samples.size >= size) {
             return Ok(samples.buffer);
         }
-        // the batch b4 may still use the old one
-        self.submit()?;
-        self.wait()?;
-        self.begin()?;
+        if self.samples.is_some() {
+            // Only a resize can have a live reference from a previous batch.
+            self.submit()?;
+            self.wait()?;
+            self.begin()?;
+        }
         if let Some(old) = self.samples.take() {
             // safe bc the GPU is done w/ everything that used it
             unsafe {
@@ -5711,8 +5723,18 @@ impl Hardware {
                 .create_buffer(&vk::BufferCreateInfo::default().size(size).usage(usage).sharing_mode(vk::SharingMode::EXCLUSIVE), None)
                 .map_err(vk_error("create a buffer"))?;
             let requirements = self.device.get_buffer_memory_requirements(buffer);
-            let (memory, _) = self.allocator().allocate(requirements, vk::MemoryPropertyFlags::DEVICE_LOCAL)?;
-            self.device.bind_buffer_memory(buffer, memory, 0).map_err(vk_error("bind buffer memory"))?;
+            let memory = match self.allocator().allocate(requirements, vk::MemoryPropertyFlags::DEVICE_LOCAL) {
+                Ok((memory, _)) => memory,
+                Err(error) => {
+                    self.device.destroy_buffer(buffer, None);
+                    return Err(error);
+                }
+            };
+            if let Err(error) = self.device.bind_buffer_memory(buffer, memory, 0) {
+                self.device.destroy_buffer(buffer, None);
+                self.device.free_memory(memory, None);
+                return Err(vk_error("bind buffer memory")(error));
+            }
             self.samples = Some(Local { buffer, memory, size });
             Ok(buffer)
         }
@@ -5930,18 +5952,18 @@ impl Hardware {
         self.end_rendering();
 
         // room for every surface to write back, colors as RGBA, depth as a word and stencil as a byte per sample
-        // one w/ no image at the console's res (a depth buffer on a GPU that can't blit them) comes back at its
-        // scaled size and gets scaled down here
+        // Only the CPU fallback needs room to download every scaled depth sample.
         let scale = self.scale;
         let factor = move |s: &Surface| if scale > 1 && s.native.is_none() && matches!(s.kind, Kind::Depth(_)) { scale } else { 1 };
-        let size_of = |s: &Surface| {
-            let pixels = (s.width * s.height * factor(s) * factor(s)) as u64;
-            match s.kind {
-                Kind::Color(_) => pixels * 4,
-                Kind::Depth(_) => pixels * 5,
-            }
+        let size_of = |s: &Surface, compact: bool| {
+            let n = if compact { 1 } else { factor(s) };
+            let pixels = (s.width * s.height * n * n) as u64;
+            pixels * match s.kind { Kind::Color(_) => 4, Kind::Depth(_) => 5 }
         };
-        let total: u64 = dirty.iter().map(|&i| size_of(&self.surfaces[i])).sum();
+        let total: u64 = dirty.iter().map(|&i| {
+            let s = &self.surfaces[i];
+            size_of(s, self.depth_pass(s).is_some())
+        }).sum();
         if total > self.readback.as_ref().map_or(0, |b| b.size) {
             if let Some(old) = self.readback.take() {
                 // safe bc the old buffer was last used by a batch already waited for
@@ -5966,6 +5988,9 @@ impl Hardware {
         for &i in &dirty {
             let s = &self.surfaces[i];
             let n = factor(s);
+            let pass = self.depth_pass(s);
+            let size = size_of(s, pass.is_some());
+            let (target, start) = pass.map_or((readback, offset), |pass| (pass.scratch(), 0));
             let extent = vk::Extent3D { width: s.width * n, height: s.height * n, depth: 1 };
             let region = |at: u64, aspect: vk::ImageAspectFlags| {
                 vk::BufferImageCopy::default()
@@ -5977,16 +6002,19 @@ impl Hardware {
             let regions: Vec<_> = match s.kind {
                 Kind::Color(_) => vec![region(offset, vk::ImageAspectFlags::COLOR)],
                 Kind::Depth(_) => vec![
-                    region(offset, vk::ImageAspectFlags::DEPTH),
-                    region(offset + pixels * 4, vk::ImageAspectFlags::STENCIL),
+                    region(start, vk::ImageAspectFlags::DEPTH),
+                    region(start + pixels * 4, vk::ImageAspectFlags::STENCIL),
                 ],
             };
             let image = s.native.as_ref().unwrap_or(&s.image).image;
             // safe bc we're recording, outside rendering, into a buffer big enough for every region
             self.unfenced = true;
-            unsafe { self.device.cmd_copy_image_to_buffer(self.commands, image, vk::ImageLayout::GENERAL, readback, &regions) };
-            offsets.push(offset);
-            offset += size_of(s);
+            unsafe { self.device.cmd_copy_image_to_buffer(self.commands, image, vk::ImageLayout::GENERAL, target, &regions) };
+            if let Some(pass) = pass {
+                self.reduce_depth(pass, readback, offset);
+            }
+            offsets.push((offset, size, if pass.is_some() { 1 } else { n }));
+            offset += size;
         }
         let to_host = [vk::MemoryBarrier2::default()
             .src_stage_mask(vk::PipelineStageFlags2::ALL_COMMANDS)
@@ -6005,10 +6033,10 @@ impl Hardware {
             unsafe { self.device.invalidate_mapped_memory_ranges(&range) }.map_err(vk_error("invalidate memory"))?;
         }
         let mapped = readback.mapped;
-        for (&i, &offset) in dirty.iter().zip(&offsets) {
+        for (&i, &(offset, size, n)) in dirty.iter().zip(&offsets) {
             // safe bc the GPU finished writing the buffer, and the range was sized for this surface
-            let data = unsafe { std::slice::from_raw_parts(mapped.add(offset as usize), size_of(&self.surfaces[i]) as usize) };
-            match factor(&self.surfaces[i]) {
+            let data = unsafe { std::slice::from_raw_parts(mapped.add(offset as usize), size as usize) };
+            match n {
                 1 => self.store(memory, i, data),
                 n => {
                     let (width, height) = (self.surfaces[i].width, self.surfaces[i].height);
@@ -6199,7 +6227,7 @@ impl Drop for Hardware {
             for buffer in [&self.display.ui, &self.display.output, &self.display.reduced].into_iter().flatten() {
                 self.destroy_buffer(buffer);
             }
-            for compute in [&self.display.movie, &self.display.grid, &self.display.compose, &self.display.direct[0], &self.display.direct[1], &self.transfer, &self.depth, &self.upright, &self.upright_image]
+            for compute in [&self.display.movie, &self.display.grid, &self.display.compose, &self.display.direct[0], &self.display.direct[1], &self.transfer, &self.depth, &self.depth_scale, &self.upright, &self.upright_image]
                 .into_iter()
                 .flatten()
             {
