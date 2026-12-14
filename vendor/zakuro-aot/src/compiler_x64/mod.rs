@@ -3236,10 +3236,22 @@ impl FnEmitter<'_> {
                     }
                 }
                 10 => {
-                    let rn_reg = self.read_gpr(rn, a + 8, R10);
-                    self.buf.alu_r32_imm32(AluOp::Cmp, rn_reg, imm as i32);
-                    if set_flags {
-                        self.set_nzcv_sub();
+                    if set_flags && self.current_live_flags != 0 {
+                        let rn_reg = self.read_gpr(rn, a + 8, R10);
+                        if imm == 0 {
+                            // CMP against zero always has C=1, V=0.
+                            // Pack ((N * 2 + Z) * 2 + 1) in the top three
+                            // bits. The final shift discards the old high bytes.
+                            self.buf.test_r32_r32(rn_reg, rn_reg);
+                            self.buf.setcc_r8(cc::S, RAX);
+                            self.buf.setcc_r8(cc::Z, RCX);
+                            self.buf.lea_r32_sib(RAX, RCX, RAX, 2, 0);
+                            self.buf.lea_r32_sib(R15, RAX, RAX, 1, 1);
+                            self.buf.shift_r32_imm(ShiftOp::Shl, R15, 29);
+                        } else {
+                            self.buf.alu_r32_imm32(AluOp::Cmp, rn_reg, imm as i32);
+                            self.set_nzcv_sub();
+                        }
                     }
                 }
                 11 => {

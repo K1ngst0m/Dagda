@@ -1804,6 +1804,36 @@ fn torture_block_transfer_base_in_list_and_thumb_interwork() {
 }
 
 #[test]
+fn compare_zero_sets_carry_without_overflow() {
+    use asm::*;
+    let mut b = CodeBuilder::new();
+    let mut entries = Vec::new();
+    for reg in [0, 1, 4, 8, 12, 13] {
+        for condition in [AL, EQ] {
+            entries.push((b.addr(), Source::Entry));
+            b.emit_arm(dp_imm(condition, 10, true, reg, 0, 0, 0));
+            b.emit_arm(mrs_cpsr(AL, 3));
+            b.emit_arm(bx(AL, 14));
+        }
+    }
+    let (text, compiled) = compile_snippet(&b.finish(), &entries);
+    for &(entry, _) in &entries {
+        for val in [0, 1, 0x8000_0000, 0x7fff_ffff, u32::MAX] {
+            for z in [true, false] {
+                verify_compiled("compare_zero", &text, &compiled, true, |cpu, _| {
+                    cpu.regs[15] = entry;
+                    cpu.regs[..14].fill(val);
+                    cpu.cpsr.z = z;
+                    cpu.cpsr.c = false;
+                    cpu.cpsr.v = true;
+                    cpu.cpsr.q = true;
+                });
+            }
+        }
+    }
+}
+
+#[test]
 fn packed_movie_math_preserves_flags_and_aliases() {
     use asm::*;
     let mut b = CodeBuilder::new();
