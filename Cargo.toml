@@ -70,6 +70,7 @@ license.workspace = true
 cc = "1"
 
 [dependencies]
+rayon.workspace = true
 zakuro-core.workspace = true
 zakuro-common.workspace = true
 zakuro-fs.workspace = true

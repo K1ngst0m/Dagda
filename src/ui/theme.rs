@@ -205,11 +205,12 @@ impl Ui {
                 None,
             );
         } else {
-            if party_glow(key, crop)
+            let pulse = party_glow(key, crop).then_some(Layer::Sprite("party", crop, tint, 0));
+            if w * h >= 256
                 && self
                     .cache
-                    .glows
-                    .paint(&mut self.canvas, &piece, tint, dest, alpha)
+                    .scaled
+                    .paint(&mut self.canvas, &piece, pulse, dest, alpha)
             {
                 return;
             }
@@ -300,7 +301,16 @@ impl Ui {
                 return;
             };
             Self::tint(&mut crop, tint);
-            Self::blit(&mut ui.canvas, crop.as_ref(), [x, y, sz, sz], 1.);
+            let dest = [x, y, sz, sz];
+            if !ui.cache.scaled.paint(
+                &mut ui.canvas,
+                &crop,
+                Some(Layer::Portrait(id, percent, tint)),
+                dest,
+                1.,
+            ) {
+                Self::blit(&mut ui.canvas, crop.as_ref(), dest, 1.);
+            }
         });
     }
     pub(super) fn shade(&mut self, x: i32, y: i32, w: i32, h: i32, rgb: u32, a: u8) {
@@ -309,6 +319,9 @@ impl Ui {
         }
         if a == 255 {
             return self.rect(x, y, w, h, rgb);
+        }
+        if shade_grid(&mut self.canvas, [x, y, w, h], rgb, a) {
+            return;
         }
         if let Some(r) = Rect::from_xywh(x as f32, y as f32, w as f32, h as f32) {
             let mut p = Paint::default();
@@ -391,5 +404,69 @@ fn portrait_tints_follow_ailments_and_preserve_transparency() {
         Ui::tint(&mut face, portrait_tint(status));
         assert_eq!(&face.data()[..3], &rgb);
         assert_eq!(&face.data()[3..], &original[3..]);
+    }
+}
+
+// Match tiny-skia's low precision SrcOver for a constant colour. Do not
+// replace the rounded division by an ordinary division by 255.
+fn shade_grid(canvas: &mut Pixmap, [x, y, w, h]: [i32; 4], rgb: u32, a: u8) -> bool {
+    let sx = canvas.width() as f32 / W as f32;
+    let sy = canvas.height() as f32 / H as f32;
+    let edges = [
+        x as f32 * sx,
+        y as f32 * sy,
+        (x + w) as f32 * sx,
+        (y + h) as f32 * sy,
+    ];
+    if edges.iter().any(|v| v.fract() != 0.) {
+        return false;
+    }
+    let stride = canvas.width() as usize;
+    let [l, t, r, b] = edges.map(|n| n as usize);
+    let end_x = r.min(stride);
+    let end_y = b.min(canvas.height() as usize);
+    if l >= end_x || t >= end_y {
+        return true;
+    }
+    let [_, red, green, blue] = rgb.to_be_bytes();
+    let premul = |c: u8| (u16::from(c) * u16::from(a) + 127) / 255;
+    let src = [premul(red), premul(green), premul(blue), u16::from(a)];
+    let factor = 255 - u16::from(a);
+    let pixels = canvas.data_mut().as_chunks_mut::<4>().0;
+    for y in t..end_y {
+        for out in &mut pixels[y * stride + l..y * stride + end_x] {
+            for i in 0..4 {
+                out[i] = (src[i] + ((u16::from(out[i]) * factor + 255) >> 8)) as u8;
+            }
+        }
+    }
+    true
+}
+
+#[test]
+fn translucent_fills_match_the_painter() {
+    let mut dst = Pixmap::new(W, H).unwrap();
+    let mut reference = dst.clone();
+    for a in 1u8..255 {
+        let c = [a.wrapping_mul(37), a.wrapping_mul(13), a.wrapping_mul(227)];
+        assert!(shade_grid(
+            &mut dst,
+            [-1, 3, 31, 12],
+            u32::from_be_bytes([0, c[0], c[1], c[2]]),
+            a
+        ));
+        let mut p = Paint::default();
+        p.set_color_rgba8(c[0], c[1], c[2], a);
+        reference.fill_rect(
+            Rect::from_xywh(-1., 3., 31., 12.).unwrap(),
+            &p,
+            Transform::identity(),
+            None,
+        );
+        assert_eq!(
+            &dst.data()[..15 * W as usize * 4],
+            &reference.data()[..15 * W as usize * 4],
+            "alpha={a}"
+        );
     }
 }

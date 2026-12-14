@@ -694,6 +694,7 @@ dependencies = [
  "icu_normalizer",
  "log",
  "png",
+ "rayon",
  "recomp-abi",
  "rhai",
  "sdl3",

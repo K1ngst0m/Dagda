@@ -28,7 +28,7 @@ pub(super) struct Cache {
     bytes: usize,
     drawing: bool,
     pub(super) glyphs: Glyphs,
-    pub(super) glows: super::glow::Glows,
+    pub(super) scaled: super::scaled::Scaled,
 }
 
 impl Ui {
