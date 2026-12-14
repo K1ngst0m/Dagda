@@ -221,7 +221,7 @@ impl Ui {
                             .explored
                             .contains(&(r.cat, r.x + cell * 24, r.y + (dy / 24) * 24));
                 }
-                if seen && dx < r.w && dy < r.h && atlas.path(r.u + dx, r.v + dy) {
+                if seen && r.path(atlas, dx, dy) {
                     let p = (py as usize * stride + px as usize) * 4;
                     buf[p..p + 4].copy_from_slice(&tint);
                 }

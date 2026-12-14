@@ -120,11 +120,44 @@ pub struct Room {
     pub cat: u8,
     pub x: i32,
     pub y: i32,
-    pub u: i32,
-    pub v: i32,
+    u: i32,
+    v: i32,
     pub w: i32,
     pub h: i32,
+    flip_x: bool,
+    flip_y: bool,
     pub fog: bool,
+}
+impl Room {
+    fn new(cat: u8, x: i32, y: i32, (u, v, sw, sh): (i32, i32, i32, i32)) -> Option<Self> {
+        let (w, h) = (sw & 0x7fff, sh & 0x7fff);
+        if !(1..=4096).contains(&w) || !(1..=4096).contains(&h) {
+            return None;
+        }
+        Some(Self {
+            cat,
+            x,
+            y,
+            u,
+            v,
+            w,
+            h,
+            flip_x: sw & 0x8000 != 0,
+            flip_y: sh & 0x8000 != 0,
+            fog: !matches!(cat, 0xbb..=0xbe | 0xa6),
+        })
+    }
+
+    // The Cosmic Egg reuses passage sprites. Fog cells and camera anchors
+    // stay in room coordinates even when both atlas axes run backwards.
+    pub fn path(&self, atlas: &Atlas, dx: i32, dy: i32) -> bool {
+        if !(0..self.w).contains(&dx) || !(0..self.h).contains(&dy) {
+            return false;
+        }
+        let x = if self.flip_x { self.w - 1 - dx } else { dx };
+        let y = if self.flip_y { self.h - 1 - dy } else { dy };
+        atlas.path(self.u + x, self.v + y)
+    }
 }
 #[derive(Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Marker {
@@ -539,23 +572,14 @@ impl Map {
             if half(&r, 52) == 0 {
                 continue;
             }
-            let Some((u, v, w, h)) = region(m, word(&r, 0), half(&r, 8)) else {
+            let Some(rect) = region(m, word(&r, 0), half(&r, 8)) else {
                 continue;
             };
-            if !(1..=4096).contains(&w) || !(1..=4096).contains(&h) {
+            let Some(room) = Room::new(r[4], float(&r, 12)?, float(&r, 16)?, rect) else {
                 continue;
-            }
+            };
             atlas_group = Some((word(&r, 0), half(&r, 8) / 1000));
-            rooms.push(Room {
-                cat: r[4],
-                x: float(&r, 12)?,
-                y: float(&r, 16)?,
-                u,
-                v,
-                w,
-                h,
-                fog: !matches!(r[4], 0xbb..=0xbe | 0xa6),
-            });
+            rooms.push(room);
         }
         for i in 0..marker_count {
             let r = words::<76>(m, base + 0x178c + i * 100)?;
@@ -750,6 +774,33 @@ impl Map {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn mirrored_rooms_keep_fog_in_map_space_and_sample_inside_the_crop() {
+        let mut atlas = Atlas {
+            id: 26,
+            width: 5,
+            height: 4,
+            pixels: vec![[0; 4]; 20],
+        };
+        atlas.pixels[6][3] = 255;
+        for (w, h, x, y) in [
+            (3, 2, 0, 0),
+            (0x8003, 2, 2, 0),
+            (3, 0x8002, 0, 1),
+            (0x8003, 0x8002, 2, 1),
+        ] {
+            let r = Room::new(0x9c, 603, 1104, (1, 1, w, h)).unwrap();
+            assert_eq!((r.x, r.y, r.w, r.h), (603, 1104, 3, 2));
+            assert!(r.fog);
+            for dy in -1..=2 {
+                for dx in -1..=3 {
+                    assert_eq!(r.path(&atlas, dx, dy), (dx, dy) == (x, y));
+                }
+            }
+        }
+        assert!(Room::new(1, 0, 0, (0, 0, 0x8000, 1)).is_none());
+        assert!(Room::new(1, 0, 0, (0, 0, 1, 0x9001)).is_none());
+    }
     #[test]
     fn floor_controls_follow_the_live_order_and_count() {
         let mut raw = [0; 132];

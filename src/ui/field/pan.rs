@@ -39,7 +39,7 @@ fn paths(map: &Map, atlas: Option<&Atlas>, out: &mut Vec<(i32, i32)>) {
                 // A revealed cell may contain very little solid terrain, or none.
                 let w = (room.w - dx).min(24);
                 let h = (room.h - dy).min(24);
-                let visible = |&(u, v): &(i32, i32)| atlas.path(room.u + dx + u, room.v + dy + v);
+                let visible = |&(u, v): &(i32, i32)| room.path(atlas, dx + u, dy + v);
                 let sample = std::iter::once((w / 2, h / 2))
                     .chain((0..h).flat_map(|v| (0..w).map(move |u| (u, v))))
                     .find(visible);
