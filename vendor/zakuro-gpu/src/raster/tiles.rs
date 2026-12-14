@@ -23,7 +23,7 @@ const PAIRS: [usize; 4] = [0, 8, 32, 40];
 // Each input format gets a fixed-width load and a constant decoder.
 // Walk row pairs rather than computing a Morton address per output pixel.
 #[inline(always)]
-fn unpack_tile<const N: usize>(
+fn unpack_tile<const N: usize, const FLIP: bool>(
     format: crate::texture::TextureFormat,
     bytes: &[u8],
     dst: &mut [Pixel],
@@ -31,8 +31,10 @@ fn unpack_tile<const N: usize>(
 ) {
     let words: &[[u8; N]; 64] = bytes.as_chunks::<N>().0.try_into().unwrap();
     for (pair, base) in PAIRS.into_iter().enumerate() {
+        let pair = if FLIP { 3 - pair } else { pair };
         let (even, odd) = dst[2 * pair * stride..].split_at_mut(stride);
         let (a, b) = (&mut even[..8], &mut odd[..8]);
+        let (a, b) = if FLIP { (b, a) } else { (a, b) };
         for (x, dx) in [0, 1, 4, 5, 16, 17, 20, 21].into_iter().enumerate() {
             a[x] = crate::texture::decode_bytes(format, &words[base + dx]);
             b[x] = crate::texture::decode_bytes(format, &words[base + dx + 2]);
@@ -51,15 +53,15 @@ pub(super) fn decode(
     use crate::texture::TextureFormat::*;
     match format {
         Rgb565 => decode_565::<false>(bytes, dst, stride),
-        Rgba8 => unpack_tile::<4>(Rgba8, bytes, dst, stride),
-        Rgb8 => unpack_tile::<3>(Rgb8, bytes, dst, stride),
-        Rgba5551 => unpack_tile::<2>(Rgba5551, bytes, dst, stride),
-        Rgba4 => unpack_tile::<2>(Rgba4, bytes, dst, stride),
-        La8 => unpack_tile::<2>(La8, bytes, dst, stride),
-        Hilo8 => unpack_tile::<2>(Hilo8, bytes, dst, stride),
-        L8 => unpack_tile::<1>(L8, bytes, dst, stride),
-        A8 => unpack_tile::<1>(A8, bytes, dst, stride),
-        La4 => unpack_tile::<1>(La4, bytes, dst, stride),
+        Rgba8 => unpack_tile::<4, false>(Rgba8, bytes, dst, stride),
+        Rgb8 => unpack_tile::<3, false>(Rgb8, bytes, dst, stride),
+        Rgba5551 => unpack_tile::<2, false>(Rgba5551, bytes, dst, stride),
+        Rgba4 => unpack_tile::<2, false>(Rgba4, bytes, dst, stride),
+        La8 => unpack_tile::<2, false>(La8, bytes, dst, stride),
+        Hilo8 => unpack_tile::<2, false>(Hilo8, bytes, dst, stride),
+        L8 => unpack_tile::<1, false>(L8, bytes, dst, stride),
+        A8 => unpack_tile::<1, false>(A8, bytes, dst, stride),
+        La4 => unpack_tile::<1, false>(La4, bytes, dst, stride),
         Etc1 | Etc1A4 => {
             let mut tile = [[0; 4]; 64];
             crate::pack::untile_etc1::<false>(
@@ -80,6 +82,92 @@ pub(super) fn decode(
                 }
             }
         }
+    }
+}
+
+#[cfg(feature = "vulkan")]
+pub(super) fn upload(
+    format: crate::format::ColorFormat,
+    bytes: &[u8],
+    dst: &mut [Pixel],
+    stride: usize,
+) {
+    use crate::format::ColorFormat as C;
+    use crate::texture::TextureFormat as T;
+    match format {
+        C::Rgb565 => decode_565::<true>(bytes, dst, stride),
+        C::Rgba8 => unpack_tile::<4, true>(T::Rgba8, bytes, dst, stride),
+        C::Rgb8 => unpack_tile::<3, true>(T::Rgb8, bytes, dst, stride),
+        C::Rgb5A1 => unpack_tile::<2, true>(T::Rgba5551, bytes, dst, stride),
+        C::Rgba4 => unpack_tile::<2, true>(T::Rgba4, bytes, dst, stride),
+    }
+}
+
+#[cfg(feature = "vulkan")]
+#[inline(always)]
+fn pack_tile<const N: usize>(
+    format: crate::format::ColorFormat,
+    src: &[Pixel],
+    stride: usize,
+    bytes: &mut [u8],
+) {
+    let words: &mut [[u8; N]; 64] = bytes.as_chunks_mut::<N>().0.try_into().unwrap();
+    for (pair, base) in PAIRS.into_iter().enumerate() {
+        let a = &src[(7 - 2 * pair) * stride..][..8];
+        let b = &src[(6 - 2 * pair) * stride..][..8];
+        for (x, dx) in [0, 1, 4, 5, 16, 17, 20, 21].into_iter().enumerate() {
+            format.encode(a[x], &mut words[base + dx]);
+            format.encode(b[x], &mut words[base + dx + 2]);
+        }
+    }
+}
+
+#[cfg(feature = "vulkan")]
+pub(super) fn readback(
+    format: crate::format::ColorFormat,
+    src: &[Pixel],
+    stride: usize,
+    bytes: &mut [u8],
+) {
+    use crate::format::ColorFormat::*;
+    match format {
+        Rgb565 => encode_565_flipped(src, stride, bytes),
+        Rgba8 => pack_tile::<4>(Rgba8, src, stride, bytes),
+        Rgb8 => pack_tile::<3>(Rgb8, src, stride, bytes),
+        Rgb5A1 => pack_tile::<2>(Rgb5A1, src, stride, bytes),
+        Rgba4 => pack_tile::<2>(Rgba4, src, stride, bytes),
+    }
+}
+
+#[cfg(all(test, feature = "vulkan"))]
+#[test]
+fn all_surface_formats_match_scalar_dma_in_both_directions() {
+    use crate::format::{morton_interleave, ColorFormat::*};
+    let stride = 23;
+    let mut source = vec![[0; 4]; 7 * stride + 8];
+    let mut state = 102030405u32;
+    for byte in source.as_flattened_mut() {
+        state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+        *byte = (state >> 24) as u8;
+    }
+    for fmt in [Rgba8, Rgb8, Rgb565, Rgb5A1, Rgba4] {
+        let n = fmt.bytes_per_pixel();
+        let mut bytes = vec![0; 64 * n];
+        let mut expected = bytes.clone();
+        let mut decoded = vec![[9; 4]; source.len()];
+        let mut check = decoded.clone();
+        for y in 0..8 {
+            for x in 0..8 {
+                let start = morton_interleave(x, y) as usize * n;
+                let index = (7 - y as usize) * stride + x as usize;
+                fmt.encode(source[index], &mut expected[start..start + n]);
+                check[index] = fmt.decode(&expected[start..start + n]);
+            }
+        }
+        readback(fmt, &source, stride, &mut bytes);
+        assert_eq!(bytes, expected, "{fmt:?}");
+        upload(fmt, &bytes, &mut decoded, stride);
+        assert_eq!(decoded, check, "{fmt:?}");
     }
 }
 
@@ -295,7 +383,7 @@ mod avx {
 #[cfg(all(test, feature = "vulkan"))]
 #[test]
 fn all_words_at_a_padded_stride() {
-    use crate::format::{ColorFormat, morton_interleave};
+    use crate::format::{morton_interleave, ColorFormat};
     for block in 0..1024 {
         let mut bytes = [0u8; 128];
         for (n, pair) in bytes.as_chunks_mut::<2>().0.iter_mut().enumerate() {

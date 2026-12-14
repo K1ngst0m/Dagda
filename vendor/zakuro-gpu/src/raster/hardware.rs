@@ -2789,13 +2789,13 @@ impl Hardware {
                 let offset = self.stage(pixels * 4, 16)?;
                 let bpp = format.bytes_per_pixel();
                 let staging = self.ring(offset, pixels * 4);
-                if tiled && format == ColorFormat::Rgb565 && (width | height) & 7 == 0 {
+                if tiled && (width | height) & 7 == 0 {
                     let dst = staging.as_chunks_mut::<4>().0;
                     for y in (0..height).step_by(8) {
                         for x in (0..width).step_by(8) {
                             let at = ((height-y-8)*width+x) as usize;
-                            let start = ((y*width+x*8)*2) as usize;
-                            super::tiles::decode_565::<true>(&bytes[start..start+128], &mut dst[at..], width as usize);
+                            let start = (y * width + x * 8) as usize * bpp;
+                            super::tiles::upload(format, &bytes[start..start + 64 * bpp], &mut dst[at..], width as usize);
                         }
                     }
                 } else {
@@ -5782,29 +5782,17 @@ impl Hardware {
         let (first, last) = s.dirty.unwrap_or((0, height));
         let mut bytes = vec![0u8; pixels * kind.bytes() as usize];
         match kind {
-            // Walk complete tiles in physical order. Keep the scalar
-            // path for partial rows, narrow buffers and uncommon formats.
-            Kind::Color(format @ (ColorFormat::Rgb565 | ColorFormat::Rgba8)) if tiled && (first | last | width) & 7 == 0 && width != 0 => {
+            // A partial row can share its tile with data outside the
+            // dirty region. Only pack complete bands in physical order.
+            Kind::Color(format) if tiled && (first | last | width) & 7 == 0 && width != 0 => {
                 let w = width as usize;
                 let bpp = format.bytes_per_pixel();
                 let colors = data.as_chunks::<4>().0;
                 for y in (first..last).step_by(8) {
                     for x in (0..width).step_by(8) {
                         let base = (y as usize * w + x as usize * 8) * bpp;
-                        let tile = &mut bytes[base..base + 64 * bpp];
-                        if format == ColorFormat::Rgb565 {
-                            let at = (height - y - 8) as usize * w + x as usize;
-                            super::tiles::encode_565_flipped(&colors[at..], w, tile);
-                            continue;
-                        }
-                        for dy in 0..8 {
-                            let at = (height - 1 - y - dy) as usize * w + x as usize;
-                            let src = &colors[at..at + 8];
-                            for (dx, &rgba) in src.iter().enumerate() {
-                                let offset = crate::format::morton_interleave(dx as u32, dy) as usize * bpp;
-                                format.encode(rgba, &mut tile[offset..offset + bpp]);
-                            }
-                        }
+                        let at = (height - y - 8) as usize * w + x as usize;
+                        super::tiles::readback(format, &colors[at..], w, &mut bytes[base..base + 64 * bpp]);
                     }
                 }
             }

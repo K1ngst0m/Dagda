@@ -758,7 +758,8 @@ fn citra_rows(data: &[u8], format: TextureFormat, width: u32, height: u32, out: 
         return None;
     }
     let data = &data[..size];
-    out.clear();
+    // Each supported format below writes every output byte. Keep the
+    // scratch capacity and avoid zeroing rows before rewriting them.
     out.resize(width * height * row_bytes(format), 0);
     let (rows, sizes) = (out.as_mut_slice(), (width, height));
     match format {
@@ -808,10 +809,20 @@ fn tile_start(index: usize, (width, height): (usize, usize)) -> usize {
 /// lays out texels that take IN bytes in memory as OUT bytes each
 fn untile<const IN: usize, const OUT: usize>(data: &[u8], rows: &mut [u8], sizes: (usize, usize), convert: impl Fn([u8; IN]) -> [u8; OUT]) {
     let rows = rows.as_chunks_mut::<OUT>().0;
+    let (w, h) = sizes;
     for (index, tile) in data.as_chunks::<IN>().0.as_chunks::<64>().0.iter().enumerate() {
-        let start = tile_start(index, sizes);
-        for (&texel, &(x, y)) in tile.iter().zip(&PLACES) {
-            rows[start - y * sizes.0 + x] = convert(texel);
+        let left = (index % (w / 8)) * 8;
+        let bottom = h - 2 - index / (w / 8) * 8;
+        // Source 2x2 groups are consecutive. Emit two reversed rows at
+        // once, preserving packed bytes for the five colour formats.
+        for (pair, start) in [0, 8, 32, 40].into_iter().enumerate() {
+            let at = (bottom - pair * 2) * w + left;
+            let (above, below) = rows[at..].split_at_mut(w);
+            let (a, b) = (&mut below[..8], &mut above[..8]);
+            for (x, dx) in [0, 1, 4, 5, 16, 17, 20, 21].into_iter().enumerate() {
+                a[x] = convert(tile[start + dx]);
+                b[x] = convert(tile[start + dx + 2]);
+            }
         }
     }
 }

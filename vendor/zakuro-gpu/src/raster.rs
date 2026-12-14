@@ -1742,6 +1742,18 @@ impl TextureCache {
     }
 }
 
+/// Decode a complete guest texture to straight RGBA, in the same row
+/// order as sample_texel. Standalone atlases do not need a texture cache.
+pub fn decode_texture(format: TextureFormat, width: u32, height: u32, src: &[u8], dst: &mut [[u8; 4]]) -> bool {
+    if !(8..=4096).contains(&width) || !(8..=4096).contains(&height) || (width | height) & 7 != 0
+        || dst.len() != (width * height) as usize || src.len() < texture_bytes(format, width, height, 1)
+    {
+        return false;
+    }
+    decode_level(format, Level { width, height, bytes: 0, texels: 0 }, src, None, dst);
+    true
+}
+
 /// Decode new textures and changing atlases through the same tile decoders.
 /// A mip can be smaller than a tile even when the base level is aligned.
 fn decode_level(format: TextureFormat, level: Level, data: &[u8], old: Option<&[u8]>, texels: &mut [[u8; 4]]) {

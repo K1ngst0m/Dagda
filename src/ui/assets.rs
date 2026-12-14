@@ -77,13 +77,17 @@ pub(crate) fn portrait_hash(title: &Title, id: u16, pack: &zakuro_gpu::pack::Pac
 fn decode(d: &[u8]) -> Option<Pixmap> {
     let (fmt, w, h, pixels) = texture(d)?;
     let mut out = Pixmap::new(w, h)?;
-    for y in 0..h {
-        for x in 0..w {
-            let [r, g, b, a] = sample_texel(pixels, fmt, w, x, y);
-            let mul = |v: u8| ((v as u16 * a as u16 + 127) / 255) as u8;
-            out.pixels_mut()[(y * w + x) as usize] =
-                PremultipliedColorU8::from_rgba(mul(r), mul(g), mul(b), a)?;
-        }
+    let rgba = out.data_mut().as_chunks_mut::<4>().0;
+    if !zakuro_gpu::raster::decode_texture(fmt, w, h, pixels, rgba) {
+        return None;
+    }
+    // Keep the original straight-to-premultiplied rounding, including
+    // transparent sprite edges. Pixels are valid before handing back to skia.
+    for [r, g, b, a] in rgba {
+        let mul = |v: u8| ((v as u16 * u16::from(*a) + 127) / 255) as u8;
+        *r = mul(*r);
+        *g = mul(*g);
+        *b = mul(*b);
     }
     Some(out)
 }
@@ -463,5 +467,41 @@ pub fn region_key(id: u32) -> Option<&'static str> {
         102 => Some("big_map002"),
         103 => Some("big_map003"),
         _ => None,
+    }
+}
+
+#[test]
+fn standalone_atlases_match_individual_texels_including_alpha_edges() {
+    for (first, second) in [
+        (0x8034u32, 0u32),
+        (0x8033, 0),
+        (0x8363, 0),
+        (0x1401, 0x6752),
+        (0x1401, 0x6758),
+        (0x1401, 0x675b),
+        (0x1401, 0x675a),
+        (0x1401, 0x6757),
+    ] {
+        let mut d = vec![0; 128];
+        d[..4].copy_from_slice(b"STEX");
+        for (word, value) in [(3, 24), (4, 16), (5, first), (6, second), (8, 128)] {
+            d[word * 4..][..4].copy_from_slice(&value.to_le_bytes());
+        }
+        d.extend((0..24 * 16 * 4).map(|i| (i * 137 + i / 7) as u8));
+        let (format, w, h, bytes) = texture(&d).unwrap();
+        let image = decode(&d).unwrap();
+        for y in 0..h {
+            for x in 0..w {
+                let [r, g, b, a] = sample_texel(bytes, format, w, x, y);
+                let mul = |v: u8| ((v as u16 * a as u16 + 127) / 255) as u8;
+                let expected = PremultipliedColorU8::from_rgba(mul(r), mul(g), mul(b), a).unwrap();
+                assert_eq!(
+                    image.pixels()[(y * w + x) as usize],
+                    expected,
+                    "{format:?} {x} {y}"
+                );
+            }
+        }
+        assert!(decode(&d[..128 + bytes.len() - 1]).is_none());
     }
 }
