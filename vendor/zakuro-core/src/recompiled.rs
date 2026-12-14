@@ -12,6 +12,7 @@ use zakuro_cpu::{Bus, Cpu, Exit};
 use crate::kernel::object::ObjectId;
 use crate::memory::Memory;
 use crate::System;
+use zakuro_aot::AotExecContext;
 
 pub use recomp_abi::Linked;
 
@@ -544,7 +545,8 @@ impl Library {
     }
 
     /// ctx contains this call's host and machine. No other thread may access its System.
-    unsafe fn enter_block(&self, ctx: &mut Context) -> bool {
+    unsafe fn enter_block(&self, frame: &mut AotExecContext) -> bool {
+        let ctx = &mut frame.ctx;
         let address = ctx.r[15] | ctx.thumb as u32;
         ctx.exit = 0;
         ctx.depth = 0;
@@ -558,7 +560,7 @@ impl Library {
                 let Some(target) = aot.lookup(address) else { return false };
                 // The lookup and entry use one immutable executable image. SVCs return
                 // through EXIT_SVC and the ABI 8 context stays on this CPU's stack.
-                unsafe { aot.enter(ctx, target) };
+                unsafe { aot.enter_frame(frame, target) };
             }
         }
         true
@@ -607,7 +609,7 @@ impl Library {
             let fpscr = &raw mut (*system).cpu.vfp.fpscr;
             ((*system).cpu.cycles, read_pages, write_pages, vfp, fpscr)
         };
-        let mut ctx = Context {
+        let mut frame = AotExecContext::new(Context {
             r: [0; 16],
             n: 0,
             z: 0,
@@ -643,9 +645,10 @@ impl Library {
             held_floor: NOTHING_HELD,
             done: 0,
             trail: [0; TRAIL],
-        };
+        });
+        let ctx = &mut frame.ctx;
         // safe, same as above
-        store(unsafe { &(*system).cpu }, &mut ctx);
+        store(unsafe { &(*system).cpu }, ctx);
         // the code reads the clock, takes and drops its lent mutex itself where it last did,
         // while that's still code to run (only the step changes it)
         // safe, same as above
@@ -678,18 +681,19 @@ impl Library {
             tick_wanted: false,
         };
         ctx.user = &mut machine as *mut Machine as *mut c_void;
-        machine.ticks_from(&mut ctx);
+        machine.ticks_from(ctx);
 
         let stop = loop {
-            if ctx.budget <= 0 {
+            if frame.ctx.budget <= 0 {
                 break Stop::Left;
             }
             // SAFETY: ctx.user points to this invocation's live machine.
-            if !unsafe { self.enter_block(&mut ctx) } {
+            if !unsafe { self.enter_block(&mut frame) } {
                 break Stop::Left;
             }
             // safe, same as above, the code returned
-            unsafe { machine.caught_up(&mut ctx) };
+            let ctx = &mut frame.ctx;
+            unsafe { machine.caught_up(ctx) };
             if let Some(exit) = machine.pending.take() {
                 break Stop::Exit(exit);
             }
@@ -707,7 +711,8 @@ impl Library {
 
         // safe bc the code's done w/ the system
         let cpu = unsafe { &mut (*system).cpu };
-        load(&ctx, cpu);
+        let ctx = &frame.ctx;
+        load(ctx, cpu);
         let ran = machine.budget.saturating_sub(ctx.budget.max(0)).max(0) as u64;
         // the interpreter counted the instrs it ran for the code, the budget has them already
         cpu.cycles = machine.cycles + ran;
@@ -1148,7 +1153,7 @@ impl Library {
             fpscr: core.fpscr,
         };
         let [n, z, c, v, q, thumb, ge, exclusive] = core.flags;
-        let mut ctx = Context {
+        let mut frame = AotExecContext::new(Context {
             r: core.r,
             n,
             z,
@@ -1184,16 +1189,17 @@ impl Library {
             held_floor: NOTHING_HELD,
             done: 0,
             trail: [0; TRAIL],
-        };
+        });
+        let ctx = &mut frame.ctx;
         ctx.r[0] = tick as u32;
         ctx.r[1] = (tick >> 32) as u32;
         ctx.user = &raw mut run as *mut c_void;
         while run.end.is_none() && !run.failed {
             // SAFETY: this context has the sandbox host and its live Run.
-            if ctx.budget <= 0 || !unsafe { self.enter_block(&mut ctx) } {
+            if frame.ctx.budget <= 0 || !unsafe { self.enter_block(&mut frame) } {
                 break;
             }
-            if ctx.exit == EXIT_BUDGET {
+            if frame.ctx.exit == EXIT_BUDGET {
                 break;
             }
         }

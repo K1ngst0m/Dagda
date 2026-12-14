@@ -89,6 +89,37 @@ pub struct AotExecContext {
     pub observations: *mut u32,
 }
 
+impl AotExecContext {
+    /// Keep the ABI context at offset zero throughout a dispatch loop.
+    /// The loaded image supplies its own pointers at each entry.
+    #[inline]
+    pub fn new(ctx: Context) -> Self {
+        Self {
+            ctx,
+            scratch_fp: [0; 4],
+            icache_ptr: std::ptr::null_mut(),
+            aot_enter_ptr: 0,
+            rx_base: std::ptr::null(),
+            loaded_ptr: std::ptr::null(),
+            fn_slow_read8: slow_read8 as *const () as usize,
+            fn_slow_read16: slow_read16 as *const () as usize,
+            fn_slow_read32: slow_read32 as *const () as usize,
+            fn_slow_write8: slow_write8 as *const () as usize,
+            fn_slow_write16: slow_write16 as *const () as usize,
+            fn_slow_write32: slow_write32 as *const () as usize,
+            fn_lookup_body: lookup_body as *const () as usize,
+            fn_interpret: do_interpret as *const () as usize,
+            fn_media_parallel: media_parallel_helper as *const () as usize,
+            fn_vfp_vector: vfp_vector_helper as *const () as usize,
+            fn_vfp_to_int: vfp_to_int_helper as *const () as usize,
+            overrides: std::ptr::null(),
+            observations: std::ptr::null_mut(),
+            plugin_state: PluginState::default(),
+            stale_ptr: std::ptr::null(),
+        }
+    }
+}
+
 pub mod offsets {
     pub const CTX_R0: u16 = 0;
     pub const CTX_N: u16 = 64;
@@ -1300,75 +1331,67 @@ impl LoadedAot {
     /// Must only be called on `aarch64` or `x86_64` with a valid `Context` and `target_body_rx`
     /// returned by `self.lookup(...)`.
     pub unsafe fn enter(&self, ctx: &mut Context, target_body_rx: *const u8) {
-        let enter_ptr = unsafe { self.exec.rx_ptr().add(self.enter_offset as usize) };
-        let icache_ptr = unsafe { (*self.icache.get()).as_mut_ptr() };
-        let plugin_state = unsafe { *self.plugin_state.get() };
+        let mut frame = AotExecContext::new(Context {
+            r: ctx.r,
+            n: ctx.n,
+            z: ctx.z,
+            c: ctx.c,
+            v: ctx.v,
+            q: ctx.q,
+            thumb: ctx.thumb,
+            ge: ctx.ge,
+            exclusive: ctx.exclusive,
+            budget: ctx.budget,
+            exit: ctx.exit,
+            svc: ctx.svc,
+            depth: ctx.depth,
+            exclusive_address: ctx.exclusive_address,
+            tls: ctx.tls,
+            read_pages: ctx.read_pages,
+            write_pages: ctx.write_pages,
+            vfp: ctx.vfp,
+            fpscr: ctx.fpscr,
+            host: ctx.host,
+            user: ctx.user,
+            stack_limit: ctx.stack_limit,
+            tick_end: ctx.tick_end,
+            tick_last: ctx.tick_last,
+            tick_floor: ctx.tick_floor,
+            tick_cost: ctx.tick_cost,
+            tick_at: ctx.tick_at,
+            ticks: ctx.ticks,
+            wait_at: ctx.wait_at,
+            release_at: ctx.release_at,
+            held: ctx.held,
+            holding: ctx.holding,
+            held_floor: ctx.held_floor,
+            done: ctx.done,
+            trail: ctx.trail,
+        });
+        unsafe { self.enter_frame(&mut frame, target_body_rx) };
+        *ctx = frame.ctx;
+    }
 
-        let mut ec = AotExecContext {
-            ctx: Context {
-                r: ctx.r,
-                n: ctx.n,
-                z: ctx.z,
-                c: ctx.c,
-                v: ctx.v,
-                q: ctx.q,
-                thumb: ctx.thumb,
-                ge: ctx.ge,
-                exclusive: ctx.exclusive,
-                budget: ctx.budget,
-                exit: ctx.exit,
-                svc: ctx.svc,
-                depth: ctx.depth,
-                exclusive_address: ctx.exclusive_address,
-                tls: ctx.tls,
-                read_pages: ctx.read_pages,
-                write_pages: ctx.write_pages,
-                vfp: ctx.vfp,
-                fpscr: ctx.fpscr,
-                host: ctx.host,
-                user: ctx.user,
-                stack_limit: ctx.stack_limit,
-                tick_end: ctx.tick_end,
-                tick_last: ctx.tick_last,
-                tick_floor: ctx.tick_floor,
-                tick_cost: ctx.tick_cost,
-                tick_at: ctx.tick_at,
-                ticks: ctx.ticks,
-                wait_at: ctx.wait_at,
-                release_at: ctx.release_at,
-                held: ctx.held,
-                holding: ctx.holding,
-                held_floor: ctx.held_floor,
-                done: ctx.done,
-                trail: ctx.trail,
-            },
-            scratch_fp: [0; 4],
-            icache_ptr,
-            aot_enter_ptr: enter_ptr as usize,
-            rx_base: self.exec.rx_ptr(),
-            loaded_ptr: self as *const LoadedAot,
-            fn_slow_read8: slow_read8 as *const () as usize,
-            fn_slow_read16: slow_read16 as *const () as usize,
-            fn_slow_read32: slow_read32 as *const () as usize,
-            fn_slow_write8: slow_write8 as *const () as usize,
-            fn_slow_write16: slow_write16 as *const () as usize,
-            fn_slow_write32: slow_write32 as *const () as usize,
-            fn_lookup_body: lookup_body as *const () as usize,
-            fn_interpret: do_interpret as *const () as usize,
-            fn_media_parallel: media_parallel_helper as *const () as usize,
-            fn_vfp_vector: vfp_vector_helper as *const () as usize,
-            fn_vfp_to_int: vfp_to_int_helper as *const () as usize,
-            overrides: self.overrides.as_ptr(),
-            observations: self.observations.get().cast(),
-            plugin_state,
-            stale_ptr: if self.any_stale { self.stale.as_ptr() } else { std::ptr::null() },
-        };
+    /// Enter without copying the ABI register file or SVC trail.
+    ///
+    /// # Safety
+    /// The requirements of [Self::enter] apply. The frame must be initialized
+    /// with [AotExecContext::new] and its helper pointers left unchanged.
+    pub unsafe fn enter_frame(&self, frame: &mut AotExecContext, target_body_rx: *const u8) {
+        let enter_ptr = unsafe { self.exec.rx_ptr().add(self.enter_offset as usize) };
+        frame.scratch_fp = [0; 4];
+        frame.icache_ptr = unsafe { (*self.icache.get()).as_mut_ptr() };
+        frame.aot_enter_ptr = enter_ptr as usize;
+        frame.rx_base = self.exec.rx_ptr();
+        frame.loaded_ptr = self;
+        frame.overrides = self.overrides.as_ptr();
+        frame.observations = self.observations.get().cast();
+        frame.plugin_state = unsafe { *self.plugin_state.get() };
+        frame.stale_ptr = if self.any_stale { self.stale.as_ptr() } else { std::ptr::null() };
 
         let enter_fn: OverrideFn = unsafe { std::mem::transmute(enter_ptr) };
-        unsafe { enter_fn(&mut ec, target_body_rx) };
-
-        unsafe { *self.plugin_state.get() = ec.plugin_state };
-        *ctx = ec.ctx;
+        unsafe { enter_fn(frame, target_body_rx) };
+        unsafe { *self.plugin_state.get() = frame.plugin_state };
     }
 }
 
