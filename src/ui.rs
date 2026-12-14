@@ -337,9 +337,19 @@ impl Ui {
     pub fn prepare_title(&mut self, size: (u32, u32), aspect: f32) {
         // Prepare static art at the final size before starting audio.
         // Keep input, fonts and all animation on the live title page.
+        let old_size = (self.canvas.width(), self.canvas.height());
         self.resize(size, aspect);
         self.title_strip(true);
-        self.canvas.data_mut().fill(0);
+        if (self.canvas.width(), self.canvas.height()) == old_size {
+            self.canvas.data_mut().fill(0);
+        } else {
+            // The new canvas was already transparent above the strip.
+            // Avoid touching those pages twice before the first overlay.
+            let y = (530 * self.canvas.height() / H).saturating_sub(1);
+            let start = (y * self.canvas.width()) as usize * 4;
+            self.canvas.data_mut()[start..].fill(0);
+            self.damage.clear_canvas();
+        }
     }
 
     fn title_strip(&mut self, clear: bool) {

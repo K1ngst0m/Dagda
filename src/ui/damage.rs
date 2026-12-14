@@ -346,6 +346,12 @@ impl Pulses {
 }
 
 impl Damage {
+    /// All pixels are known to be transparent. Keep upload history
+    /// separate from the CPU's list of areas to clear before painting.
+    pub(super) fn clear_canvas(&mut self) {
+        self.occupied = Some(Vec::new());
+    }
+
     pub fn replaying(&self) -> bool {
         self.replay
     }
@@ -627,6 +633,15 @@ impl Ui {
         }
         if !damage.sparse {
             damage.occupied = None;
+            if game.view.page == Page::Hidden
+                && !game.view.field_prompt
+                && game.choices.is_none()
+                && game.skill_change.is_none()
+                && game.partner_offer.is_none()
+                && !keyboard
+            {
+                damage.clear_canvas();
+            }
         }
         true
     }
