@@ -111,32 +111,51 @@ impl Drop for FrameTexture<'_> {
 }
 
 impl super::Desktop {
-    pub(crate) fn target<'a>(
-        &'a self,
-        surface: Option<&'a FrameTexture<'_>>,
+    pub(crate) fn target<'a, 't>(
+        &'a mut self,
+        creator: &'t sdl3::render::TextureCreator<sdl3::video::WindowContext>,
+        pictures: &'a mut super::Pictures<'t>,
         size: (u32, u32),
-    ) -> Option<PresentImage<'a>> {
-        let surface = surface?;
-        let device = surface.device.as_deref()?;
-        if !std::ptr::eq(device, self.shared.as_deref()?) {
-            return None;
+    ) -> crate::Result<Option<PresentImage<'a>>> {
+        let Some(device) = self.shared.as_deref() else {
+            return Ok(None);
+        };
+        if pictures.composed.as_ref().is_none_or(|frame| {
+            let q = frame.texture.query();
+            (q.width, q.height) != size
+        }) {
+            // SDL records the initial layout transition in its command buffer.
+            // An ordinary one-pixel upload followed by a flush establishes
+            // shader-read layout on this queue, even before the first present.
+            // The compositor writes every pixel before the texture is sampled.
+            let mut fresh = self.make_surface(creator, size.0, size.1)?;
+            fresh
+                .texture
+                .update(sdl3::rect::Rect::new(0, 0, 1, 1), &[0; 4], 4)?;
+            // SAFETY: the renderer is live and owned by the current thread.
+            if !unsafe { SDL_FlushRenderer(self.canvas.raw()) } {
+                return Err(sdl3::get_error().into());
+            }
+            pictures.composed = Some(fresh);
         }
-        let query = surface.texture.query();
-        if (query.width, query.height) != size {
-            return None;
+        let surface = pictures.composed.as_ref().unwrap();
+        if !surface
+            .device
+            .as_deref()
+            .is_some_and(|d| std::ptr::eq(d, device))
+        {
+            return Ok(None);
         }
-        // SAFETY: present() creates streaming RGBA32 textures, initializes
-        // them by a normal SDL upload and samples them on this very queue.
-        // The first frame after any resize uses that same initialization.
-        // FrameTexture drains the queue before the image can be destroyed.
+        // SAFETY: this RGBA32 texture has been initialized on SDL's own
+        // graphics queue. FrameTexture drains it before upload or destruction.
         unsafe {
             let props = SDL_GetTextureProperties(surface.texture.raw());
             let image =
                 SDL_GetNumberProperty(props, SDL_PROP_TEXTURE_VULKAN_TEXTURE_NUMBER, 0) as u64;
-            (image != 0).then(|| {
+            Ok((image != 0).then(|| {
                 surface.pending.set(true);
                 PresentImage::queued(device, image, [size.0, size.1])
-            })
+            }))
         }
     }
 }

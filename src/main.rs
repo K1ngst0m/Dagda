@@ -422,7 +422,7 @@ fn play(
         }
     }
     let creator = desktop.as_ref().map(|d| d.canvas.texture_creator());
-    let mut texture = None;
+    let mut texture = desktop::Pictures::default();
     let mut overlay = None;
     let frames = options.frames.unwrap_or(u64::MAX);
     // Benchmark only bounded desktop replays. Never skip late pictures. Keep
@@ -762,7 +762,17 @@ fn play(
                 .keyboard_request()
                 .zip(desktop.as_ref().and_then(|d| d.text.as_deref()));
             if let Some(host) = &desktop {
-                ui.resize(host.canvas.output_size()?, options.aspect);
+                // A movie with no overlay need not recreate a 4K canvas
+                // during the same refresh as the swapchain.
+                if ui.active
+                    || observer.view.page != game::Page::Hidden
+                    || observer.skill_change.is_some()
+                    || observer.choices.is_some()
+                    || observer.partner_offer.is_some()
+                    || keyboard.is_some()
+                {
+                    ui.resize(host.canvas.output_size()?, options.aspect);
+                }
                 ui.input_source(&host.menu);
             }
             composed = bench.then(std::time::Instant::now);
@@ -800,22 +810,27 @@ fn play(
             // captures need the retained picture from the preceding readback,
             // which can already be gone from the live GPU surface. Movies
             // need the original texels for replication checks.
+            let (filter, layers, gain, sharpness) = (
+                prefs.filter as u32,
+                prefs.layers(),
+                prefs.filter_gain,
+                prefs.sharpness,
+            );
             let composited = if !movie && (desktop.is_some() || prefs.filtered()) {
                 display::render(
                     &mut system,
                     ui,
                     size,
                     options.aspect,
-                    prefs.filter as u32,
-                    prefs.layers(),
-                    prefs.filter_gain,
-                    prefs.sharpness,
-                    if dump {
-                        None
-                    } else {
-                        desktop
-                            .as_ref()
-                            .and_then(|host| host.target(texture.as_ref(), size))
+                    filter,
+                    layers,
+                    gain,
+                    sharpness,
+                    match &mut desktop {
+                        Some(host) if !dump => {
+                            host.target(creator.as_ref().unwrap(), &mut texture, size)?
+                        }
+                        _ => None,
                     },
                 )?
             } else {
@@ -844,7 +859,8 @@ fn play(
                         size.1,
                     )?;
                 }
-            } else if !dump && source.is_some() && source == previous && texture.is_some() {
+            } else if !dump && source.is_some() && source == previous && texture.has_movie_surface()
+            {
                 uploaded_movie = previous;
                 desktop.as_mut().unwrap().present(
                     creator.as_ref().unwrap(),

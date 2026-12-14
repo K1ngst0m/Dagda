@@ -142,6 +142,21 @@ impl Taps {
 }
 
 mod presenter;
+
+/// Keep the full-window render target resident through movie playback.
+/// The F1 overlay always uses the most recently displayed picture.
+#[derive(Default)]
+pub(crate) struct Pictures<'a> {
+    normal: Option<presenter::FrameTexture<'a>>,
+    composed: Option<presenter::FrameTexture<'a>>,
+    last_composed: bool,
+}
+
+impl Pictures<'_> {
+    pub(crate) fn has_movie_surface(&self) -> bool {
+        self.normal.is_some() && !self.last_composed
+    }
+}
 pub struct Desktop {
     pub canvas: WindowCanvas,
     pub shared: Option<std::sync::Arc<zakuro_gpu::SharedDevice>>,
@@ -177,6 +192,10 @@ pub struct Desktop {
     bounded: bool,
     taps: Taps,
     mouse_pulse: (Pad, u8),
+    // A window manager can apply a request later or keep a game-sized
+    // window without reporting fullscreen. Repeating the pending request
+    // blocks SDL's X11 backend waiting for a state change.
+    pending_fullscreen: Option<bool>,
     overlay_revision: u64,
     overlay_aspect: f32,
     overlay_edges: bool,
@@ -243,6 +262,9 @@ impl Desktop {
             stream.set_gain(prefs.gain())?;
         }
         let controllers = sdl.gamepad().ok();
+        let pending_fullscreen = (fullscreen
+            && canvas.window().fullscreen_state() == FullscreenType::Off)
+            .then_some(true);
         let events = sdl.event_pump()?;
         let mut desktop = Self {
             canvas,
@@ -279,6 +301,7 @@ impl Desktop {
             bounded,
             taps: Taps::default(),
             mouse_pulse: (Pad::empty(), 0),
+            pending_fullscreen,
             overlay_revision: 0,
             overlay_aspect: 16. / 9.,
             overlay_edges: false,
@@ -293,6 +316,31 @@ impl Desktop {
             1. / STEP.as_secs_f64()
         );
         Ok(desktop)
+    }
+    fn fullscreen(&self) -> bool {
+        self.canvas.window().fullscreen_state() != FullscreenType::Off
+    }
+    fn request_fullscreen(&mut self, target: bool) -> Result<()> {
+        if self.pending_fullscreen.is_none() && self.fullscreen() != target {
+            self.canvas.window_mut().set_fullscreen(target)?;
+            if self.fullscreen() != target {
+                self.pending_fullscreen = Some(target);
+            }
+        }
+        Ok(())
+    }
+
+    // Apply the latest choice if another toggle arrived before the
+    // compositor acknowledged the previous one. F1 and F11 share the queue.
+    fn sync_fullscreen(&mut self) -> Result<()> {
+        if self
+            .pending_fullscreen
+            .is_some_and(|target| self.fullscreen() == target)
+        {
+            self.pending_fullscreen = None;
+            self.request_fullscreen(self.menu.prefs.full_screen())?;
+        }
+        Ok(())
     }
     fn reconnect(&mut self) {
         if self.pad.as_ref().is_some_and(Gamepad::connected) {
@@ -579,7 +627,7 @@ impl Desktop {
                 self.menu.touch();
             }
             if old != self.menu.prefs.full_screen() {
-                self.canvas.window_mut().set_fullscreen(!old)?;
+                self.request_fullscreen(!old)?;
             }
             self.muted = self.menu.prefs.mute;
             if let Some(stream) = &self.sound {
@@ -629,6 +677,7 @@ impl Desktop {
         let mut taps = Taps::default();
         loop {
             while let Some(event) = self.events.poll_event() {
+                self.sync_fullscreen()?;
                 if let Event::DropFile { filename, .. } = event {
                     if request.is_none()
                         && !self.naming
@@ -792,9 +841,12 @@ impl Desktop {
                     } => match key {
                         Keycode::Return if self.naming => self.typed.push('\n'),
                         Keycode::F11 => {
-                            let window = self.canvas.window_mut();
-                            let target = window.fullscreen_state() == FullscreenType::Off;
-                            window.set_fullscreen(target)?;
+                            let target = if self.pending_fullscreen.is_some() {
+                                !self.menu.prefs.full_screen()
+                            } else {
+                                !self.fullscreen()
+                            };
+                            self.request_fullscreen(target)?;
                             self.menu.prefs.set_fullscreen(target);
                             self.menu.dirty = true;
                             self.menu.flush();
@@ -886,6 +938,7 @@ impl Desktop {
                     _ => {}
                 }
             }
+            self.sync_fullscreen()?;
             if self.focus || self.bounded {
                 break;
             }
@@ -1026,10 +1079,20 @@ impl Desktop {
         let h = h.min((w as f32 / aspect).round() as u32).max(1);
         Ok(((h as f32 * aspect).round() as u32, h))
     }
+    fn make_surface<'a>(
+        &self,
+        creator: &'a TextureCreator<WindowContext>,
+        w: u32,
+        h: u32,
+    ) -> Result<presenter::FrameTexture<'a>> {
+        let mut picture = creator.create_texture_streaming(PixelFormat::RGBA32, w, h)?;
+        picture.set_scale_mode(sdl3::render::ScaleMode::Linear);
+        Ok(presenter::FrameTexture::new(picture, self.shared.clone()))
+    }
     pub fn present<'a>(
         &mut self,
         creator: &'a TextureCreator<WindowContext>,
-        surface: &mut Option<presenter::FrameTexture<'a>>,
+        pictures: &mut Pictures<'a>,
         overlay: &mut Option<Texture<'a>>,
         ui: &crate::ui::Ui,
         composited: bool,
@@ -1038,21 +1101,27 @@ impl Desktop {
         h: u32,
         aspect: f32,
     ) -> Result<()> {
+        if composited || !rgba.is_empty() {
+            pictures.last_composed = composited && self.shared.is_some();
+        }
+        self.canvas.set_draw_color(Color::RGB(5, 9, 11));
+        self.canvas.clear();
+        let surface = if pictures.last_composed {
+            &mut pictures.composed
+        } else {
+            &mut pictures.normal
+        };
         if !rgba.is_empty() {
             if surface.as_ref().is_none_or(|t| {
                 let q = t.texture.query();
                 q.width != w || q.height != h
             }) {
-                let mut picture = creator.create_texture_streaming(PixelFormat::RGBA32, w, h)?;
-                picture.set_scale_mode(sdl3::render::ScaleMode::Linear);
-                *surface = Some(presenter::FrameTexture::new(picture, self.shared.clone()));
+                *surface = Some(self.make_surface(creator, w, h)?);
             }
             let image = surface.as_mut().unwrap();
             image.finish();
             image.texture.update(None, rgba, w as usize * 4)?;
         }
-        self.canvas.set_draw_color(Color::RGB(5, 9, 11));
-        self.canvas.clear();
         let out = self.canvas.output_size()?;
         self.overlay_aspect = if self.menu.open { 16. / 9. } else { aspect };
         self.overlay_edges = ui.edges;
@@ -1280,7 +1349,7 @@ fn desktop_options_round_trip() -> crate::Result<()> {
     }
     let queue = host._sdl.event()?;
     let creator = host.canvas.texture_creator();
-    let mut surface = None;
+    let mut surface = Pictures::default();
     let mut overlay = None;
     let key = |k| {
         queue.push_event(Event::KeyDown {
