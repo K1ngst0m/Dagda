@@ -702,6 +702,11 @@ impl X64Buf {
         self.emit_u8(bit);
     }
 
+    // Two-register packed integer operations (66 0F op /r).
+    pub fn packed_rr(&mut self, opcode: u8, dst: u8, src: u8) {
+        self.emit_rr(Some(0x66), false, 0x0F, Some(opcode), dst, src, false);
+    }
+
     // SSE2 scalar float / double
     pub fn movd_xmm_r32(&mut self, xmm: u8, r32: u8) {
         self.emit_rr(Some(0x66), false, 0x0F, Some(0x6E), xmm, r32, false);

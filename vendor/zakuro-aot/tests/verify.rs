@@ -251,7 +251,31 @@ static HOST: Host = Host {
     write32: cb_write32,
     interpret: cb_interpret,
     lookup: cb_lookup,
+    svc: cb_svc,
 };
+
+unsafe extern "C" fn cb_svc(ctx: *mut Context, number: u32) {
+    // Stop at the service boundary, exactly as the reference runner does.
+    unsafe {
+        (*ctx).svc = number;
+        (*ctx).exit = EXIT_SVC;
+    }
+}
+
+fn test_context() -> Context {
+    Context {
+        r: [0; 16], n: 0, z: 0, c: 0, v: 0, q: 0, thumb: 0, ge: 0, exclusive: 0,
+        budget: 0, exit: EXIT_NONE, svc: 0, depth: 0, exclusive_address: 0, tls: 0,
+        read_pages: std::ptr::null(), write_pages: std::ptr::null(),
+        vfp: null_mut(), fpscr: null_mut(), host: &HOST, user: null_mut(),
+        stack_limit: recomp_abi::stack_limit(),
+        tick_end: 0, tick_last: 0, tick_floor: i32::MAX, tick_cost: 0,
+        tick_at: recomp_abi::NO_TICKS, ticks: 0,
+        wait_at: recomp_abi::NO_TICKS, release_at: recomp_abi::NO_TICKS,
+        held: 0, holding: 0, held_floor: recomp_abi::NOTHING_HELD,
+        done: 0, trail: [0; recomp_abi::TRAIL],
+    }
+}
 
 fn load_ctx(ctx: &Context, cpu: &mut Cpu) {
     cpu.regs = ctx.r;
@@ -491,27 +515,12 @@ fn verify_compiled(
         let mut a = Run { memory: mem.duplicate(), cpu: cpu.clone(), pending: None, interpreted: 0, fallbacks: 0 };
         let mut b = Run { memory: mem.duplicate(), cpu: cpu.clone(), pending: None, interpreted: 0, fallbacks: 0 };
         let mut ctx = Context {
-            r: [0; 16],
-            n: 0,
-            z: 0,
-            c: 0,
-            v: 0,
-            q: 0,
-            thumb: 0,
-            ge: 0,
-            exclusive: 0,
-            budget: 0,
-            exit: 0,
-            svc: 0,
-            depth: 0,
-            exclusive_address: 0,
-            tls: 0,
             read_pages: b.memory.read_pages.as_ptr(),
             write_pages: b.memory.write_pages.as_ptr(),
             vfp: b.cpu.vfp.regs.as_mut_ptr(),
             fpscr: &mut b.cpu.vfp.fpscr,
-            host: &HOST,
             user: &mut b as *mut Run as *mut c_void,
+            ..test_context()
         };
         store_ctx(&cpu, &mut ctx);
         let exp = run_interpreted(&mut a, LIMIT);
@@ -1795,6 +1804,42 @@ fn torture_block_transfer_base_in_list_and_thumb_interwork() {
 }
 
 #[test]
+fn packed_movie_math_preserves_flags_and_aliases() {
+    use asm::*;
+    let mut b = CodeBuilder::new();
+    let mut entries = Vec::new();
+    for mode in [2, 5, 6, 7] {
+        for op in [0, 3, 4, 7] {
+            entries.push((b.addr(), Source::Entry));
+            b.emit_arm(media_parallel(AL, mode, op, 0, 0, 1));
+            b.emit_arm(sel(AL, 2, 3, 4));
+            b.emit_arm(bx(AL, 14));
+        }
+    }
+    let (text, compiled) = compile_snippet(&b.finish(), &entries);
+    for &(entry, _) in &entries {
+        for (x, y) in [
+            (0x00ff_7f80, 0x0101_01ff),
+            (0x8000_7fff, 0xffff_0001),
+            (0xffff_0000, 0x00ff_ff00),
+            (0xffff_ffff, 0xffff_ffff),
+            (0x7fff_8000, 0x8000_7fff),
+            (0x0103_0507, 0x0001_0802),
+        ] {
+            verify_compiled("packed_media", &text, &compiled, true, |cpu, _| {
+                cpu.regs[15] = entry;
+                cpu.regs[0] = x;
+                cpu.regs[1] = y;
+                cpu.regs[2] = u32::MAX;
+                cpu.regs[4] = 0;
+                cpu.cpsr.ge = 5;
+                cpu.cpsr.q = true;
+            });
+        }
+    }
+}
+
+#[test]
 fn torture_multiply_saturate_media() {
     use asm::*;
 
@@ -2313,27 +2358,12 @@ fn compiles_and_verifies_local_3ds_rom() {
         b.fallbacks = 0;
 
         let mut ctx = Context {
-            r: [0; 16],
-            n: 0,
-            z: 0,
-            c: 0,
-            v: 0,
-            q: 0,
-            thumb: 0,
-            ge: 0,
-            exclusive: 0,
-            budget: 0,
-            exit: 0,
-            svc: 0,
-            depth: 0,
-            exclusive_address: 0,
-            tls: 0,
             read_pages: b.memory.read_pages.as_ptr(),
             write_pages: b.memory.write_pages.as_ptr(),
             vfp: b.cpu.vfp.regs.as_mut_ptr(),
             fpscr: &mut b.cpu.vfp.fpscr,
-            host: &HOST,
             user: &mut b as *mut Run as *mut c_void,
+            ..test_context()
         };
         store_ctx(&cpu, &mut ctx);
 
@@ -2448,26 +2478,15 @@ fn torture_adversarial_mxcsr_leak_and_unsynced_entry() {
         r[15] = BASE;
         Context {
             r,
-            n: 0,
-            z: 0,
-            c: 0,
-            v: 0,
-            q: 0,
-            thumb: 0,
-            ge: 0,
-            exclusive: 0,
             budget: LIMIT,
             exit: EXIT_NONE,
-            svc: 0,
-            depth: 0,
-            exclusive_address: 0,
             tls: TLS,
             read_pages: mem.read_pages.as_ptr(),
             write_pages: mem.write_pages.as_ptr(),
             vfp: vfp_regs.as_mut_ptr(),
             fpscr,
-            host: &HOST,
             user: null_mut(),
+            ..test_context()
         }
     };
 
@@ -2742,15 +2761,13 @@ fn torture_adversarial_smc_direct_call_and_tail_jump_bypass() {
 
     let mut aot_run = Run { memory: mem.duplicate(), cpu: cpu.clone(), pending: None, interpreted: 0, fallbacks: 0 };
     let mut ctx = Context {
-        r: [0; 16],
-        n: 0, z: 0, c: 0, v: 0, q: 0, thumb: 0, ge: 0, exclusive: 0,
-        budget: 0, exit: 0, svc: 0, depth: 0, exclusive_address: 0, tls: TLS,
+        tls: TLS,
         read_pages: aot_run.memory.read_pages.as_ptr(),
         write_pages: aot_run.memory.write_pages.as_ptr(),
         vfp: aot_run.cpu.vfp.regs.as_mut_ptr(),
         fpscr: &mut aot_run.cpu.vfp.fpscr,
-        host: &HOST,
         user: &mut aot_run as *mut Run as *mut c_void,
+        ..test_context()
     };
     store_ctx(&cpu, &mut ctx);
     let got = unsafe { run_aot(&aot, &mut aot_run, &mut ctx, LIMIT, LIMIT) };
@@ -2844,15 +2861,13 @@ fn torture_adversarial_arm_ldrb_pc_literal_fold() {
     let mut a = Run { memory: mem.duplicate(), cpu: cpu.clone(), pending: None, interpreted: 0, fallbacks: 0 };
     let mut b_run = Run { memory: mem.duplicate(), cpu: cpu.clone(), pending: None, interpreted: 0, fallbacks: 0 };
     let mut ctx = Context {
-        r: [0; 16],
-        n: 0, z: 0, c: 0, v: 0, q: 0, thumb: 0, ge: 0, exclusive: 0,
-        budget: 0, exit: 0, svc: 0, depth: 0, exclusive_address: 0, tls: TLS,
+        tls: TLS,
         read_pages: b_run.memory.read_pages.as_ptr(),
         write_pages: b_run.memory.write_pages.as_ptr(),
         vfp: b_run.cpu.vfp.regs.as_mut_ptr(),
         fpscr: &mut b_run.cpu.vfp.fpscr,
-        host: &HOST,
         user: &mut b_run as *mut Run as *mut c_void,
+        ..test_context()
     };
     store_ctx(&cpu, &mut ctx);
     let exp = run_interpreted(&mut a, LIMIT);
@@ -3212,15 +3227,13 @@ fn torture_adversarial_override_wrapper_abi_and_nested_reentry() {
         cpu.regs[15] = outer;
         let mut run = Run { memory: mem.duplicate(), cpu: cpu.clone(), pending: None, interpreted: 0, fallbacks: 0 };
         let mut ctx = Context {
-            r: [0; 16],
-            n: 0, z: 0, c: 0, v: 0, q: 0, thumb: 0, ge: 0, exclusive: 0,
-            budget: 0, exit: 0, svc: 0, depth: 0, exclusive_address: 0, tls: TLS,
+            tls: TLS,
             read_pages: run.memory.read_pages.as_ptr(),
             write_pages: run.memory.write_pages.as_ptr(),
             vfp: run.cpu.vfp.regs.as_mut_ptr(),
             fpscr: &mut run.cpu.vfp.fpscr,
-            host: &HOST,
             user: &mut run as *mut Run as *mut c_void,
+            ..test_context()
         };
         store_ctx(&cpu, &mut ctx);
         let stop = unsafe { run_aot(&aot, &mut run, &mut ctx, LIMIT, LIMIT) };
@@ -3659,14 +3672,15 @@ fn torture_depth_overflow_null_override_and_callback_mxcsr() {
         r[15] = entry;
         let mut ctx = Context {
             r,
-            n: 0, z: 0, c: 0, v: 0, q: 0, thumb: 0, ge: 0, exclusive: 0,
-            budget: LIMIT, exit: EXIT_NONE, svc: 0, depth: 0, exclusive_address: 0, tls: TLS,
+            budget: LIMIT,
+            exit: EXIT_NONE,
+            tls: TLS,
             read_pages: mem.read_pages.as_ptr(),
             write_pages: mem.write_pages.as_ptr(),
             vfp: vfp_regs.as_mut_ptr(),
             fpscr: &mut fpscr,
-            host: &HOST,
             user: null_mut(),
+            ..test_context()
         };
         let body = aot.lookup(entry).unwrap();
         unsafe { aot.enter(&mut ctx, body) };

@@ -712,6 +712,68 @@ impl FnEmitter<'_> {
         }
         let rn = (op >> 16) & 0xF;
         let rm = op & 0xF;
+        // The movie decoder performs these on almost every pixel. SSE2
+        // scratch registers do not overlap the VFP cache. Both operands
+        // must be read before writing a possibly aliased destination.
+        let saturated = match (op1, op2) {
+            (2, 0) => Some(0xed), // paddsw
+            (2, 3) => Some(0xe9), // psubsw
+            (2, 4) => Some(0xec), // paddsb
+            (2, 7) => Some(0xe8), // psubsb
+            (6, 0) => Some(0xdd), // paddusw
+            (6, 3) => Some(0xd9), // psubusw
+            (6, 4) => Some(0xdc), // paddusb
+            (6, 7) => Some(0xd8), // psubusb
+            _ => None,
+        };
+        if let Some(opcode) = saturated {
+            self.load_gpr(RAX, rn, a + 8);
+            self.load_gpr(RCX, rm, a + 8);
+            self.buf.movd_xmm_r32(0, RAX);
+            self.buf.movd_xmm_r32(1, RCX);
+            self.buf.packed_rr(opcode, 0, 1);
+            self.buf.movd_r32_xmm(RAX, 0);
+            self.store_gpr(rd, RAX);
+            return true;
+        }
+        if op1 == 7 && matches!(op2, 0 | 4) {
+            // UHADD rounds down, whereas PAVG rounds up. Compute the
+            // common bits plus half the difference without a lane carry.
+            self.load_gpr(RAX, rn, a + 8);
+            self.load_gpr(RCX, rm, a + 8);
+            self.buf.mov_r32_r32(RDX, RAX);
+            self.buf.alu_r32_r32(AluOp::And, RAX, RCX);
+            self.buf.alu_r32_r32(AluOp::Xor, RDX, RCX);
+            self.buf.shift_r32_imm(ShiftOp::Shr, RDX, 1);
+            self.buf.alu_r32_imm32(AluOp::And, RDX, if op2 == 4 { 0x7f7f_7f7f } else { 0x7fff_7fff });
+            self.buf.alu_r32_r32(AluOp::Add, RAX, RDX);
+            self.store_gpr(rd, RAX);
+            return true;
+        }
+        if op1 == 5 && matches!(op2, 0 | 3 | 4 | 7) {
+            let bytes = op2 >= 4;
+            let subtract = op2 & 3 == 3;
+            self.load_gpr(RAX, rn, a + 8);
+            self.load_gpr(RCX, rm, a + 8);
+            self.buf.movd_xmm_r32(0, RAX);
+            self.buf.movd_xmm_r32(1, RCX);
+            self.buf.movd_xmm_r32(2, RAX);
+            // A lane wraps exactly when its saturated and wrapping results
+            // differ. GE is carry for addition, no borrow for subtraction.
+            let word = u8::from(!bytes);
+            self.buf.packed_rr(if subtract { 0xf8 } else { 0xfc } + word, 0, 1);
+            self.buf.packed_rr(if subtract { 0xd8 } else { 0xdc } + word, 2, 1);
+            self.buf.packed_rr(0x74 + word, 2, 0); // pcmpeq[bw] repeats each halfword flag twice
+            self.buf.packed_rr(0xd7, RCX, 2); // pmovmskb
+            if !subtract {
+                self.buf.alu_r32_imm32(AluOp::Xor, RCX, 15);
+            }
+            self.buf.alu_r32_imm32(AluOp::And, RCX, 15);
+            self.buf.str_r8_mem(RCX, RBX, offsets::CTX_GE as i32);
+            self.buf.movd_r32_xmm(RAX, 0);
+            self.store_gpr(rd, RAX);
+            return true;
+        }
         self.flush_vfp_cache();
         self.load_gpr(R10, rn, a + 8);
         self.load_gpr(R11, rm, a + 8);
