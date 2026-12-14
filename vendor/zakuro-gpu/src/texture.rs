@@ -110,7 +110,8 @@ fn sample_uncompressed(
     }
 }
 
-fn decode_bytes(format: TextureFormat, b: &[u8]) -> [u8; 4] {
+#[inline]
+pub(crate) fn decode_bytes(format: TextureFormat, b: &[u8]) -> [u8; 4] {
     match format {
         // textures store components in the same reversed byte order the framebuffer formats do
         TextureFormat::Rgba8 => [b[3], b[2], b[1], b[0]],

@@ -231,6 +231,56 @@ pub fn prepare(data: &Path, path: &Path) -> Result<()> {
     next.commit(data, &prev, Some(st))
 }
 
+pub fn anticipate(data: &Path, pack: &mut Pack, scale: u32) {
+    let dir = data.join("cache");
+    let path = dir.join("texture-order.bin");
+    // Font sheets and title artwork observed before and during Load in
+    // the US game. Unknown or deselected IDs are ignored by the pack.
+    const START: &[u64] = &[
+        0xDADBE827280650E8,
+        0x8B0A5F6AD1BCACA3,
+        0x329AB6F3C8A05953,
+        0xDBEFBDDA6038E981,
+        0xCC218EAA2D21D4D1,
+        0x9792C340645884B9,
+        0x5DA27C3D428252F7,
+        0x06D574D07BDE51D6,
+        0xA598428CB5C3BBDF,
+        0xD1C946258B1C2E01,
+        0xB0A329B3D604A0A5,
+        0x0432363775C9B309,
+    ];
+    let order = fs::metadata(&path)
+        .ok()
+        .filter(|m| m.len() <= 4096)
+        .and_then(|_| fs::read(&path).ok())
+        .unwrap_or_default();
+    let mut ids: Vec<_> = order
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .map(|b| u64::from_le_bytes(*b))
+        .collect();
+    ids.extend(
+        START
+            .iter()
+            .filter(|id| !order.as_chunks::<8>().0.contains(&id.to_le_bytes())),
+    );
+    let kept = (1024 * scale).next_power_of_two().clamp(4096, 8192);
+    pack.anticipate(&ids, kept, move |next| {
+        use std::io::Write;
+        let bytes: Vec<_> = next.iter().flat_map(|k| k.to_le_bytes()).collect();
+        if bytes == order || fs::create_dir_all(&dir).is_err() {
+            return;
+        }
+        if let Ok(mut file) = tempfile::NamedTempFile::new_in(&dir) {
+            if file.write_all(&bytes).is_ok() {
+                let _ = file.persist(&path);
+            }
+        }
+    });
+}
+
 #[derive(Default)]
 pub struct Live {
     directory: Option<String>,
@@ -245,7 +295,11 @@ impl Live {
     }
     pub fn mount(&mut self, data: &Path, gpu: &mut zakuro_gpu::Gpu, entry: &Entry) {
         self.directory = Some(entry.directory.clone());
-        let pack = entry.open(data).map(Arc::new);
+        let mut pack = entry.open(data);
+        if let Some(pack) = pack.as_mut().filter(|_| entry.prewarm) {
+            anticipate(data, pack, gpu.scale());
+        }
+        let pack = pack.map(Arc::new);
         if let Some(p) = pack.as_ref() {
             self.pack = Arc::downgrade(p)
         }

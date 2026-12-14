@@ -488,10 +488,10 @@ impl Gpu {
         // keep whatever was already there outside the copied rectangle
         memory.read(output_base, &mut output);
 
-        // halving a tiled RGBA8 buffer into another (titles do it to a frame every frame for their effects) goes a tile at a time
+        // halving a tiled RGBA8 or RGB565 buffer into another (titles do it to a frame every frame for their effects) goes a tile at a time
         let whole_tiles = [copy_width, copy_height, input_width, output_width].iter().all(|n| n % 8 == 0);
-        if input_format == ColorFormat::Rgba8
-            && output_format == ColorFormat::Rgba8
+        if matches!(input_format, ColorFormat::Rgba8 | ColorFormat::Rgb565)
+            && output_format == input_format
             && !input_linear
             && output_tiled
             && !flip_vertically
@@ -500,7 +500,11 @@ impl Gpu {
             && copy_width * 2 <= input_width
             && copy_height * 2 <= input_height
         {
-            halve_tiles(&input, input_width, &mut output, output_width, (copy_width, copy_height));
+            if input_format == ColorFormat::Rgb565 {
+                halve_565(&input, input_width, &mut output, output_width, (copy_width, copy_height));
+            } else {
+                halve_tiles(&input, input_width, &mut output, output_width, (copy_width, copy_height));
+            }
             memory.write(output_base, &output);
             self.transfers += 1;
             return;
@@ -1475,6 +1479,30 @@ fn halve_tiles(input: &[u8], input_width: u32, output: &mut [u8], output_width: 
     }
 }
 
+// Four consecutive Morton samples make one pixel in the next mip.
+// Expand before averaging: averaging five-bit values would change the
+// rounding of highlights and those errors compound at the next level.
+fn halve_565(input: &[u8], input_width: u32, output: &mut [u8], output_width: u32, (width, height): (u32, u32)) {
+    for y in (0..height).step_by(4) {
+        for x in (0..width).step_by(4) {
+            let from = morton(x * 2, y * 2, input_width, 2);
+            let to = morton(x, y, output_width, 2);
+            let src = input[from..from + 128].as_chunks::<8>().0;
+            for (four, out) in src.iter().zip(output[to..to + 32].as_chunks_mut::<2>().0) {
+                let (mut r, mut g, mut b) = (2u16, 2u16, 2u16);
+                for sample in four.as_chunks::<2>().0 {
+                    let v = u16::from_le_bytes(*sample);
+                    let (x, y, z) = (v >> 11, (v >> 5) & 63, v & 31);
+                    r += (x << 3) | (x >> 2);
+                    g += (y << 2) | (y >> 4);
+                    b += (z << 3) | (z >> 2);
+                }
+                *out = (((r >> 5) << 11) | ((g >> 4) << 5) | (b >> 5)).to_le_bytes();
+            }
+        }
+    }
+}
+
 /// turns a GSP register offset into an index into our external register file
 fn external_index(gsp_offset: u32) -> Option<usize> {
     // GSP offsets are relative to 0x1EB00000 but the GPU's registers start at 0x1EF00000, so the first 0x400000 bytes are other hardware
@@ -1485,6 +1513,29 @@ fn external_index(gsp_offset: u32) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn half_565_matches_scalar_with_padded_strides() {
+        let input = (0u16..=u16::MAX).map(|n| n.wrapping_mul(43313)).flat_map(u16::to_le_bytes).collect::<Vec<_>>();
+        let mut dst = vec![0x5a; 136 * 128 * 2];
+        let mut expected = dst.clone();
+        halve_565(&input, 256, &mut dst, 136, (128, 128));
+        for y in 0..128 {
+            for x in 0..128 {
+                let mut sum = [0u16; 4];
+                for (dx, dy) in [(0,0), (1,0), (0,1), (1,1)] {
+                    let at = morton(2*x+dx, 2*y+dy, 256, 2);
+                    let c = ColorFormat::Rgb565.decode(&input[at..]);
+                    for (s, n) in sum.iter_mut().zip(c) {
+                        *s += n as u16;
+                    }
+                }
+                let at = morton(x, y, 136, 2);
+                ColorFormat::Rgb565.encode(sum.map(|s| ((s+2)/4) as u8), &mut expected[at..]);
+            }
+        }
+        assert_eq!(dst, expected);
+    }
 
     /// guest memory as one flat block starting at addr zero
     #[derive(Clone)]

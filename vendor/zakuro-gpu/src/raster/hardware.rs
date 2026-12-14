@@ -684,6 +684,20 @@ pub(crate) fn pipeline_cache(title: u64) -> Option<std::path::PathBuf> {
     Some(dir.join("pipelines").join(format!("{title:016X}.bin")))
 }
 
+// Integrated and discrete GPUs can alternate on the same installation.
+// A driver's pipelineCacheUUID identifies compatible compiler data.
+fn device_cache(path: &std::path::Path, gpu: &vk::PhysicalDeviceProperties) -> std::path::PathBuf {
+    let uuid: String = gpu.pipeline_cache_uuid.iter().map(|v| format!("{v:02x}")).collect();
+    path.with_extension(format!("{:x}-{:x}-{uuid}.bin", gpu.vendor_id, gpu.device_id))
+}
+
+fn compatible_cache(data: &[u8], gpu: &vk::PhysicalDeviceProperties) -> bool {
+    // VkPipelineCacheHeaderVersionOne is serialized little-endian.
+    data.len() >= 32 && data[..4] == 32u32.to_le_bytes() && data[4..8] == 1u32.to_le_bytes()
+        && data[8..12] == gpu.vendor_id.to_le_bytes() && data[12..16] == gpu.device_id.to_le_bytes()
+        && data[16..32] == gpu.pipeline_cache_uuid
+}
+
 /// the pipelines kept for a game, none when there are none or they grew past MOST_PIPELINE_BYTES, which then go
 fn read_pipeline_cache(path: &std::path::Path) -> Option<Vec<u8>> {
     let size = std::fs::metadata(path).ok()?.len();
@@ -1661,7 +1675,7 @@ impl Hardware {
     /// draws w/ a device made by render_device, the presenter may share it, and then shows screens straight from the GPU when direct
     /// the pipelines it compiles are kept in the file given
     pub fn with_device(shared: Arc<SharedDevice>, direct: bool, kept_pipelines: Option<std::path::PathBuf>) -> Result<Hardware, String> {
-        let kept_pipelines: Option<Arc<std::path::Path>> = kept_pipelines.map(Into::into);
+        let legacy_cache = kept_pipelines;
         let (instance, device, physical, family) = (shared.instance.clone(), shared.device.clone(), shared.physical, shared.family);
         let (logic_ops, statistics, dynamic) = (shared.logic_ops, shared.statistics, shared.dynamic);
         // safe bc the physical device came from this instance
@@ -1757,8 +1771,12 @@ impl Hardware {
                 log::info!("the GPU can't blit depth buffers, they are scaled on the CPU on their way to and from memory");
             }
             let timestamps = instance.get_physical_device_queue_family_properties(physical)[family as usize].timestamp_valid_bits > 0;
-            // the driver checks the data is for this GPU and ignores it if not
-            let saved = kept_pipelines.as_deref().and_then(read_pipeline_cache).unwrap_or_default();
+            let kept_pipelines: Option<Arc<std::path::Path>> = legacy_cache.as_deref().map(|p| device_cache(p, &properties).into());
+            let saved = kept_pipelines.as_deref().into_iter().chain(legacy_cache.as_deref())
+                .filter_map(read_pipeline_cache)
+                .find(|bytes| compatible_cache(bytes, &properties))
+                .unwrap_or_default();
+            log::debug!(target: "zakuro_gpu::pipelines", "loaded {} KB of compatible pipelines", saved.len() / 1024);
             let pipeline_cache = device
                 .create_pipeline_cache(&vk::PipelineCacheCreateInfo::default().initial_data(&saved), None)
                 .or_else(|_| device.create_pipeline_cache(&vk::PipelineCacheCreateInfo::default(), None))
@@ -5692,6 +5710,27 @@ impl Hardware {
         let (first, last) = s.dirty.unwrap_or((0, height));
         let mut bytes = vec![0u8; pixels * kind.bytes() as usize];
         match kind {
+            // Walk complete tiles in physical order. Keep the scalar
+            // path for partial rows, narrow buffers and uncommon formats.
+            Kind::Color(format @ (ColorFormat::Rgb565 | ColorFormat::Rgba8)) if tiled && (first | last | width) & 7 == 0 && width != 0 => {
+                let w = width as usize;
+                let bpp = format.bytes_per_pixel();
+                let colors = data.as_chunks::<4>().0;
+                for y in (first..last).step_by(8) {
+                    for x in (0..width).step_by(8) {
+                        let base = (y as usize * w + x as usize * 8) * bpp;
+                        let tile = &mut bytes[base..base + 64 * bpp];
+                        for dy in 0..8 {
+                            let at = (height - 1 - y - dy) as usize * w + x as usize;
+                            let src = &colors[at..at + 8];
+                            for (dx, &rgba) in src.iter().enumerate() {
+                                let offset = crate::format::morton_interleave(dx as u32, dy) as usize * bpp;
+                                format.encode(rgba, &mut tile[offset..offset + bpp]);
+                            }
+                        }
+                    }
+                }
+            }
             Kind::Color(format) => {
                 let bpp = format.bytes_per_pixel();
                 for y in first..last {
@@ -6153,6 +6192,24 @@ fn pick(instance: &ash::Instance) -> Result<(vk::PhysicalDevice, u32), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pipeline_caches_are_per_device_and_accept_a_compatible_legacy_header() {
+        let mut properties = vk::PhysicalDeviceProperties { vendor_id: 5, device_id: 9, pipeline_cache_uuid: [31; 16], ..Default::default() };
+        let path = std::path::Path::new("title.bin");
+        let original = device_cache(path, &properties);
+        let mut data = [32u32, 1, 5, 9].into_iter().flat_map(u32::to_le_bytes).collect::<Vec<_>>();
+        data.extend([31; 16]);
+        assert!(compatible_cache(&data, &properties));
+        assert!(!compatible_cache(&data[..30], &properties));
+        properties.device_id += 1;
+        assert!(!compatible_cache(&data, &properties));
+        assert_ne!(device_cache(path, &properties), original);
+        properties.device_id -= 1;
+        properties.pipeline_cache_uuid[1] = 17;
+        assert!(!compatible_cache(&data, &properties));
+        assert_ne!(device_cache(path, &properties), original);
+    }
 
     /// tables apart in any one entry, in its value or its step, by any one bit, never share a hash, and the same entries always do
     #[test]

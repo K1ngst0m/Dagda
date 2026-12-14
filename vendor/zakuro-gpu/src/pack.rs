@@ -46,6 +46,24 @@ impl Rules {
 pub struct Pack {
     hashing: Hashing,
     materials: HashMap<u64, Arc<Material>>,
+    history: Option<History>,
+}
+
+// Only texture IDs cross a session boundary. Reopening the current pack
+// still applies the user's category selection and any updated PNG files.
+struct History {
+    seen: Mutex<(HashSet<u64>, Vec<u64>)>,
+    save: Box<dyn Fn(&[u64]) + Send + Sync>,
+}
+
+impl Drop for History {
+    fn drop(&mut self) {
+        if let Ok((_, ordered)) = self.seen.get_mut() {
+            if !ordered.is_empty() {
+                (self.save)(ordered);
+            }
+        }
+    }
 }
 
 /// one picture of a pack, read from disk once a texture it replaces gets drawn w/, and dropped once the GPU has it
@@ -64,6 +82,7 @@ enum State {
     /// being read, and if it's still wanted once it has been
     Reading { wanted: bool },
     Read(Arc<Picture>),
+    Ahead { image: Arc<Picture>, kept: u32, _reservation: Reservation },
     /// unreadable, or bigger than the GPU takes, which was said once
     Broken,
 }
@@ -161,7 +180,19 @@ impl Pack {
             materials.len(),
             if duplicates > 0 { format!(", {duplicates} files left out for another of the same hash") } else { String::new() }
         );
-        Some(Pack { hashing: config.hashing, materials })
+        Some(Pack { hashing: config.hashing, materials, history: None })
+    }
+
+    /// Decode likely first uses on one worker during AOT startup. The
+    /// foreground remains authoritative on a miss. Never queue the full pack.
+    pub fn anticipate(&mut self, ids: &[u64], kept: u32, save: impl Fn(&[u64]) + Send + Sync + 'static) {
+        if !self.materials.values().any(|m| m.prewarm) {
+            return;
+        }
+        self.history = Some(History { seen: Mutex::default(), save: Box::new(save) });
+        let jobs = ids.iter().take(512).filter_map(|k| self.materials.get(k)).map(Arc::downgrade).collect();
+        let plan = Arc::new(Mutex::new(Plan { jobs, kept, running: false, remaining: 0 }));
+        Plan::resume(&plan, 128 << 20);
     }
 
     /// Distinct indexed keys and successful first decodes during this run.
@@ -177,11 +208,104 @@ impl Pack {
             Hashing::Bytes => Hashing::Rows,
             Hashing::Rows => Hashing::Bytes,
         };
-        [self.hashing, other].into_iter().find_map(|hashing| self.materials.get(&hash(hashing, data, format, width, height, rows)?).cloned())
+        let material = [self.hashing, other].into_iter().find_map(|hashing| self.materials.get(&hash(hashing, data, format, width, height, rows)?))?;
+        if let Some(history) = &self.history {
+            let mut seen = history.seen.lock().unwrap_or_else(|e| e.into_inner());
+            if seen.1.len() < 512 && seen.0.insert(material.hash) {
+                seen.1.push(material.hash);
+            }
+        }
+        Some(material.clone())
+    }
+}
+
+// Refill a bounded lookahead window as each image reaches VRAM. Never
+// block a worker on capacity, nor keep an unmounted pack alive.
+struct Plan {
+    jobs: std::collections::VecDeque<std::sync::Weak<Material>>,
+    kept: u32,
+    running: bool,
+    remaining: usize,
+}
+
+struct Reservation(Arc<Mutex<Plan>>, usize);
+
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        Plan::resume(&self.0, self.1);
+    }
+}
+
+impl Plan {
+    fn resume(plan: &Arc<Mutex<Self>>, returned: usize) {
+        let mut queue = plan.lock().unwrap_or_else(|e| e.into_inner());
+        queue.remaining += returned;
+        if !queue.running && !queue.jobs.is_empty() {
+            queue.running = true;
+            let task = plan.clone();
+            readers().spawn(move || Self::run(task));
+        }
+    }
+
+    fn run(plan: Arc<Mutex<Self>>) {
+        loop {
+            let (job, kept) = {
+                let mut q = plan.lock().unwrap_or_else(|e| e.into_inner());
+                let Some(job) = q.jobs.pop_front() else {
+                    q.running = false;
+                    return;
+                };
+                (job, q.kept)
+            };
+            let Some(material) = job.upgrade() else { continue };
+            if material.decoded.load(Ordering::Relaxed) {
+                continue;
+            }
+            let Some(bytes) = material.estimate(kept) else { continue };
+            {
+                let mut q = plan.lock().unwrap_or_else(|e| e.into_inner());
+                if bytes > q.remaining {
+                    q.jobs.push_front(job);
+                    q.running = false;
+                    return;
+                }
+                q.remaining -= bytes;
+            }
+            let ticket = Reservation(plan.clone(), bytes);
+            // Lock one material only. A racing draw either wins and loads
+            // synchronously, or waits for this PNG without any fallback pop.
+            let mut state = material.state.lock().unwrap_or_else(|e| e.into_inner());
+            if matches!(*state, State::OnDisk) && !material.decoded.load(Ordering::Relaxed) {
+                if let Ok(image) = read_png(&material.path, material.flipped, kept) {
+                    if image.texels.capacity() <= bytes {
+                        *state = State::Ahead { image: Arc::new(image), kept, _reservation: ticket };
+                    }
+                }
+            }
+        }
     }
 }
 
 impl Material {
+    // Count the base level and all mips before allocating. Oversize jobs
+    // that cannot fit the window go through the normal first-use path.
+    fn estimate(&self, kept: u32) -> Option<usize> {
+        use std::io::Read;
+        let mut header = [0; 24];
+        std::fs::File::open(&self.path).ok()?.read_exact(&mut header).ok()?;
+        let mut w = u32::from_be_bytes(header[16..20].try_into().ok()?);
+        let mut h = u32::from_be_bytes(header[20..24].try_into().ok()?);
+        if w == 0 || h == 0 || w > MAX_SIZE || h > MAX_SIZE || kept == 0 {
+            return None;
+        }
+        while w > kept || h > kept {
+            w = (w / 2).max(1);
+            h = (h / 2).max(1);
+        }
+        let bytes = (w * h * 6) as usize + 128;
+        (bytes <= 128 << 20).then_some(bytes)
+    }
+
     pub(crate) fn prewarm(&self) -> bool {
         self.prewarm
     }
@@ -195,8 +319,17 @@ impl Material {
     /// one wider or taller than kept gets halved down to it, the GPU draws no finer
     pub fn picture(self: &Arc<Self>, kept: u32) -> Option<Arc<Picture>> {
         let mut state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if matches!(&*state, State::Ahead { kept: size, .. } if *size != kept) {
+            *state = State::OnDisk;
+        }
         match &mut *state {
             State::Read(picture) => Some(picture.clone()),
+            State::Ahead { image, .. } => {
+                if !self.decoded.swap(true, Ordering::Relaxed) {
+                    log::debug!("preloaded replacement {:016X} before first draw", self.hash);
+                }
+                Some(image.clone())
+            }
             // Opt-in profiles prepare a cold picture before the first draw
             // can sample it. Never eagerly expand a whole multi-GB pack.
             State::OnDisk if self.prewarm => {
@@ -253,7 +386,7 @@ impl Material {
     pub fn release(&self) {
         let mut state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         match &mut *state {
-            State::Read(_) => *state = State::OnDisk,
+            State::Read(_) | State::Ahead { .. } => *state = State::OnDisk,
             State::Reading { wanted } => *wanted = false,
             State::OnDisk | State::Broken => {}
         }
@@ -659,7 +792,16 @@ fn read_png(path: &Path, flipped: bool, kept: u32) -> Result<Picture, String> {
         texels = texels.split_off(smaller.offset);
         top = Level { offset: 0, ..smaller };
     }
-    texels.reserve(texels.len() / 3 + 64);
+    // Exact reservation keeps a 4096x2048 picture below 43 MiB.
+    // Narrow font sheets can have more than one third of a level of mips.
+    let (mut x, mut y) = (top.width, top.height);
+    let mut extra = 0;
+    while x > 1 || y > 1 {
+        x = (x / 2).max(1);
+        y = (y / 2).max(1);
+        extra += (x * y * 4) as usize;
+    }
+    texels.reserve_exact(extra);
     let mut levels = vec![top];
     while let Some(&above) = levels.last().filter(|level| level.width > 1 || level.height > 1) {
         levels.push(halve(&mut texels, above));
@@ -894,6 +1036,36 @@ mod tests {
     }
 
     #[test]
+    fn preload_respects_budget_decoding_counts_and_scale() {
+        let dir = std::env::temp_dir().join(format!("zakuro-pack-ahead-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pixels = [17, 23, 31, 255].repeat(64);
+        write_png(&dir.join("tex1_8x8_00000000000000AA_0.png"), 8, 8, &pixels);
+        let rules = Rules { exclude: vec![], prewarm: true };
+        let pack = Pack::open_with(&dir, &rules).unwrap();
+        let m = &pack.materials[&0xaa];
+        let budget = m.estimate(8).unwrap();
+        let plan = Arc::new(Mutex::new(Plan {
+            jobs: [Arc::downgrade(m)].into(), kept: 8, remaining: budget - 1, running: true,
+        }));
+        Plan::run(plan.clone());
+        assert!(matches!(*m.state.lock().unwrap(), State::OnDisk));
+        assert_eq!(plan.lock().unwrap().jobs.len(), 1);
+        plan.lock().unwrap().remaining += 1;
+        Plan::run(plan.clone());
+        assert_eq!(plan.lock().unwrap().remaining, 0);
+        assert!(matches!(*m.state.lock().unwrap(), State::Ahead { .. }));
+        assert_eq!(pack.counts(), (1, 0));
+        let picture = m.picture(8).unwrap();
+        assert_eq!(&picture.texels[..256], pixels);
+        assert_eq!(pack.counts(), (1, 1));
+        m.release();
+        assert_eq!(plan.lock().unwrap().remaining, budget);
+        assert_eq!(m.picture(4).unwrap().width, 4);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn excluded_directories_do_not_win_and_first_draw_is_ready() {
         let dir = std::env::temp_dir().join(format!("zakuro-pack-prewarm-{}", std::process::id()));
         for (name, id) in [("Backgrounds", "AA"), ("UI/Font", "BB"), ("UI/Font Icons", "AA")] {
@@ -969,7 +1141,7 @@ mod tests {
             |hash| Arc::new(Material { decoded: AtomicBool::new(false), prewarm: false, hash, path: PathBuf::new(), flipped: false, state: Mutex::new(State::OnDisk) });
         for hashing in [Hashing::Bytes, Hashing::Rows] {
             for named in [bytes, laid_out] {
-                let pack = Pack { hashing, materials: HashMap::from([(named, material(named))]) };
+                let pack = Pack { hashing, history: None, materials: HashMap::from([(named, material(named))]) };
                 assert_eq!(pack.find(&data, format, 8, 8, &mut rows).map(|found| found.hash), Some(named));
             }
         }

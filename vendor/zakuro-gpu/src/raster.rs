@@ -1707,6 +1707,17 @@ impl TextureCache {
                     for (index, _) in tiles.filter(|(_, (old, new))| old != new) {
                         let columns = level.width / 8;
                         let (tile_x, tile_y) = (index as u32 % columns * 8, index as u32 / columns * 8);
+                        if let TextureFormat::Rgb565 | TextureFormat::Rgba8 = format {
+                            let bytes = &new[index * tile..][..tile];
+                            for y in 0..8 {
+                                let at = level.texels + ((tile_y + y) * level.width + tile_x) as usize;
+                                for (x, pixel) in texels[at..at + 8].iter_mut().enumerate() {
+                                    let offset = crate::format::morton_interleave(x as u32, y) as usize * (tile / 64);
+                                    *pixel = crate::texture::decode_bytes(format, &bytes[offset..]);
+                                }
+                            }
+                            continue;
+                        }
                         for y in tile_y..tile_y + 8 {
                             for x in tile_x..tile_x + 8 {
                                 texels[level.texels + (y * level.width + x) as usize] =
