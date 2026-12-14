@@ -1799,7 +1799,7 @@ fn picture_for(
     if crate::pack::recording() {
         crate::pack::record(data, texels, format, width, height);
     }
-    pack?.find(data, format, width, height, rows)
+    pack?.find_decoded(data, format, width, height, rows, texels)
 }
 
 /// a quick hash of a texture's bytes, to notice when they change, four running hashes side by side so the CPU works on them at once

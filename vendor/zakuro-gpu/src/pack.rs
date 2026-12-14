@@ -218,11 +218,24 @@ impl Pack {
     /// w/ rows where the texture is laid out for the hash when the pack hashes them like Citra did
     /// the hash pack.json doesn't ask for gets tried too, packs carry Citra's pack.json made for the other one, or pictures of both
     pub fn find(&self, data: &[u8], format: TextureFormat, width: u32, height: u32, rows: &mut Vec<u8>) -> Option<Arc<Material>> {
+        self.find_decoded(data, format, width, height, rows, &[])
+    }
+
+    pub(crate) fn find_decoded(
+        &self, data: &[u8], format: TextureFormat, width: u32, height: u32, rows: &mut Vec<u8>, texels: &[[u8; 4]],
+    ) -> Option<Arc<Material>> {
         let other = match self.hashing {
             Hashing::Bytes => Hashing::Rows,
             Hashing::Rows => Hashing::Bytes,
         };
-        let material = [self.hashing, other].into_iter().find_map(|hashing| self.materials.get(&hash(hashing, data, format, width, height, rows)?))?;
+        let material = [self.hashing, other].into_iter().find_map(|hashing| {
+            let id = if hashing == Hashing::Rows && reuse_rows(data, format, width, height, texels, rows) {
+                cityhasher::hash(rows.as_slice())
+            } else {
+                hash(hashing, data, format, width, height, rows)?
+            };
+            self.materials.get(&id)
+        })?;
         if let Some(history) = &self.history {
             let mut seen = history.seen.lock().unwrap_or_else(|e| e.into_inner());
             if seen.1.len() < 512 && seen.0.insert(material.hash) {
@@ -632,6 +645,38 @@ fn expand4(value: u8) -> u8 {
     (value & 15) * 17
 }
 
+/// Citra hashes rows from the bottom. Reuse decoded RGBA where both
+/// decoders agree, including the alpha plane. Citra wraps out-of-range
+/// differential colours, so those textures still use its own decoder.
+fn reuse_rows(data: &[u8], format: TextureFormat, w: u32, h: u32, texels: &[[u8; 4]], rows: &mut Vec<u8>) -> bool {
+    if w == 0 || h == 0 || (w | h) & 7 != 0 || texels.len() != w as usize * h as usize {
+        return false;
+    }
+    match format {
+        TextureFormat::Etc1 | TextureFormat::Etc1A4 => {
+            let n = if format == TextureFormat::Etc1 { 8 } else { 16 };
+            if data.chunks_exact(n).any(|block| {
+                let end = &block[n-4..];
+                end[0] & 2 != 0 && end[1..].iter().any(|&c| {
+                    let delta = ((c << 5) as i8 >> 5) as u8;
+                    (c >> 3).wrapping_add(delta) > 31
+                })
+            }) {
+                return false;
+            }
+        }
+        TextureFormat::La8 | TextureFormat::La4 | TextureFormat::L8 | TextureFormat::L4
+        | TextureFormat::A8 | TextureFormat::A4 => {}
+        _ => return false,
+    }
+    rows.clear();
+    rows.reserve(texels.len() * 4);
+    for row in texels.rchunks_exact(w as usize) {
+        rows.extend_from_slice(row.as_flattened());
+    }
+    true
+}
+
 /// lays a texture out as Citra uploaded it, in rows from the bottom,
 /// the first five formats in their own bytes and the rest decoded to RGBA8 like Citra decoded them
 /// that differs from texture.rs for HILO8 and for ETC1 colors past the ends of their range, so it's a decoder of its own
@@ -717,6 +762,15 @@ fn untile_nibbles(data: &[u8], rows: &mut [u8], sizes: (usize, usize), convert: 
 // Host textures are top down with clamped differential components.
 // Pack hashes use Citra's bottom-up rows and wrapping differential colours.
 pub(crate) fn untile_etc1<const CITRA: bool>(data: &[u8], rows: &mut [u8], sizes: (usize, usize), alpha: bool) {
+    #[cfg(target_arch = "x86_64")]
+    if sizes.0 > 0 && (sizes.0 | sizes.1) & 7 == 0 && std::is_x86_feature_detected!("avx2") {
+        // SAFETY: AVX2 was detected and every tile has eight full rows.
+        return unsafe { etc_avx::untile::<CITRA>(data, rows, sizes, alpha) };
+    }
+    untile_etc1_scalar::<CITRA>(data, rows, sizes, alpha);
+}
+
+fn untile_etc1_scalar<const CITRA: bool>(data: &[u8], rows: &mut [u8], sizes: (usize, usize), alpha: bool) {
     let rows = rows.as_chunks_mut::<4>().0;
     let block_bytes = if alpha { 16 } else { 8 };
     let word = |bytes: &[u8]| u64::from_le_bytes(bytes.try_into().expect("8 bytes"));
@@ -745,25 +799,32 @@ pub(crate) fn untile_etc1<const CITRA: bool>(data: &[u8], rows: &mut [u8], sizes
 /// how far ETC1's tables move a texel from its half's color
 const ETC1_MODIFIERS: [[i32; 2]; 8] = [[2, 8], [5, 17], [9, 29], [13, 42], [18, 60], [24, 80], [33, 106], [47, 183]];
 
+#[cfg(target_arch = "x86_64")]
+mod etc_avx;
+
+#[inline]
+fn etc1_base<const CITRA: bool>(block: u64, second: bool) -> [u8;3] {
+    if block >> 33 & 1 != 0 {
+        [59, 51, 43].map(|shift| {
+            let value = (block >> shift & 31) as i32;
+            let delta = ((block >> (shift - 3) & 7) as i32) << 29 >> 29;
+            let value = if second { value + delta } else { value };
+            let value = if CITRA { value as u8 as u32 } else { value.clamp(0, 31) as u32 };
+            (value << 3 | value >> 2) as u8
+        })
+    } else {
+        // each half's 4 bit colors, the second half's 4 bits below the first's
+        let below = if second { 4 } else { 0 };
+        [60, 52, 44].map(|shift| expand4((block >> (shift - below)) as u8))
+    }
+}
+
 /// the colors the texels of an ETC1 block read as a little endian word can take, for each of its halves,
 /// by a texel's two bits, the high one moving the color down
 /// a differential color past 5 bits wraps, like Citra has it
 fn etc1_colors<const CITRA: bool>(block: u64) -> [[[u8; 3]; 4]; 2] {
-    let differential = block >> 33 & 1 != 0;
     [false, true].map(|second| {
-        let base = if differential {
-            [59, 51, 43].map(|shift| {
-                let value = (block >> shift & 31) as i32;
-                let delta = ((block >> (shift - 3) & 7) as i32) << 29 >> 29;
-                let value = if second { value + delta } else { value };
-                let value = if CITRA { value as u8 as u32 } else { value.clamp(0, 31) as u32 };
-                (value << 3 | value >> 2) as u8
-            })
-        } else {
-            // each half's 4 bit colors, the second half's 4 bits below the first's
-            let below = if second { 4 } else { 0 };
-            [60, 52, 44].map(|shift| expand4((block >> (shift - below)) as u8))
-        };
+        let base = etc1_base::<CITRA>(block, second);
         let table_shift = if second { 34 } else { 37 };
         let [small, large] = ETC1_MODIFIERS[(block >> table_shift & 7) as usize];
         [small, large, -small, -large].map(|modifier| base.map(|c| (c as i32 + modifier).clamp(0, 255) as u8))
@@ -1071,6 +1132,38 @@ mod tests {
             for (i, pixel) in out.as_chunks::<4>().0.iter().enumerate() {
                 assert_eq!(*pixel, crate::texture::sample_texel(&bytes, format, 64, i as u32 % 64, i as u32 / 64));
             }
+        }
+    }
+
+    #[test]
+    fn replacement_hash_rows_match_scalar_for_both_etc_layouts_and_greyscale() {
+        use TextureFormat::*;
+        let mut seed = 1784;
+        let (w, h) = (48, 80);
+        for format in [Etc1, Etc1A4, La8, La4, L8, L4, A8, A4] {
+            let mut src: Vec<_> = (0..w*h*format.bits_per_pixel()/8).map(|_| next_byte(&mut seed)).collect();
+            let mut reference = vec![0; (w*h*4) as usize];
+            if matches!(format, Etc1 | Etc1A4) {
+                let alpha = format == Etc1A4;
+                untile_etc1_scalar::<true>(&src, &mut reference, (w as usize, h as usize), alpha);
+                let mut actual = Vec::new();
+                citra_rows(&src, format, w, h, &mut actual).unwrap();
+                assert_eq!(actual, reference);
+                let mut pixels = vec![[0;4]; (w*h) as usize];
+                untile_etc1::<false>(&src, pixels.as_flattened_mut(), (w as usize, h as usize), alpha);
+                assert!(!reuse_rows(&src, format, w, h, &pixels, &mut actual));
+                // Force differential mode with both endpoints in range.
+                let n = if alpha { 16 } else { 8 };
+                for block in src.chunks_exact_mut(n) {
+                    block[n-4] |= 2;
+                    for c in &mut block[n-3..] { *c = (*c & 0x7f) | 0x40; }
+                }
+            }
+            let pixels: Vec<_> = (0..w*h).map(|i| crate::texture::sample_texel(&src, format, w, i%w, i/w)).collect();
+            let mut actual = Vec::new();
+            assert!(reuse_rows(&src, format, w, h, &pixels, &mut actual));
+            citra_rows(&src, format, w, h, &mut reference).unwrap();
+            assert_eq!(actual, reference);
         }
     }
 
