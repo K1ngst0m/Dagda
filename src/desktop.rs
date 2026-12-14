@@ -77,7 +77,10 @@ impl Playback {
     // Device and guest clocks run independently. Smooth over callback-sized
     // steps in the queue and limit the resampler correction to one percent.
     fn ratio(&mut self, queued: usize) -> f32 {
-        let error = queued as f32 / AUDIO_SAMPLE_RATE as f32 - 0.054;
+        // Measure before appending the next tick. Maintain the same reserve
+        // we required at startup, including room for a device callback while
+        // a new scene is being prepared.
+        let error = (queued as f32 - PREBUFFER as f32) / AUDIO_SAMPLE_RATE as f32;
         self.adjustment += (error - self.adjustment) / 32.;
         self.adjustment = self.adjustment.clamp(-0.01, 0.01);
         1. + self.adjustment
@@ -1135,7 +1138,10 @@ mod tests {
     #[test]
     fn audio_clock_tracks_drift_without_matching_individual_callback_jumps() {
         let mut playback = Playback::default();
-        assert!((playback.ratio(PREBUFFER) - 1.).abs() < 0.001);
+        for _ in 0..100 {
+            assert_eq!(playback.ratio(PREBUFFER), 1.);
+        }
+        assert!(playback.ratio((AUDIO_SAMPLE_RATE * 0.054) as usize) < 1.);
         for _ in 0..100 {
             playback.ratio(1);
         }
