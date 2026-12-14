@@ -149,9 +149,17 @@ pub struct Slot {
     pub level: u16,
     pub difficulty: String,
     pub cycle: u16,
+    pub clear_data: bool,
     pub valid: bool,
 }
 impl Slot {
+    pub fn description(&self) -> &str {
+        if self.clear_data {
+            crate::i18n::CLEAR_DATA
+        } else {
+            &self.place
+        }
+    }
     pub fn read(m: &Memory, header: &[u8]) -> Self {
         let name = text(&m.text_codec, &header[..18]);
         let level = half(header, 0x64);
@@ -163,6 +171,9 @@ impl Slot {
             level,
             difficulty: difficulty(m, header[0x63]).unwrap_or_default(),
             cycle: half(header, 0x66),
+            // Both restart types set this flag before the next cycle
+            // starts. The level and cycle counter do not identify them.
+            clear_data: header[0x4d] == 1,
             valid,
         }
     }

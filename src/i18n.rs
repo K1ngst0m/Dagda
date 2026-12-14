@@ -196,6 +196,7 @@ catalog! {
     CIRCLE => "Circle", "丸", "圆圈";
     CLOSE => "Close", "閉じる", "关闭";
     COMPENDIUM => "Compendium", "悪魔全書", "恶魔全书";
+    CLEAR_DATA => "Clear Data", "クリアデータ", "通关存档";
     CONFIRM => "Confirm", "決定", "确定";
     CONTROLLER => "Controller", "コントローラー", "手柄";
     COULD_NOT_BACK_UP_SAVES => "Could not back up saves", "バックアップに失敗しました", "存档备份失败";

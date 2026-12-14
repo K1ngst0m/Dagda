@@ -499,11 +499,13 @@ pub fn settings(m: &Memory) -> Option<Settings> {
 pub fn choice_help(m: &Memory) -> Vec<String> {
     // A confirmation (e.g. accepting a free heal) can retain the
     // previous menu's help buffer while disabling the description.
-    if m.plain_read32(0x57f0c8)
+    let state = m
+        .plain_read32(0x57f0c8)
         .and_then(|p| p.checked_add(0x5e8))
-        .and_then(|p| m.plain_read32(p))
-        == Some(0x10000)
-    {
+        .and_then(|p| m.plain_read32(p));
+    // The restart selector uses the inline pair of description lines
+    // with owner 0xa9. It clears the visibility bit on confirmation.
+    if matches!(state, Some(0x10000 | 0x100a9)) {
         help(m)
     } else {
         Vec::new()

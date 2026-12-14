@@ -395,18 +395,18 @@ impl Ui {
         let status = match (view.mode, game.slots[current].as_ref()) {
             (0..=3, _) => crate::i18n::READING_SAVE_FILES,
             (7..=9, _) if !save => crate::i18n::LOADING,
-            (_, Some(slot)) if slot.valid => slot.place.as_str(),
+            (_, Some(slot)) if slot.valid => slot.description(),
             (_, None) if save => crate::i18n::CHOOSE_A_SLOT_TO_SAVE_YOUR_PROGRESS,
             (_, None) => crate::i18n::THERE_IS_NO_SAVED_GAME_IN_THIS_SLOT,
             _ => crate::i18n::THIS_SAVE_FILE_IS_UNAVAILABLE,
         };
         let details = if let Some(slot) = game.slots[current]
             .as_ref()
-            .filter(|s| s.valid && status == s.place)
+            .filter(|s| s.valid && status == s.description())
         {
             format!(
                 "{}     /     {}     /     {}:{:02}:{:02}",
-                slot.place,
+                slot.description(),
                 slot.difficulty,
                 slot.seconds / 3600,
                 slot.seconds / 60 % 60,
@@ -475,7 +475,12 @@ impl Ui {
                         ),
                         80,
                     );
-                    self.label(l + 167, t + 55, 18., PALE, true, &s.difficulty, w - 173);
+                    if s.clear_data {
+                        self.rect(l + 164, t + 35, w - 171, 24, AQUA);
+                        self.center(l + 165, t + 54, w - 173, 17., BG, crate::i18n::CLEAR_DATA);
+                    } else {
+                        self.label(l + 167, t + 55, 18., PALE, true, &s.difficulty, w - 173);
+                    }
                 }
                 _ => {
                     let name = if view.mode < 3 {

@@ -120,7 +120,7 @@ impl Ui {
                                 20.,
                                 LIGHT,
                                 true,
-                                &slot.place,
+                                slot.description(),
                                 w - 317,
                             );
                             self.label(
