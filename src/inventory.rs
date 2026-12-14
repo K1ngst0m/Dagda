@@ -571,12 +571,7 @@ fn hero_and_demon_costs_have_different_rank_origins() {
 }
 fn learned_rank(m: &Memory, user: i16, id: u16) -> Option<i8> {
     let root = m.plain_read32(0x57f69c)?;
-    let offset = match user {
-        -1 => 0x90,
-        0..=23 => 0xf4 + user as u32 * 0x12c,
-        _ => return None,
-    };
-    let u = words::<0x4c>(m, root.checked_add(offset)?)?;
+    let u = words::<0x4c>(m, crate::battle::unit_address(m, root, user)?)?;
     let rank = (0..8)
         .find(|i| half(&u, 0x34 + i * 2) == id)
         .map_or(0, |i| u[0x44 + i] as i8);

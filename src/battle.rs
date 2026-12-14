@@ -139,13 +139,21 @@ pub fn skill_name(m: &Memory, id: u16) -> String {
         s
     }
 }
+// During a double party battle, the three allies replace the active
+// stock records. Flynn has his own live record outside the save.
+const FLYNN_SLOT: i16 = -2;
+pub(crate) fn unit_address(m: &Memory, root: u32, index: i16) -> Option<u32> {
+    match index {
+        FLYNN_SLOT => m.plain_read32(0x573934).filter(|&ptr| ptr != 0),
+        -1 => root.checked_add(0x90),
+        0..=23 => root.checked_add(0xf4 + index as u32 * 0x12c),
+        _ => None,
+    }
+}
+
 pub fn unit(m: &Memory, root: u32, index: i16) -> Option<Unit> {
     let hero = index == -1;
-    let at = match index {
-        -1 => root.checked_add(0x90)?,
-        0..=23 => root.checked_add(0xf4 + index as u32 * 0x12c)?,
-        _ => return None,
-    };
+    let at = unit_address(m, root, index)?;
     let s = words::<0x68>(m, at)?;
     let id = if hero { 0 } else { half(&s, 0x62) };
     let level = half(&s, if hero { 0x62 } else { 0x64 });
@@ -346,9 +354,10 @@ impl Command {
 
     // A demon can lose Swap when the hunter falls. The controller
     // retains the same compact strip while the skill list is open.
-    fn strip(actor: usize, count: u32, fusion: bool) -> &'static [Self] {
+    fn strip(actor: usize, count: u32, fusion: bool, samurai: bool) -> &'static [Self] {
         use Command::*;
         match (actor, count) {
+            (0..=3, 3) if samurai => &[Skill, Item, Next],
             (0, 6) => &[Skill, Item, Talk, Swap, Flee, Next],
             // Both Fusion Lite and Flynn independently add a tile.
             // Flynn follows Next, whereas Fusion goes before it.
@@ -451,10 +460,10 @@ impl ItemWindow {
         })
     }
 
-    // The grid survives the turn. Only the hero's Item command owns
-    // it during enemy, single-ally or group confirmation.
-    fn target(grid: &[u8], mode: u8, actor: usize, command: u32) -> Option<u32> {
-        if actor != 0 || command != 1 || !matches!(mode, 19 | 34 | 35) {
+    // This grid persists across actors. The same command index can
+    // mean Item, Swap or Flee, depending on the live strip.
+    fn target(grid: &[u8], mode: u8, command: Option<Command>) -> Option<u32> {
+        if command != Some(Command::Item) || !matches!(mode, 19 | 34 | 35) {
             return None;
         }
         let win = Self::read(grid)?;
@@ -486,11 +495,11 @@ fn partner(m: &Memory, save: u32, id: u16) -> Option<Unit> {
     }
     None
 }
-// Only slot zero can refer to the hero. Some scripted battles mark
+// Only slot zero can refer to a leader. Some scripted battles mark
 // a fallen demon with -1 instead of the usual -4, even during dialogue.
 fn party_slot(slot: usize, index: i16) -> Option<i16> {
     match index {
-        -1 if slot == 0 => Some(-1),
+        -1 | FLYNN_SLOT if slot == 0 => Some(index),
         stock @ 0..=23 => Some(stock),
         _ => None,
     }
@@ -601,7 +610,7 @@ impl Battle {
             || (self.party.iter().any(Option::is_some)
                 && matches!(self.mode, 1..=25 | 28..=32 | 34..=36 | 40 | 41 | 45))
     }
-    fn read_effects(&mut self, m: &Memory, save: u32) -> Option<()> {
+    fn read_effects(&mut self, m: &Memory, save: u32, samurai: bool) -> Option<()> {
         let hud = m.plain_read32(0x57a9c8)?;
         // The partner's subtitle fades on its own clock. The first
         // command can be ready while this layer is still fully opaque.
@@ -612,15 +621,18 @@ impl Battle {
             self.order = turn_order(std::array::from_fn(|i| half(&ids, i * 2)));
         }
         let fx = words::<0x158>(m, hud.checked_add(0x699c)?)?;
-        self.partner = partner(m, save, half(&fx, 0x154));
         self.callouts = callouts(m, hud);
-        // The partner controller counts lit segments separately from HP.
-        // The upper halfword is a transition code, including 11 on reset.
-        self.assist = m
-            .plain_read32(hud.checked_add(0x7460)?)
-            .map(|n| n as u16)
-            .filter(|&n| n <= 8)
-            .unwrap_or_default() as u8;
+        // The partner ID and assist meter remain set during Flynn's turn.
+        if !samurai {
+            self.partner = partner(m, save, half(&fx, 0x154));
+            // Only the low halfword counts lit segments. The upper
+            // halfword is a transition code, including 11 on reset.
+            self.assist = m
+                .plain_read32(hud.checked_add(0x7460)?)
+                .map(|n| n as u16)
+                .filter(|&n| n <= 8)
+                .unwrap_or_default() as u8;
+        }
         for i in 0..5 {
             let slot = if i == self.party.len() {
                 &self.partner
@@ -658,7 +670,8 @@ impl Battle {
             party,
             ..Default::default()
         };
-        b.read_effects(m, root);
+        let samurai = slots[0] == Some(FLYNN_SLOT);
+        b.read_effects(m, root, samurai);
         if mode == 29 {
             b.holding = holding(m, root);
         }
@@ -672,7 +685,7 @@ impl Battle {
         let command_row = word(list, 0x48);
         let fusion =
             actor == 0 && count == 7 && crate::menu::bit(m, root.checked_add(0x2d68)?, 131);
-        let commands = Command::strip(actor, count, fusion);
+        let commands = Command::strip(actor, count, fusion, samurai);
         let command = commands.get(command_row as usize).copied();
         if matches!(mode, 1 | 8) {
             b.commands = commands;
@@ -692,7 +705,7 @@ impl Battle {
             let id = half(&words::<4>(m, addr & !3)?, (addr & 2) as usize);
             crate::inventory::read_item(m, id, None)
         };
-        b.item = ItemWindow::target(items, mode, actor, word(list, 0x48)).and_then(item_at);
+        b.item = ItemWindow::target(items, mode, command).and_then(item_at);
         let skills = || {
             let raw = words::<16>(m, ptr.checked_add(0x3c44 + 16 * actor as u32)?)?;
             let (gun, ids) = command_skills(&raw, skill_count, actor == 0)?;
@@ -907,6 +920,22 @@ mod tests {
     }
 
     #[test]
+    fn double_party_leader_and_items_follow_the_active_team() {
+        use super::{
+            party_slot,
+            Command::{self, *},
+            FLYNN_SLOT,
+        };
+        assert_eq!(party_slot(0, -2), Some(FLYNN_SLOT));
+        assert_eq!(party_slot(1, -2), None);
+        for actor in 0..4 {
+            assert_eq!(Command::strip(actor, 3, false, true), [Skill, Item, Next]);
+        }
+        assert_eq!(Command::strip(2, 3, false, false), [Skill, Flee, Next]);
+        assert!(Command::strip(4, 3, false, true).is_empty());
+    }
+
+    #[test]
     fn battle_callouts_use_live_lower_sprites_even_when_damage_is_absent() {
         use super::{callout, Callout, HitKind::*};
         let mut s = [0u8; 0x9c];
@@ -1117,11 +1146,11 @@ mod tests {
     fn flynn_follows_next_with_or_without_fusion_lite() {
         use super::Command::{self, *};
         assert_eq!(
-            Command::strip(0, 7, false),
+            Command::strip(0, 7, false, false),
             [Skill, Item, Talk, Swap, Flee, Next, Flynn]
         );
         assert_eq!(
-            Command::strip(0, 8, true),
+            Command::strip(0, 8, true, false),
             [Skill, Item, Talk, Swap, Flee, Fusion, Next, Flynn]
         );
         let mut joint = [0; 0x68];
@@ -1135,17 +1164,17 @@ mod tests {
     #[test]
     fn demon_strip_can_drop_swap_without_changing_the_last_two_commands() {
         use super::Command::{self, *};
-        assert_eq!(Command::strip(3, 3, true), [Skill, Flee, Next]);
-        assert_eq!(Command::strip(3, 4, true), [Skill, Swap, Flee, Next]);
+        assert_eq!(Command::strip(3, 3, true, false), [Skill, Flee, Next]);
+        assert_eq!(Command::strip(3, 4, true, false), [Skill, Swap, Flee, Next]);
         assert_eq!(
-            Command::strip(0, 6, true),
+            Command::strip(0, 6, true, false),
             [Skill, Item, Talk, Swap, Flee, Next]
         );
         assert_eq!(
-            Command::strip(0, 7, true),
+            Command::strip(0, 7, true, false),
             [Skill, Item, Talk, Swap, Flee, Fusion, Next]
         );
-        assert!(Command::strip(4, 3, true).is_empty());
+        assert!(Command::strip(4, 3, true, false).is_empty());
     }
 
     #[test]
@@ -1198,18 +1227,21 @@ mod tests {
     }
     #[test]
     fn item_confirmation_uses_absolute_row_only_for_the_active_item_command() {
-        use super::ItemWindow;
+        use super::{Command, ItemWindow};
         let mut grid = [0; 0x28];
         grid[0x18] = 6;
         grid[0x1c] = 27;
         grid[0x20] = 5;
         grid[0x24] = 21;
         for mode in [19, 34, 35] {
-            assert_eq!(ItemWindow::target(&grid, mode, 0, 1), Some(26));
-            assert_eq!(ItemWindow::target(&grid, mode, 1, 1), None);
-            assert_eq!(ItemWindow::target(&grid, mode, 0, 0), None);
+            assert_eq!(
+                ItemWindow::target(&grid, mode, Some(Command::Item)),
+                Some(26)
+            );
+            assert_eq!(ItemWindow::target(&grid, mode, Some(Command::Swap)), None);
+            assert_eq!(ItemWindow::target(&grid, mode, Some(Command::Skill)), None);
         }
-        assert_eq!(ItemWindow::target(&grid, 22, 0, 1), None);
+        assert_eq!(ItemWindow::target(&grid, 22, Some(Command::Item)), None);
         grid[0x24] += 1;
         assert!(ItemWindow::read(&grid).is_none());
         grid[0x1c] = 125;
