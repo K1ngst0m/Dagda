@@ -311,8 +311,9 @@ pub fn exclusive<B: Bus>(cpu: &mut Cpu, bus: &mut B, op: u32) -> Option<Exit> {
         let rm = (op & 0xF) as usize;
         let value = cpu.regs[rm];
 
-        // w/ a single emulated core the reservation can only get lost to a context switch, which the kernel signals by clearing it
-        let succeeded = cpu.exclusive_addr == Some(addr);
+        // An attempted store consumes the reservation even when its
+        // address does not match the preceding exclusive load.
+        let succeeded = cpu.exclusive_addr.take() == Some(addr);
         if succeeded {
             match size {
                 0b00 => bus.write32(addr, value),
@@ -323,7 +324,6 @@ pub fn exclusive<B: Bus>(cpu: &mut Cpu, bus: &mut B, op: u32) -> Option<Exit> {
                 0b10 => bus.write8(addr, value as u8),
                 _ => bus.write16(addr, value as u16),
             }
-            cpu.exclusive_addr = None;
         }
         cpu.set_reg(rd, !succeeded as u32);
     }
