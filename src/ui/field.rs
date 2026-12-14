@@ -174,6 +174,70 @@ fn expanded(map: &Map) -> Plane {
     }
 }
 
+// Discovery and atlas lookups depend on room coordinates, not device
+// pixels. Group consecutive identical coordinates, keeping both rounds of
+// the original nearest-neighbour sampler at fractional DPI and zoom.
+fn samples(
+    start: i32,
+    end: i32,
+    origin: i32,
+    size: i32,
+    scale: f32,
+    zoom: f32,
+) -> Vec<(usize, usize, i32)> {
+    let first = (start.max(origin) as f32 * scale).round() as usize;
+    let last = (end.min(origin + size) as f32 * scale).round() as usize;
+    if first >= last {
+        return Vec::new();
+    }
+    let texel = |p: usize| {
+        let logical = ((p as f32 + 0.5) / scale) as i32;
+        ((logical - start) as f32 / zoom) as i32
+    };
+    let mut spans = Vec::with_capacity(last - first);
+    let (mut at, mut src) = (first, texel(first));
+    for p in first + 1..last {
+        let next = texel(p);
+        if next != src {
+            spans.push((at, p, src));
+            (at, src) = (p, next);
+        }
+    }
+    spans.push((at, last, src));
+    spans
+}
+
+#[test]
+fn terrain_spans_match_clipped_pixel_samples() {
+    for scale in [0.5, 1., 1.25, 1.5, 1.926, 2., 3.] {
+        for zoom in [0.84, 1., 1.36, 3., 5.] {
+            for (a, b) in [
+                (-74, 400),
+                (10, 30),
+                (61, 85),
+                (34, 286),
+                (280, 389),
+                (300, 410),
+            ] {
+                let spans = samples(a, b, 34, 252, scale, zoom);
+                let actual: Vec<_> = spans
+                    .into_iter()
+                    .flat_map(|(l, r, i)| (l..r).map(move |p| (p, i)))
+                    .collect();
+                let left = (a.max(34) as f32 * scale).round() as i32;
+                let right = (b.min(286) as f32 * scale).round() as i32;
+                let expected: Vec<_> = (left..right)
+                    .map(|p| {
+                        let x = ((p as f32 + 0.5) / scale) as i32;
+                        (p as usize, ((x - a) as f32 / zoom) as i32)
+                    })
+                    .collect();
+                assert_eq!(actual, expected);
+            }
+        }
+    }
+}
+
 impl Ui {
     pub fn pan_map(&mut self, game: &Game, drag: (f32, f32), recenter: bool) {
         let Some(map) = game
@@ -202,28 +266,30 @@ impl Ui {
             [71, 101, 109, 255]
         };
         let (kx, ky) = self.density();
+        let cols = samples(left, right, view.l, view.w, kx, view.zoom);
+        let rows = samples(top, bottom, view.t, view.h, ky, view.zoom);
+        if cols.is_empty() || rows.is_empty() {
+            return;
+        }
         let stride = self.canvas.width() as usize;
-        let xs = |x: i32| (x as f32 * kx).round() as i32;
-        let ys = |y: i32| (y as f32 * ky).round() as i32;
-        let buf = self.canvas.data_mut();
-        for py in ys(top.max(view.t))..ys(bottom.min(view.t + view.h)) {
-            let y = ((py as f32 + 0.5) / ky) as i32;
-            let dy = ((y - top) as f32 / view.zoom) as i32;
+        let buf = self.canvas.data_mut().as_chunks_mut::<4>().0;
+        for (t, b, dy) in rows {
+            let mut cell = None;
             let mut seen = false;
-            let mut cell = -1;
-            for px in xs(left.max(view.l))..xs(right.min(view.l + view.w)) {
-                let x = ((px as f32 + 0.5) / kx) as i32;
-                let dx = ((x - left) as f32 / view.zoom) as i32;
-                if dx / 24 != cell {
-                    cell = dx / 24;
+            for &(l, end, dx) in &cols {
+                if cell != Some(dx / 24) {
+                    cell = Some(dx / 24);
                     seen = !r.fog
-                        || map
-                            .explored
-                            .contains(&(r.cat, r.x + cell * 24, r.y + (dy / 24) * 24));
+                        || map.explored.contains(&(
+                            r.cat,
+                            r.x + (dx / 24) * 24,
+                            r.y + (dy / 24) * 24,
+                        ));
                 }
                 if seen && r.path(atlas, dx, dy) {
-                    let p = (py as usize * stride + px as usize) * 4;
-                    buf[p..p + 4].copy_from_slice(&tint);
+                    for y in t..b {
+                        buf[y * stride + l..y * stride + end].fill(tint);
+                    }
                 }
             }
         }

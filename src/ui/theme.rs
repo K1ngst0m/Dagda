@@ -443,14 +443,61 @@ fn shade_grid(canvas: &mut Pixmap, [x, y, w, h]: [i32; 4], rgb: u32, a: u8) -> b
     let src = [premul(red), premul(green), premul(blue), u16::from(a)];
     let factor = 255 - u16::from(a);
     let pixels = canvas.data_mut().as_chunks_mut::<4>().0;
+    #[cfg(target_arch = "x86_64")]
+    if end_x - l >= 8 && std::is_x86_feature_detected!("avx2") {
+        // SAFETY: AVX2 is available and the clipped rows are within the canvas.
+        unsafe { shade_rows(pixels, stride, [l, t, end_x, end_y], src, factor) };
+        return true;
+    }
     for y in t..end_y {
-        for out in &mut pixels[y * stride + l..y * stride + end_x] {
-            for i in 0..4 {
-                out[i] = (src[i] + ((u16::from(out[i]) * factor + 255) >> 8)) as u8;
-            }
-        }
+        shade_tail(&mut pixels[y * stride + l..y * stride + end_x], src, factor);
     }
     true
+}
+
+#[inline]
+fn shade_tail(pixels: &mut [[u8; 4]], src: [u16; 4], factor: u16) {
+    for out in pixels {
+        for i in 0..4 {
+            out[i] = (src[i] + ((u16::from(out[i]) * factor + 255) >> 8)) as u8;
+        }
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn shade_rows(
+    pixels: &mut [[u8; 4]],
+    stride: usize,
+    [l, t, r, b]: [usize; 4],
+    src: [u16; 4],
+    factor: u16,
+) {
+    use std::arch::x86_64::*;
+    let scale = _mm256_set1_epi16(factor as i16);
+    let color = _mm256_set1_epi32(i32::from_le_bytes(src.map(|v| v as u8)));
+    let blend = |x| {
+        _mm256_srli_epi16::<8>(_mm256_add_epi16(
+            _mm256_mullo_epi16(x, scale),
+            _mm256_set1_epi16(255),
+        ))
+    };
+    let zero = _mm256_setzero_si256();
+    for y in t..b {
+        let (groups, tail) = pixels[y * stride + l..y * stride + r].as_chunks_mut::<8>();
+        for group in groups {
+            // Each group occupies exactly 32 bytes. The largest intermediate
+            // (255 * 255 + 255) fits an unsigned 16-bit lane.
+            unsafe {
+                let p = group.as_mut_ptr().cast();
+                let v = _mm256_loadu_si256(p);
+                let lo = blend(_mm256_unpacklo_epi8(v, zero));
+                let hi = blend(_mm256_unpackhi_epi8(v, zero));
+                _mm256_storeu_si256(p, _mm256_add_epi8(color, _mm256_packus_epi16(lo, hi)));
+            }
+        }
+        shade_tail(tail, src, factor);
+    }
 }
 
 #[test]

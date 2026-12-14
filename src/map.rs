@@ -90,10 +90,11 @@ impl Atlas {
         if tex.len() < w as usize * h as usize * 2 {
             return None;
         }
-        let mut pixels = Vec::with_capacity((w * h) as usize);
-        for y in 0..h {
-            for x in 0..w {
-                pixels.push(sample_texel(tex, TextureFormat::Rgba5551, w, x, y));
+        let mut pixels = vec![[0; 4]; (w * h) as usize];
+        let format = TextureFormat::Rgba5551;
+        if !zakuro_gpu::raster::decode_texture(format, w, h, tex, &mut pixels) {
+            for (i, out) in pixels.iter_mut().enumerate() {
+                *out = sample_texel(tex, format, w, i as u32 % w, i as u32 / w);
             }
         }
         Some(Self {
