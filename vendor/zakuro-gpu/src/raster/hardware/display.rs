@@ -64,7 +64,8 @@ impl Hardware {
         between: bool,
         params: &crate::DisplayParams<'_>,
     ) -> Result<Option<&[u8]>, String> {
-        let filtered = params.style != 0 && params.mask != 0;
+        let grid_needed = params.style != 0 && params.mask != 0;
+        let filtered = grid_needed || (params.mask != 0 && (params.gain != 1. || params.sharpness > 0.));
         if filtered && !self.layered {
             return Ok(None);
         }
@@ -131,13 +132,14 @@ impl Hardware {
             params.offset[1].to_bits(),
             params.gap.to_bits(),
             params.opacity.to_bits(),
+            params.sharpness.to_bits(),
         ];
         let constants = args.map(u32::to_ne_bytes);
-        if filtered && self.display.grid.is_none() {
-            self.display.grid = Some(self.compute(include_bytes!("../../../shaders/grid.comp.spv"), &bindings, 56)?);
+        if grid_needed && self.display.grid.is_none() {
+            self.display.grid = Some(self.compute(include_bytes!("../../../shaders/grid.comp.spv"), &bindings, 60)?);
         }
         if self.display.compose.is_none() {
-            self.display.compose = Some(self.compute(include_bytes!("../../../shaders/display.comp.spv"), &bindings, 56)?);
+            self.display.compose = Some(self.compute(include_bytes!("../../../shaders/display.comp.spv"), &bindings, 60)?);
         }
         // The preceding display submission is complete before these mapped
         // buffers are reused. No per-frame Vulkan allocation or guest write.
@@ -180,7 +182,7 @@ impl Hardware {
                 self.display.uploaded = Some(revision);
             }
             self.unfenced = true;
-            let grid = self.display.grid.as_ref().filter(|_| filtered).map(|pass| (pass, 400, 240));
+            let grid = self.display.grid.as_ref().filter(|_| grid_needed).map(|pass| (pass, 400, 240));
             let compose = (self.display.compose.as_ref().unwrap(), w, h);
             for (pass, x, y) in grid.into_iter().chain([compose]) {
                 let compute = vk::PipelineBindPoint::COMPUTE;

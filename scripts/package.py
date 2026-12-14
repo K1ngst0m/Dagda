@@ -166,6 +166,7 @@ def package():
         manifest=json.loads((ROOT/"recomplauncher.json").read_text())
         def write_manifest(program):
             manifest["start"]["program"]=[program]
+            manifest["prepare"]["program"]=[program]
             (tree/"recomplauncher.json").write_text(json.dumps(manifest,indent=2)+"\n")
         write_manifest(exe.name)
         if mac:

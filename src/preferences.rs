@@ -23,11 +23,13 @@ pub struct Preferences {
     pub filter: Filter,
     /// Display RGB gain in tenths (10 through 13).
     pub filter_gain: u8,
+    pub sharpness: u8,
     pub filter_scene: bool,
     pub filter_actors: bool,
     pub filter_ui: bool,
     pub aspect: String,
     pub fullscreen: bool,
+    pub follow_launcher: bool,
     pub interpolation: bool,
     pub volume: u8,
     pub mute: bool,
@@ -47,11 +49,13 @@ impl Default for Preferences {
             resolution: 2,
             filter: Filter::Off,
             filter_gain: 10,
+            sharpness: 0,
             filter_scene: true,
             filter_actors: true,
             filter_ui: false,
             aspect: "16:9".into(),
             fullscreen: false,
+            follow_launcher: true,
             interpolation: true,
             volume: 100,
             mute: false,
@@ -93,7 +97,8 @@ impl Preferences {
         self.filter_scene as u32 | (self.filter_actors as u32) << 1 | (self.filter_ui as u32) << 2
     }
     pub fn filtered(&self) -> bool {
-        self.filter != Filter::Off && self.layers() != 0
+        (self.filter != Filter::Off || self.sharpness != 0 || self.filter_gain != 10)
+            && self.layers() != 0
     }
     fn select_style(&mut self, style: Filter) {
         if style == Filter::Off {
@@ -105,13 +110,17 @@ impl Preferences {
     }
     fn preset(&mut self, style: Filter) {
         self.filter = style;
+        self.sharpness = 0;
         self.filter_gain = if style == Filter::Off { 10 } else { 11 };
         self.filter_scene = true;
         self.filter_actors = true;
         self.filter_ui = false;
     }
     fn preset_label(&self) -> &'static str {
-        if self.filter == Filter::Off || (self.filter_gain == 11 && self.layers() == 3) {
+        if self.sharpness == 0
+            && ((self.filter == Filter::Off && self.filter_gain == 10)
+                || (self.filter != Filter::Off && self.filter_gain == 11 && self.layers() == 3))
+        {
             self.filter.preset()
         } else {
             crate::i18n::CUSTOM_FILTER
@@ -128,6 +137,15 @@ pub fn parse_ratio(name: &str) -> Option<f32> {
     RATIOS.iter().find_map(|&(k, v)| (k == name).then_some(v))
 }
 impl Preferences {
+    pub fn full_screen(&self) -> bool {
+        self.fullscreen
+            || (self.follow_launcher
+                && std::env::var("RECOMPLAUNCHER_MODE").as_deref() == Ok("bigpicture"))
+    }
+    pub fn set_fullscreen(&mut self, enabled: bool) {
+        self.fullscreen = enabled;
+        self.follow_launcher = false;
+    }
     pub fn ratio(&self) -> Result<f32> {
         parse_ratio(&self.aspect).ok_or_else(|| "Invalid aspect in settings.toml".into())
     }
@@ -147,6 +165,7 @@ impl Preferences {
             v.filter_gain = 11;
         }
         v.filter_gain = v.filter_gain.clamp(10, 13);
+        v.sharpness = v.sharpness.min(100);
         v.volume = v.volume.min(100);
         Ok(v)
     }
@@ -443,7 +462,7 @@ impl Menu {
         match self.page {
             Page::Main => vec![
                 (crate::i18n::RESUME.into(), String::new()),
-                (crate::i18n::FULLSCREEN.into(), on(p.fullscreen)),
+                (crate::i18n::FULLSCREEN.into(), on(p.full_screen())),
                 (
                     crate::i18n::MASTER_VOLUME.into(),
                     if p.mute {
@@ -478,15 +497,12 @@ impl Menu {
                 (crate::i18n::FILTER_STYLE.into(), p.filter.label().into()),
                 (
                     crate::i18n::FILTER_GAIN.into(),
-                    if p.filter == Filter::Off {
-                        "—".into()
-                    } else {
-                        format!("{:.1}×", p.filter_gain as f32 / 10.)
-                    },
+                    format!("{:.1}×", p.filter_gain as f32 / 10.),
                 ),
                 (crate::i18n::SCENE_LAYER.into(), on(p.filter_scene)),
                 (crate::i18n::ACTOR_LAYER.into(), on(p.filter_actors)),
                 (crate::i18n::UI_LAYER.into(), on(p.filter_ui)),
+                (crate::i18n::SHARPNESS.into(), format!("{}%", p.sharpness)),
             ],
             Page::Style => Filter::ALL
                 .map(|f| (f.label().into(), String::new()))
@@ -697,7 +713,7 @@ impl Menu {
                     let p = &mut self.prefs;
                     match self.row {
                         0 if d == Accept => self.toggle(),
-                        1 => p.fullscreen = !p.fullscreen,
+                        1 => p.set_fullscreen(!p.full_screen()),
                         2 => {
                             if d == Accept {
                                 p.mute = !p.mute
@@ -773,7 +789,6 @@ impl Menu {
                             self.row = p.filter as usize;
                             return false;
                         }
-                        1 if p.filter == Filter::Off => return false,
                         1 if d == Accept => {
                             self.page = Page::Gain;
                             self.row = (p.filter_gain - 10) as usize;
@@ -791,6 +806,13 @@ impl Menu {
                         2 => p.filter_scene = !p.filter_scene,
                         3 => p.filter_actors = !p.filter_actors,
                         4 => p.filter_ui = !p.filter_ui,
+                        5 => {
+                            p.sharpness = if d == Accept && p.sharpness == 100 {
+                                0
+                            } else {
+                                (p.sharpness as i32 + delta * 5).clamp(0, 100) as u8
+                            }
+                        }
                         _ => return false,
                     }
                     self.dirty = true;
@@ -1260,7 +1282,7 @@ fn independent_display_layers_and_legacy_settings() -> Result<()> {
         ("zh-Hans", "UI 与文字"),
     ] {
         let cat = crate::i18n::Catalog::new(locale, Default::default());
-        assert_eq!(m.rows().len(), 5);
+        assert_eq!(m.rows().len(), 6);
         assert_eq!(cat.get(crate::i18n::UI_LAYER), label);
         for (k, v) in m.rows() {
             for s in [k, v] {
@@ -1314,5 +1336,55 @@ fn custom_dropdowns_preserve_layers_and_allow_empty_selection() -> Result<()> {
     m.action(Back);
     m.toggle();
     assert_eq!(Preferences::load(dir.path())?, m.prefs);
+    Ok(())
+}
+
+#[test]
+fn launcher_keys_round_trip_through_the_pc_menu() -> Result<()> {
+    let manifest: serde_json::Value = serde_json::from_str(include_str!("../recomplauncher.json"))?;
+    let path = tempfile::tempdir()?;
+    let defaults = &manifest["config"][0]["new"];
+    let prefs = Preferences::default();
+    let base = toml::to_string_pretty(&prefs)?;
+    for (key, value) in defaults.as_object().unwrap() {
+        assert!(
+            base.lines()
+                .any(|line| line == format!("{key} = {}", value.as_str().unwrap())),
+            "{key}"
+        );
+    }
+    for setting in manifest["settings"].as_array().unwrap() {
+        if setting["in"] == "args" {
+            continue;
+        }
+        for (k, v) in setting["defaults"].as_object().unwrap() {
+            assert_eq!(v, &defaults[k]);
+        }
+        for c in setting["choices"].as_array().into_iter().flatten() {
+            let values = c["set"].as_object().unwrap();
+            let mut raw = String::from("future_version = 3\n");
+            for (k, v) in values {
+                assert!(!defaults[k].is_null());
+                raw += &format!("{k} = {}\n", v.as_str().unwrap());
+            }
+            fs::write(path.path().join("settings.toml"), raw)?;
+            let mut menu = Menu::new(Preferences::load(path.path())?, path.path().into());
+            menu.toggle();
+            menu.row = 2;
+            menu.action(Direction::Right);
+            menu.toggle();
+            let text = fs::read_to_string(path.path().join("settings.toml"))?;
+            assert!(text.contains("future_version = 3"));
+            for (k, v) in values {
+                if k != "mute" {
+                    assert!(
+                        text.lines()
+                            .any(|l| l == format!("{k} = {}", v.as_str().unwrap())),
+                        "{k}: {text}"
+                    );
+                }
+            }
+        }
+    }
     Ok(())
 }

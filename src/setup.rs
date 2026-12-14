@@ -1,0 +1,79 @@
+//! RecompLauncher Easy Setup runs before settings exist. Keep setup separate
+//! from game startup so a rejected input cannot open or migrate the save tree.
+use crate::{default_data, engine, mods, Result};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+fn check<T>(input: &str, result: Result<T>) -> Result<T> {
+    result.map_err(|e| {
+        let line = e.to_string().replace(['\r', '\n'], " ");
+        println!("wrong-input {input} {line}");
+        line.into()
+    })
+}
+
+pub fn run() -> Result<()> {
+    let mut args = std::env::args_os().skip(1);
+    let mut data = default_data();
+    let (mut game, mut donor, mut archive) = (None, None, None);
+    let mut extras = vec![];
+    while let Some(arg) = args.next() {
+        let text = arg.to_str().ok_or("Expected a UTF-8 option")?;
+        if text == "--prepare" {
+            continue;
+        }
+        let (key, value) = if let Some((k, v)) = text.split_once('=') {
+            (k, PathBuf::from(v))
+        } else {
+            (
+                text,
+                PathBuf::from(args.next().ok_or("Missing setup path")?),
+            )
+        };
+        if value.as_os_str().is_empty() {
+            continue;
+        }
+        match key {
+            "--game" => game = Some(value),
+            "--jp-donor" => donor = Some(value),
+            "--add-example" => extras.push(value.to_string_lossy().into_owned()),
+            "--install-mod" => archive = Some(value),
+            "--data" => data = value,
+            _ => return Err(format!("Unknown setup option {key}").into()),
+        }
+    }
+    println!("progress 0.05 Checking USA v2 game");
+    check("game", base(game.as_deref()))?;
+    if let Some(path) = &donor {
+        println!("progress 0.45 Checking Japanese FINAL voices, cutscenes and text");
+        check("jp-donor", mods::verify_donor(path))?;
+    }
+    if archive.is_some() || !extras.is_empty() {
+        println!("progress 0.85 Installing Dagda mod");
+        check("mod", mods::install(&data, archive.as_deref(), &extras))?;
+    }
+    fs::create_dir_all(zakuro_core::mods::textures(&data, engine::TITLE))?;
+    let marker = tempfile::NamedTempFile::new_in(&data)?;
+    serde_json::to_writer(
+        marker.as_file(),
+        &serde_json::json!({
+            "version":env!("CARGO_PKG_VERSION"),
+            "usa":engine::CODE_SHA,
+            "japanese":donor.is_some().then_some(engine::JP.code)
+        }),
+    )?;
+    marker.as_file().sync_all()?;
+    marker.persist(data.join("setup.json"))?;
+    println!("progress 1 Ready");
+    Ok(())
+}
+
+fn base(path: Option<&Path>) -> Result<()> {
+    let path = path.ok_or("Choose your decrypted USA v2 .3ds or .cci copy.")?;
+    engine::verify(path).map_err(|e| {
+        format!("{e} Choose a decrypted, unmodified USA v2 base game (.3ds or .cci).")
+    })?;
+    mods::verify_base_resources(path)
+}

@@ -20,6 +20,7 @@ layout(push_constant) uniform Params {
     vec2 offset;
     float gap;
     float opacity;
+    float sharpness;
 } pc;
 const ivec2 grid = ivec2(400,240);
 ivec2 src(ivec2 p) {
@@ -111,6 +112,24 @@ vec3 filterRGB(vec2 pos,int index,vec3 fallback){
     vec3 phosphor=(int(pos.x)&1)==0 ? vec3(1.,.7,1.) : vec3(.7,1.,.7);
     return compensate(pow(clamp(color,0.,1.)*1.5*phosphor,vec3(1./2.2)));
 }
+// Bound the high-pass residual to avoid halos. Sample only the original
+// colour, never the CRT mask or LCD subpixels. Preserve host alpha.
+vec3 adjust(vec3 center, ivec2 p, vec2 pos, int layer) {
+    if(pc.sharpness <= 0.) return center;
+    const ivec2 offsets[4]=ivec2[4](ivec2(-1,0),ivec2(1,0),ivec2(0,-1),ivec2(0,1));
+    vec3 sum=vec3(0.);
+    for(int i=0;i<4;i++){
+        ivec2 q=p+offsets[i];
+        if(layer==0){
+            vec4 h=ui(pos+vec2(offsets[i]));
+            sum+=h.rgb+center*(1.-h.a);
+        } else {
+            sum+=role(q)==layer ? imageLoad(game,src(q)).rgb : center;
+        }
+    }
+    vec3 detail=clamp(center-sum*.25,vec3(-.12),vec3(.12));
+    return clamp(center+detail*pc.sharpness,0.,1.);
+}
 void main(){
     ivec2 id=ivec2(gl_GlobalInvocationID.xy);
     if(any(greaterThanEqual(id,pc.size))) return;
@@ -126,11 +145,18 @@ void main(){
         col+=imageLoad(game,src(a)).rgb*weight;
         if(weight>0.)layer=max(layer,role(a));
     }
-    if(pc.style>0 && (layer&pc.mask)!=0) col=filterRGB(pos,0,col);
+    if((layer&pc.mask)!=0){
+        vec3 enhanced=adjust(col,ivec2(round(at)),pos,layer);
+        col=pc.style>0 ? filterRGB(pos,0,col)+(enhanced-col) : compensate(enhanced);
+    }
     vec4 h=ui(pos);
     if(h.a>0.){
         vec3 ink=h.rgb;
-        if(pc.style>0 && (pc.mask&4)!=0)ink=filterRGB(pos,96000,h.rgb/h.a)*h.a;
+        if((pc.mask&4)!=0 && (pc.style>0 || pc.sharpness>0. || pc.gain!=1.)){
+            vec3 c=h.rgb/h.a;
+            vec3 enhanced=adjust(c,p,pos,0);
+            ink=(pc.style>0 ? filterRGB(pos,96000,c)+(enhanced-c) : compensate(enhanced))*h.a;
+        }
         col=ink+(1.-h.a)*col;
     }
     result[id.y*pc.size.x+id.x]=packUnorm4x8(vec4(col,1.));

@@ -14,7 +14,22 @@ impl Default for Legends {
 }
 
 impl Legends {
+    pub fn launcher() -> Option<Self> {
+        match std::env::var("RECOMPLAUNCHER_PAD").as_deref() {
+            Ok("playstation") => Some(Self(
+                [Label::Cross, Label::Circle, Label::Square, Label::Triangle],
+                Type::PS5,
+            )),
+            Ok("xbox") => Some(Self(Self::default().0, Type::XboxOne)),
+            _ => None,
+        }
+    }
     pub fn read(pad: &Gamepad) -> Self {
+        if pad.r#type() == Type::Unknown {
+            if let Some(labels) = Self::launcher() {
+                return labels;
+            }
+        }
         Self::from_labels(pad.r#type(), |button| {
             pad.button_label_for_gamepad_type(button)
         })

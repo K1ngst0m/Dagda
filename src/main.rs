@@ -28,6 +28,7 @@ mod results;
 mod saves;
 #[cfg(debug_assertions)]
 mod scene;
+mod setup;
 mod shop;
 mod status;
 mod ui;
@@ -46,7 +47,8 @@ const HELP: &str = "dagda --game <USA v2 .3ds or .cci> [--data <directory>] [--r
     [--aspect 5:3|16:9|21:9|16:10] [--no-interpolation] [--fullscreen] [--headless --frames N] [--console] [--trace] [--replay inputs.txt | --raw-replay inputs.txt] [--dump 100,200] [--clock milliseconds]
     [--jp-donor FILE] [--voice-locale en|ja] [--movie-policy auto|en|ja]
     [--text-locale LOCALE] [--ui-locale en|ja|zh-Hans]
-    [--profile profile.toml | --safe-mode]
+    [--profile profile.toml | --safe-mode] [--manage-mods]
+    --prepare --game FILE [--jp-donor FILE] [--install-mod ZIP]    Check setup without starting
     --backup | --list-backups | --restore <id>    Manage saves under --data
     --verify   Check title and code revision without opening saves";
 struct Options {
@@ -66,6 +68,7 @@ struct Options {
     dump: BTreeSet<u64>,
     profile: Option<PathBuf>,
     safe_mode: bool,
+    manage_mods: bool,
     verify: bool,
     trace: bool,
     prefs: preferences::Preferences,
@@ -118,6 +121,7 @@ impl Options {
         let mut headless = false;
         let mut profile = None;
         let mut safe_mode = false;
+        let mut manage_mods = false;
         let mut verify = false;
         let mut trace = false;
         let mut clock = None;
@@ -161,6 +165,7 @@ impl Options {
                 }
                 "--trace" => trace = true,
                 "--profile" => profile = Some(PathBuf::from(value()?)),
+                "--manage-mods" => manage_mods = true,
                 "--safe-mode" => safe_mode = true,
                 "--verify" => verify = true,
                 "--frames" => frames = Some(value()?.to_string_lossy().parse()?),
@@ -296,6 +301,7 @@ impl Options {
             dump,
             profile,
             safe_mode,
+            manage_mods,
             verify,
             trace,
         })
@@ -313,6 +319,9 @@ fn save_ppm(path: &Path, rgba: &[u8], w: u32, h: u32) -> Result<()> {
     Ok(())
 }
 fn run() -> Result<()> {
+    if env::args_os().any(|arg| arg == "--prepare") {
+        return setup::run();
+    }
     let options = Options::parse()?;
     run_with(options, |_, _, _, _| Ok(()))
 }
@@ -375,6 +384,8 @@ fn play(
             options.prefs.filter
         );
     }
+    println!("startup safe={} manage_mods={} fullscreen={} ui={} text={} voice={} movies={} layers={} gain={} sharpness={}",
+        options.safe_mode,options.manage_mods,options.prefs.full_screen(),options.prefs.ui_locale, options.prefs.text_locale,options.prefs.voice_locale, options.prefs.movie_policy,options.prefs.layers(),options.prefs.filter_gain,options.prefs.sharpness);
     let mut desktop = (!options.headless)
         .then(|| desktop::Desktop::open(&options.prefs, &options.data, options.frames.is_some()))
         .transpose()?;
@@ -382,6 +393,15 @@ fn play(
         host.menu.isolated = options.safe_mode;
         host.menu
             .install_mods(std::mem::take(&mut active.selection));
+        if std::mem::take(&mut options.manage_mods)
+            && !options.safe_mode
+            && !host.menu.open
+            && replay.is_none()
+        {
+            host.menu.toggle();
+            host.menu.page = preferences::Page::Mods;
+            host.menu.row = 0;
+        }
     }
     let creator = desktop.as_ref().map(|d| d.canvas.texture_creator());
     let mut texture = None;
@@ -500,9 +520,9 @@ fn play(
                             return Ok(Some((restart, host.menu.prefs.clone())));
                         }
                     }
-                    // Closing the recovery window before the first guest tick
-                    // is an intentional cancellation, not an execution failure.
-                    if completed == 0 && host.menu.mods.failure().is_some() {
+                    // The player can quit from recovery or the mod manager
+                    // before the first guest instruction executes.
+                    if completed == 0 {
                         return Ok(None);
                     }
                     break 'play;
@@ -734,6 +754,7 @@ fn play(
                     prefs.filter as u32,
                     prefs.layers(),
                     prefs.filter_gain,
+                    prefs.sharpness,
                 )?
             } else {
                 None
@@ -846,6 +867,7 @@ fn main() {
                 x.to_str(),
                 Some(
                     "--headless"
+                        | "--prepare"
                         | "--verify"
                         | "--backup"
                         | "--restore"

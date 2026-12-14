@@ -44,6 +44,38 @@ fn error(p: &Preferences, key: &str) -> Box<dyn std::error::Error> {
         .into()
 }
 
+pub(super) fn verify(path: &Path) -> Result<()> {
+    let mut p = Preferences::default();
+    p.jp_donor = Some(path.to_owned());
+    let jp = open(&p)?;
+    verify_resources(&jp, 1)
+}
+
+pub(super) fn verify_resources(title: &Title, version: usize) -> Result<()> {
+    let files = index(title)?;
+    for (label, group) in [("voices", VOICE), ("cutscenes", MOVIES), ("text", TEXT)] {
+        let mut hash = Sha256::new();
+        for path in group.lines().skip(2) {
+            let f = files
+                .get(path)
+                .ok_or_else(|| format!("Missing {label}: {path}"))?;
+            let bytes = title
+                .read_romfs(f, 0, f.data_size.try_into()?)
+                .ok_or_else(|| format!("Incomplete {label}: {path}"))?;
+            hash.update(path.as_bytes());
+            hash.update([0]);
+            hash.update(Sha256::digest(bytes));
+        }
+        if Some(format!("{:x}", hash.finalize()).as_str()) != group.lines().nth(version) {
+            return Err(format!(
+                "The {label} have changed. Choose the unmodified, decrypted base game."
+            )
+            .into());
+        }
+    }
+    Ok(())
+}
+
 fn open(p: &Preferences) -> Result<Title> {
     use zakuro_fs::FsError;
     let path = p

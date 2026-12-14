@@ -4,7 +4,15 @@ mod archive;
 pub(crate) mod charset;
 mod code;
 mod donor;
+mod install;
 mod japanese;
+pub use install::install;
+pub fn verify_base_resources(path: &Path) -> Result<()> {
+    donor::verify_resources(&Title::load(path)?, 0)
+}
+pub fn verify_donor(path: &Path) -> Result<()> {
+    donor::verify(path)
+}
 mod language;
 pub mod logic;
 mod message;
@@ -161,8 +169,14 @@ impl Active {
         let default = options.data.join("profile.toml");
         let path = options.profile.as_ref().unwrap_or(&default);
         let localized = donor::enabled(&options.prefs);
+        let installed = if !options.safe_mode && options.profile.is_none() && !options.console {
+            install::Catalog::read(&options.data)?
+        } else {
+            install::Catalog::default()
+        };
         if !localized
             && matched_locale
+            && installed.packages.is_empty()
             && !options.safe_mode
             && trial.is_none()
             && options.profile.is_none()
@@ -177,8 +191,7 @@ impl Active {
             println!("Ignoring all content overrides");
             return Ok(result);
         }
-        let built_in =
-            (localized || !matched_locale) && options.profile.is_none() && !path.exists();
+        let built_in = options.profile.is_none() && !path.exists();
         let profile = if built_in {
             "packages = []".to_owned()
         } else {
@@ -189,8 +202,19 @@ impl Active {
             rules.validate()?;
             result.textures = Some(rules);
         }
-        if !built_in {
-            result.selection = Selection::read(&options.data, path, &plan.packages)?;
+        // A staged profile changes the loader's content root. Continue to
+        // read the player's texture folder alongside launcher mods and FINAL.
+        if options.profile.is_none() {
+            result.textures.get_or_insert_with(Default::default);
+        }
+        if !built_in || !installed.packages.is_empty() {
+            result.selection = Selection::read(&options.data, path, &plan.packages, &installed)?;
+            for pkg in &installed.packages {
+                if plan.packages.contains(&pkg.id) {
+                    return Err(format!("{} is also in profile.toml", pkg.id).into());
+                }
+                plan.packages.push(pkg.id.clone());
+            }
         }
         if let Some(proposed) = trial {
             proposed.check(&result.selection)?;
@@ -236,25 +260,18 @@ impl Active {
             }
         }
         for id in &plan.packages {
-            if id.is_empty()
-                || !id
-                    .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.'))
-                || id.starts_with('.')
-                || id.ends_with('.')
-            {
-                return Err("Invalid package identifier".into());
-            }
-            if !root.join(id).symlink_metadata().is_ok_and(|m| m.is_dir()) {
+            install::identifier(id)?;
+            let (base, dir) = match installed.directory(&options.data, id) {
+                Some(dir) => (options.data.join("mods/packages").canonicalize()?, dir),
+                None => (root.clone(), root.join(id)),
+            };
+            if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
                 return Err(
                     format!("Cannot open package {id} (expected a local directory)").into(),
                 );
             }
-            let dir = root
-                .join(id)
-                .canonicalize()
-                .map_err(|e| format!("Cannot open package {id} ({e})"))?;
-            if !dir.starts_with(&root) || active.contains(id) {
+            let dir = dir.canonicalize()?;
+            if !dir.starts_with(&base) || active.contains(id) {
                 return Err(format!("Invalid or repeated package {id}").into());
             }
             let manifest = local(&dir, "mod.toml").map_err(|e| format!("{id}/mod.toml ({e})"))?;

@@ -19,9 +19,18 @@ pub struct Selection {
     failure: Option<String>,
 }
 impl Selection {
-    pub(super) fn read(data: &Path, source: &Path, ids: &[String]) -> Result<Self> {
+    pub(super) fn read(
+        data: &Path,
+        source: &Path,
+        ids: &[String],
+        catalog: &install::Catalog,
+    ) -> Result<Self> {
         let mut hash = Sha256::new();
-        hash.update(source.canonicalize()?.as_os_str().as_encoded_bytes());
+        if source.exists() {
+            hash.update(source.canonicalize()?.as_os_str().as_encoded_bytes());
+        } else {
+            hash.update(b"dagda-installed-v1");
+        }
         hash.update([0]);
         hash.update(serde_json::to_vec(ids)?);
         let file = data
@@ -34,7 +43,11 @@ impl Selection {
         };
         Ok(Self {
             file,
-            packages: ids.to_owned(),
+            packages: ids
+                .iter()
+                .cloned()
+                .chain(catalog.packages.iter().map(|p| p.id.clone()))
+                .collect(),
             staged: original.clone(),
             original,
             offset: 0,
@@ -42,11 +55,20 @@ impl Selection {
         })
     }
     pub(super) fn recover(data: &Path, source: &Path, error: String) -> Self {
-        let mut result = fs::read_to_string(source)
-            .ok()
-            .and_then(|s| toml::from_str::<Profile>(&s).ok())
-            .and_then(|p| Self::read(data, source, &p.packages).ok())
-            .unwrap_or_default();
+        let mut result = (|| -> Result<Self> {
+            let packages = if source.exists() {
+                toml::from_str::<Profile>(&fs::read_to_string(source)?)?.packages
+            } else {
+                vec![]
+            };
+            let installed = if source == data.join("profile.toml") {
+                install::Catalog::read(data)?
+            } else {
+                Default::default()
+            };
+            Self::read(data, source, &packages, &installed)
+        })()
+        .unwrap_or_default();
         result.failure = Some(error);
         result
     }
@@ -152,7 +174,10 @@ impl Selection {
         Ok(())
     }
     pub(super) fn check(&self, current: &Self) -> Result<()> {
-        if current.file != self.file || current.original.disabled != self.original.disabled {
+        if current.file != self.file
+            || current.packages != self.packages
+            || current.original.disabled != self.original.disabled
+        {
             return Err("Profile changed on disk. Reopen the game first.".into());
         }
         Ok(())

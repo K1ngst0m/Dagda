@@ -175,7 +175,7 @@ impl Desktop {
         data: &std::path::Path,
         bounded: bool,
     ) -> Result<Self> {
-        let fullscreen = prefs.fullscreen;
+        let fullscreen = prefs.full_screen();
         let sdl = sdl3::init()?;
         let video = sdl.video()?;
         let ratio = prefs.ratio()?;
@@ -262,13 +262,15 @@ impl Desktop {
         if self.pad.as_ref().is_some_and(Gamepad::connected) {
             return;
         }
-        self.menu.pad_prompts = false;
         self.pad = self.controllers.as_ref().and_then(|c| {
             c.gamepads()
                 .ok()?
                 .into_iter()
                 .find_map(|id| c.open(id).ok())
         });
+        // The launcher reports Xbox even when no pad is attached.
+        self.menu.pad_prompts = std::env::var("RECOMPLAUNCHER_MODE").as_deref() == Ok("bigpicture")
+            || (self.pad.is_some() && crate::pad::Legends::launcher().is_some());
         self.refresh_legends();
     }
     fn refresh_legends(&mut self) {
@@ -276,6 +278,7 @@ impl Desktop {
             .pad
             .as_ref()
             .map(crate::pad::Legends::read)
+            .or_else(crate::pad::Legends::launcher)
             .unwrap_or_default();
         self.menu.touch();
     }
@@ -446,6 +449,12 @@ impl Desktop {
                 mouse_btn: MouseButton::Right,
                 ..
             } => direction = Some(Back),
+            // Fullscreen map/focus events can position an idle mouse on a row.
+            Event::MouseMotion { xrel, yrel, .. }
+                if self.menu.pad_prompts || (xrel == 0. && yrel == 0.) =>
+            {
+                ()
+            }
             Event::MouseMotion { x, y, .. }
             | Event::MouseButtonDown {
                 mouse_btn: MouseButton::Left,
@@ -467,6 +476,7 @@ impl Desktop {
                         direction = Some(
                             if self.menu.page == crate::preferences::Page::Main
                                 && (2..=4).contains(&idx)
+                                || (self.menu.page == crate::preferences::Page::Custom && idx == 5)
                             {
                                 if x < 810. {
                                     Left
@@ -483,7 +493,7 @@ impl Desktop {
             _ => {}
         }
         if let Some(d) = direction {
-            let old = self.menu.prefs.fullscreen;
+            let old = self.menu.prefs.full_screen();
             if self.menu.action(d) {
                 return Ok(true);
             }
@@ -500,7 +510,7 @@ impl Desktop {
                 }
                 self.menu.touch();
             }
-            if old != self.menu.prefs.fullscreen {
+            if old != self.menu.prefs.full_screen() {
                 self.canvas.window_mut().set_fullscreen(!old)?;
             }
             self.muted = self.menu.prefs.mute;
@@ -692,7 +702,7 @@ impl Desktop {
                             let window = self.canvas.window_mut();
                             let target = window.fullscreen_state() == FullscreenType::Off;
                             window.set_fullscreen(target)?;
-                            self.menu.prefs.fullscreen = target;
+                            self.menu.prefs.set_fullscreen(target);
                             self.menu.dirty = true;
                             self.menu.flush();
                         }
@@ -1462,6 +1472,7 @@ fn guest_test_options(
         dump: Default::default(),
         profile: None,
         safe_mode: false,
+        manage_mods: false,
         verify: false,
         trace: true,
         prefs,

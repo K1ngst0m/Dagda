@@ -44,6 +44,9 @@ pub fn verify(path: &Path) -> Result<()> {
         )
         .into());
     }
+    if title.ncch.product_code != BASE.product || title.romfs.is_none() {
+        return Err(crate::i18n::BASE_DAMAGED.into());
+    }
     let hash = format!("{:x}", Sha256::digest(title.code()?));
     if hash != CODE_SHA {
         return Err(format!(

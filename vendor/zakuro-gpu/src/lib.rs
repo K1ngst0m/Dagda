@@ -167,6 +167,7 @@ pub struct DisplayParams<'a> {
     pub style: u32,
     pub mask: u32,
     pub gain: f32,
+    pub sharpness: f32,
 }
 pub type ImmediateTransform = fn(f32, &[u32], &shader::ShaderUnit, &mut [[shader::Vec4; 16]]);
 pub struct Gpu {

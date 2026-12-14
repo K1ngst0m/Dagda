@@ -49,9 +49,15 @@ dagda --game /path/to/smt4a-usa-v2.3ds \
 - Use `--safe-mode` to start without mods or donor overrides, or `--data DIR` for a portable profile folder.
 - When backing up saves manually, always keep `user/savedata` and `user/extdata` together.
 
+### RecompLauncher
+
+Easy Setup checks your game files. Choose an optional Dagda mod ZIP or tick a bundled mod to install it. In **Startup**, select **Manage mods** to review packages before playing, or **Safe mode** to skip custom settings, mods and Japanese resources. Switch back to **Play** for normal startup.
+
+The launcher and F1 share language, display and sound settings. **Follow Launcher** opens full screen in Big Picture. Press L3 and choose **Quit game** to return to the library.
+
 ### Display and texture packs
 
-The PC interface renders at the window’s pixel density. Eligible 3D materials use up to 16× anisotropic filtering. In **F1 → Display preset**, Native HD skips post-processing. Handheld LCD and Retro CRT use 1.1× brightness compensation and leave UI and text sharp. Open **Custom** to set the filter, gain and three independent layers. UI and text includes both game HUD and PC controls.
+The PC interface renders at the window’s pixel density. Eligible 3D materials use up to 16× anisotropic filtering. In **F1 → Display preset**, Native HD skips post-processing. Handheld LCD and Retro CRT use 1.1× brightness compensation and leave UI and text sharp. Open **Custom** to set the filter, brightness, sharpness and three independent layers. UI and text includes both game HUD and PC controls.
 
 For an optional local Citra/Azahar pack in `mods/000400000019A200/textures` under the data directory, add this section to `profile.toml`. Directory names match whole path components, ignoring ASCII case. Prewarming decodes each image on first use before drawing it. Large images can pause that first frame. Omit `prewarm` for asynchronous loading.
 

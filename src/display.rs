@@ -1,6 +1,7 @@
 //! USA v2 texture identities. Like the entry list these are identifiers only.
 //! CityHash64 of raw base levels from tex/stex (portraits, DevilGtix,
-//! backgrounds, windows and HUD), and the shared jakyou_all_mido atlases.
+//! backgrounds, windows and HUD), the shared jakyou_all_mido atlases,
+//! and player BCH colour maps including both outfit lighting variants.
 use std::collections::HashMap;
 use zakuro_fs::Title;
 use zakuro_gpu::pack::texture_id;
@@ -81,6 +82,7 @@ pub fn render<'a>(
     style: u32,
     mask: u32,
     gain: u8,
+    sharpness: u8,
 ) -> crate::Result<Option<&'a [u8]>> {
     let layout = crate::ui::layout::Layout::new(size, aspect, ui.edges);
     let (opacity, dy) = ui.presentation();
@@ -96,6 +98,7 @@ pub fn render<'a>(
         style,
         mask,
         gain: gain as f32 / 10.,
+        sharpness: sharpness as f32 / 100.,
     };
     Ok(system.display_top(&params)?)
 }
@@ -128,6 +131,8 @@ pub fn compare(
         }
         for (name, style, mask) in [
             ("native", 0, 0),
+            ("sharpen-scene", 0, 1),
+            ("brighten-scene", 0, 1),
             ("lcd", 1, 3),
             ("crt", 2, 3),
             ("scene", 2, 1),
@@ -144,7 +149,14 @@ pub fn compare(
                 aspect,
                 style,
                 mask,
-                if style == 0 { 10 } else { 11 },
+                if name == "brighten-scene" {
+                    12
+                } else if style == 0 {
+                    10
+                } else {
+                    11
+                },
+                if name == "sharpen-scene" { 80 } else { 0 },
             )?
             .ok_or("No layered screen for comparison")?;
             println!(

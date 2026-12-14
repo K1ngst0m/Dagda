@@ -171,12 +171,12 @@ impl Ui {
                 self.metal_row(left, top, w - 2, h - 2);
             }
             if m.page == Tab::Custom {
-                if i >= 2 {
+                if (2..=4).contains(&i) {
                     self.outline(left + 410, top + h / 2 - 10, 20, 20, 2, AQUA);
                     if m.prefs.layers() & (1 << (i - 2)) != 0 {
                         self.rect(left + 414, top + h / 2 - 6, 12, 12, AQUA);
                     }
-                } else if i == 0 || m.prefs.filter != crate::preferences::Filter::Off {
+                } else if i < 2 {
                     for dy in 0..6 {
                         self.rect(
                             left + w - 36 + dy,
@@ -217,7 +217,7 @@ impl Ui {
                 _ if m.listening => &[(LeftStick, crate::i18n::CANCEL)],
                 Tab::Main if m.row == 2 => &[(South, crate::i18n::MUTE), (East, crate::i18n::BACK)],
                 Tab::Main if (3..=5).contains(&m.row) => &[],
-                Tab::Main | Tab::Keys | Tab::Buttons => &[
+                Tab::Main | Tab::Keys | Tab::Buttons | Tab::Custom | Tab::Gain | Tab::Style => &[
                     (South, crate::i18n::SELECT),
                     (East, crate::i18n::BACK),
                     (LeftStick, crate::i18n::RESUME),
@@ -246,7 +246,7 @@ impl Ui {
                     (crate::i18n::ENTER, crate::i18n::MUTE),
                 ],
                 Tab::Main if (3..=5).contains(&m.row) => &[],
-                Tab::Main | Tab::Keys | Tab::Buttons => &[
+                Tab::Main | Tab::Keys | Tab::Buttons | Tab::Custom | Tab::Gain | Tab::Style => &[
                     (crate::i18n::ENTER, crate::i18n::SELECT),
                     ("Esc", crate::i18n::BACK),
                     ("F1", crate::i18n::RESUME),

@@ -248,6 +248,7 @@ catalog! {
     FILTER_STYLE => "Filter", "フィルター", "滤镜";
     LCD_STYLE => "LCD3x", "LCD3x", "LCD3x";
     CRT_STYLE => "CRT-Hyllian", "CRT-Hyllian", "CRT-Hyllian";
+    SHARPNESS => "Sharpness", "シャープネス", "锐化强度";
     FILTER_GAIN => "Brightness compensation", "明るさ補正", "亮度补偿";
     SCENE_LAYER => "Scene and background", "シーンと背景", "场景与背景";
     ACTOR_LAYER => "Characters and demons", "キャラクターと悪魔", "角色与恶魔";
@@ -300,7 +301,7 @@ catalog! {
     LIGHT => "Light", "破魔", "破魔";
     LOAD => "Load", "ロード", "读取";
     LOAD_GAME => "Load Game", "ロード", "读取存档";
-    LOAD_A_PROFILE_TOML_WITH => "Load a profile.toml with packages to manage them here.", "パッケージを指定したprofile.tomlを読み込んでください。", "加载包含模组列表的 profile.toml 后即可在此管理。";
+    LOAD_A_PROFILE_TOML_WITH => "Install a mod in Easy Setup or load a profile.toml.", "Easy Setup で Mod を追加するか profile.toml を読み込んでください。", "请在 Easy Setup 中安装模组或加载 profile.toml。";
     LOADING => "Loading…", "ロード中…", "读取中…";
     LU => "Lu", "運", "运";
     MAX => "MAX", "最大", "最大";
@@ -487,7 +488,7 @@ catalog! {
     COMBINE => "Combine", "合体", "合体";
     POWER => "Power", "威力", "威力";
     PWR => "Pwr", "威力", "威力";
-    CHOOSE_A_JAPANESE_DONOR_FILE_FIRST => "Choose a Japanese donor file first", "日本版ゲームファイルを選択してください", "请先选择日版游戏文件";
+    CHOOSE_A_JAPANESE_DONOR_FILE_FIRST => "Choose Japanese FINAL in Easy Setup or Languages first", "Easy Setup または言語設定で日本版 FINAL を選択してください", "请先在 Easy Setup 或语言设置中选择日版 FINAL";
     EXPECTED_A_DECRYPTED_JAPANESE_BASE => "Expected a decrypted Japanese base game (CTR-P-BG4J)", "復号済みの日本版本編（CTR-P-BG4J）が必要です", "需要已解密的日版游戏本篇（CTR-P-BG4J）";
 }
 

@@ -7,48 +7,277 @@
     {
       "id": "game",
       "label": "Your decrypted USA v2 copy of Shin Megami Tensei IV: Apocalypse (.3ds or .cci)",
-      "help": "The game checks its code revision before opening save data.",
+      "help": "Use the unmodified, decrypted USA v2 base game. Setup checks the title, executable revision and game files before opening saves.",
       "formats": [{"type":"file","extensions":["3ds","cci"]}],
       "check": {"ids":["000400000019A200"]}
     },
-    {"id":"jp-donor","optional":true,"label":"Japanese base game for voices or text (optional)",
-     "formats":[{"type":"file","extensions":["cia","3ds","cci"]}],"check":{"ids":["0004000000166B00"]}}
+    {
+      "id": "jp-donor",
+      "optional": true,
+      "label": "Japanese FINAL base game (optional)",
+      "formats": [{"type":"file","extensions":["cia","3ds","cci"]}],
+      "check": {"ids":["0004000000166B00"]},
+      "help": "For Japanese voices, movies or game text, pick your decrypted Japanese base CIA, 3DS or CCI here. The PC interface needs no extra files."
+    },
+    {
+      "id": "mod",
+      "role": "other",
+      "optional": true,
+      "label": "Install a Dagda mod ZIP (optional)",
+      "help": "One package per ZIP. Choose another to add more. Switch packages on or off in the Mods menu. Only install mods you trust.",
+      "formats": [{"type":"file","extensions":["zip"]}]
+    }
   ],
-  "start": {"program":["dagda.exe","dagda","Dagda-x86_64.AppImage","Dagda.app"],"args":["--game","{input:game}","--jp-donor={input:jp-donor}"]},
+  "start": {
+    "program": ["dagda.exe","dagda","Dagda-x86_64.AppImage","Dagda.app"],
+    "args": ["--game","{input:game}","--jp-donor={input:jp-donor}"]
+  },
   "saves": ["{data}/user"],
   "folders": {
     "saves": [{"path":"{data}/user"}],
     "backups": [{"path":"{data}/backups"}],
-    "settings": [{"path":"{data}"}]
+    "settings": [{"path":"{data}"}],
+    "mods": [{"path":"{data}/mods"}],
+    "textures": [{"path":"{data}/mods/000400000019A200/textures"}]
   },
   "config": [
     {
-      "id":"main","format":"toml","file":[{"path":"{data}/settings.toml"}],
-      "new":{"filter":"\"off\"","filter_gain":"10","filter_scene":"true","filter_actors":"true","filter_ui":"false","resolution":"2","interpolation":"true","fullscreen":"false","aspect":"\"16:9\"","volume":"100","mute":"false"}
+      "id": "main",
+      "format": "toml",
+      "file": [{"path":"{data}/settings.toml"}],
+      "new": {
+        "filter": "\"off\"",
+        "filter_gain": "10",
+        "filter_scene": "true",
+        "filter_actors": "true",
+        "filter_ui": "false",
+        "resolution": "2",
+        "interpolation": "true",
+        "fullscreen": "false",
+        "aspect": "\"16:9\"",
+        "volume": "100",
+        "mute": "false",
+        "follow_launcher": "true",
+        "voice_locale": "\"en\"",
+        "text_locale": "\"en\"",
+        "ui_locale": "\"en\"",
+        "movie_policy": "\"auto\"",
+        "sharpness": "0"
+      }
     }
   ],
   "settings": [
-    {"id":"screen","label":"Window mode","choices":[
-      {"label":"Windowed","set":{"fullscreen":"false"}},
-      {"label":"Fullscreen","set":{"fullscreen":"true"}}
-    ],"defaults":{"fullscreen":"false"}},
-    {"id":"resolution","label":"Internal resolution","choices":[
-      {"label":"1x","set":{"resolution":"1"}},
-      {"label":"2x","set":{"resolution":"2"}},
-      {"label":"3x","set":{"resolution":"3"}},
-      {"label":"4x","set":{"resolution":"4"}}
-    ],"defaults":{"resolution":"2"}},
-    {"id":"aspect","label":"Aspect ratio","choices":[
-      {"label":"5:3","set":{"aspect":"\"5:3\""}},
-      {"label":"16:9","set":{"aspect":"\"16:9\""}},
-      {"label":"21:9","set":{"aspect":"\"21:9\""}},
-      {"label":"16:10","set":{"aspect":"\"16:10\""}}
-    ],"defaults":{"aspect":"\"16:9\""}},
-    {"id":"interpolation","label":"Frame interpolation","choices":[
-      {"label":"On","set":{"interpolation":"true"}},
-      {"label":"Off","set":{"interpolation":"false"}}
-    ],"defaults":{"interpolation":"true"}},
-    {"id":"filter","label":"Display preset","choices":[{"label":"Native HD","set":{"filter":"\"off\"","filter_gain":"10","filter_scene":"true","filter_actors":"true","filter_ui":"false"}},{"label":"Handheld LCD","set":{"filter":"\"lcd\"","filter_gain":"11","filter_scene":"true","filter_actors":"true","filter_ui":"false"}},{"label":"Retro CRT","set":{"filter":"\"crt\"","filter_gain":"11","filter_scene":"true","filter_actors":"true","filter_ui":"false"}}],"defaults":{"filter":"\"off\"","filter_gain":"10","filter_scene":"true","filter_actors":"true","filter_ui":"false"}},
-    {"id":"volume","label":"Master volume","slider":{"key":"volume","min":0,"max":100,"step":5},"defaults":{"volume":"100"}}
-  ]
+    {
+      "id": "startup",
+      "label": "Startup",
+      "help": "Applies on each Play. Safe mode keeps your saves, ignores settings and mods, and leaves your choices unchanged.",
+      "in": "args",
+      "choices": [
+        {"label":"Play","args":[]},
+        {"label":"Manage mods","args":["--manage-mods"]},
+        {"label":"Safe mode","args":["--safe-mode"]}
+      ],
+      "group": "Launch"
+    },
+    {
+      "id": "ui_locale",
+      "label": "PC interface",
+      "choices": [
+        {"label":"English","set":{"ui_locale":"\"en\""}},
+        {"label":"日本語","set":{"ui_locale":"\"ja\""}},
+        {"label":"简体中文","set":{"ui_locale":"\"zh-Hans\""}}
+      ],
+      "defaults": {"ui_locale":"\"en\""},
+      "help": "Affects Dagda menus and prompts.",
+      "group": "Languages"
+    },
+    {
+      "id": "text_locale",
+      "label": "Game text",
+      "choices": [
+        {"label":"English","set":{"text_locale":"\"en\""}},
+        {"label":"日本語","set":{"text_locale":"\"ja\""}},
+        {"label":"简体中文 (mod)","set":{"text_locale":"\"zh-Hans\""}},
+        {"label":"한국어 (mod)","set":{"text_locale":"\"ko\""}},
+        {"label":"Français (mod)","set":{"text_locale":"\"fr\""}},
+        {"label":"Deutsch (mod)","set":{"text_locale":"\"de\""}},
+        {"label":"Español (mod)","set":{"text_locale":"\"es\""}},
+        {"label":"Italiano (mod)","set":{"text_locale":"\"it\""}}
+      ],
+      "defaults": {"text_locale":"\"en\""},
+      "help": "Japanese requires FINAL in setup. Other translations require a matching language mod.",
+      "group": "Languages"
+    },
+    {
+      "id": "voice_locale",
+      "label": "Voices",
+      "choices": [{"label":"English","set":{"voice_locale":"\"en\""}},{"label":"日本語","set":{"voice_locale":"\"ja\""}}],
+      "defaults": {"voice_locale":"\"en\""},
+      "help": "Japanese requires FINAL in setup.",
+      "group": "Languages"
+    },
+    {
+      "id": "movie_policy",
+      "label": "Cutscenes",
+      "choices": [
+        {"label":"Follow voices","set":{"movie_policy":"\"auto\""}},
+        {"label":"English","set":{"movie_policy":"\"en\""}},
+        {"label":"日本語","set":{"movie_policy":"\"ja\""}}
+      ],
+      "defaults": {"movie_policy":"\"auto\""},
+      "help": "Japanese requires FINAL in setup.",
+      "group": "Languages"
+    },
+    {
+      "id": "screen",
+      "label": "Window mode",
+      "choices": [
+        {"label":"Windowed","set":{"fullscreen":"false","follow_launcher":"false"}},
+        {"label":"Fullscreen","set":{"fullscreen":"true","follow_launcher":"false"}},
+        {"label":"Follow Launcher","set":{"fullscreen":"false","follow_launcher":"true"}}
+      ],
+      "defaults": {"fullscreen":"false","follow_launcher":"true"},
+      "help": "Follow Launcher starts full screen in Big Picture and windowed on the desktop. L3 opens settings and Quit Game.",
+      "group": "Display"
+    },
+    {
+      "id": "resolution",
+      "label": "Internal resolution",
+      "choices": [
+        {"label":"1x","set":{"resolution":"1"}},
+        {"label":"2x","set":{"resolution":"2"}},
+        {"label":"3x","set":{"resolution":"3"}},
+        {"label":"4x","set":{"resolution":"4"}}
+      ],
+      "defaults": {"resolution":"2"},
+      "group": "Display"
+    },
+    {
+      "id": "aspect",
+      "label": "Aspect ratio",
+      "choices": [
+        {"label":"5:3","set":{"aspect":"\"5:3\""}},
+        {"label":"16:9","set":{"aspect":"\"16:9\""}},
+        {"label":"21:9","set":{"aspect":"\"21:9\""}},
+        {"label":"16:10","set":{"aspect":"\"16:10\""}}
+      ],
+      "defaults": {"aspect":"\"16:9\""},
+      "group": "Display"
+    },
+    {
+      "id": "interpolation",
+      "label": "Frame interpolation",
+      "choices": [{"label":"On","set":{"interpolation":"true"}},{"label":"Off","set":{"interpolation":"false"}}],
+      "defaults": {"interpolation":"true"},
+      "help": "Smooths presentation without speeding up game logic.",
+      "group": "Display"
+    },
+    {
+      "id": "filter",
+      "label": "Display style",
+      "choices": [
+        {"label":"Native HD","set":{"filter":"\"off\""}},
+        {"label":"Handheld LCD","set":{"filter":"\"lcd\""}},
+        {"label":"Retro CRT","set":{"filter":"\"crt\""}}
+      ],
+      "defaults": {"filter":"\"off\""},
+      "help": "Uses Vulkan. Adjust the layers, brightness and sharpness in advanced settings.",
+      "group": "Display"
+    },
+    {
+      "id": "volume",
+      "label": "Master volume",
+      "slider": {"key":"volume","min":0,"max":100,"step":5},
+      "defaults": {"volume":"100"},
+      "group": "Sound"
+    },
+    {
+      "id": "mute",
+      "label": "Mute",
+      "choices": [{"label":"Off","set":{"mute":"false"}},{"label":"On","set":{"mute":"true"}}],
+      "defaults": {"mute":"false"},
+      "group": "Sound"
+    },
+    {
+      "id": "filter_scene",
+      "label": "Apply to scenery",
+      "choices": [{"label":"Off","set":{"filter_scene":"false"}},{"label":"On","set":{"filter_scene":"true"}}],
+      "defaults": {"filter_scene":"true"},
+      "group": "Advanced display"
+    },
+    {
+      "id": "filter_actors",
+      "label": "Apply to characters",
+      "choices": [{"label":"Off","set":{"filter_actors":"false"}},{"label":"On","set":{"filter_actors":"true"}}],
+      "defaults": {"filter_actors":"true"},
+      "group": "Advanced display"
+    },
+    {
+      "id": "filter_ui",
+      "label": "Apply to UI and text",
+      "choices": [{"label":"Off","set":{"filter_ui":"false"}},{"label":"On","set":{"filter_ui":"true"}}],
+      "defaults": {"filter_ui":"false"},
+      "group": "Advanced display"
+    },
+    {
+      "id": "filter_gain",
+      "label": "Brightness",
+      "choices": [
+        {"label":"1.0×","set":{"filter_gain":"10"}},
+        {"label":"1.1×","set":{"filter_gain":"11"}},
+        {"label":"1.2×","set":{"filter_gain":"12"}},
+        {"label":"1.3×","set":{"filter_gain":"13"}}
+      ],
+      "defaults": {"filter_gain":"10"},
+      "group": "Advanced display"
+    },
+    {
+      "id": "sharpness",
+      "label": "Sharpness",
+      "slider": {"key":"sharpness","min":0,"max":100,"step":5},
+      "defaults": {"sharpness":"0"},
+      "group": "Advanced display"
+    }
+  ],
+  "prepare": {
+    "program": ["dagda.exe","dagda","Dagda-x86_64.AppImage","Dagda.app"],
+    "args": ["--prepare","--game={input:game}","--jp-donor={input:jp-donor}","--install-mod={input:mod}"],
+    "label": "Checking game revisions and installing selected mods",
+    "done": ["{data}/setup.json"],
+    "options": [
+      {
+        "id": "wardrobe",
+        "label": "Install Wardrobe",
+        "note": "Swaps a player outfit using your game files. Manage in F1 or L3 after installation.",
+        "default": false,
+        "args": ["--add-example=wardrobe"]
+      },
+      {
+        "id": "payout",
+        "label": "Install Payout",
+        "note": "Adds 100 Macca to the battle reward. Manage in F1 or L3 after installation.",
+        "default": false,
+        "args": ["--add-example=payout"]
+      },
+      {
+        "id": "training",
+        "label": "Install Training",
+        "note": "Adds 250 battle XP and reduces skill costs by 2. Manage in F1 or L3 after installation.",
+        "default": false,
+        "args": ["--add-example=training"]
+      }
+    ]
+  },
+  "actions": [
+    {"id":"mods","label":"Open Mods Folder","open":"mods"},
+    {"id":"textures","label":"Open Texture Packs Folder","open":"textures"},
+    {"id":"saves","label":"Open Saves Folder","open":"saves"},
+    {"id":"settings","label":"Open Configuration Folder","open":"settings"},
+    {"id":"backups","label":"Open Backups Folder","open":"backups"}
+  ],
+  "groups": [{"id":"Advanced display","advanced":true}],
+  "looks": {
+    "allowed": false,
+    "reason": "Dagda includes layer-aware LCD, CRT, brightness and sharpening controls under Display and Advanced display."
+  }
 }
