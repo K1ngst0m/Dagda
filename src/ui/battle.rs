@@ -345,7 +345,7 @@ impl Ui {
             return;
         }
         let open = b.mode == 8;
-        let active = if open { 0 } else { b.row };
+        let active = if open { b.command_row } else { b.row };
         let edge = w - 10;
         self.art(
             "panel",
@@ -378,6 +378,7 @@ impl Ui {
                 Command::Flee => ("war", [153, 49, 22, 22]),
                 Command::Fusion => ("war", [153, 72, 23, 23]),
                 Command::Next => ("war", [128, 72, 23, 23]),
+                Command::Flynn => ("war", [128, 96, 23, 23]),
             };
             let sz = edge * 2 / 3;
             let dst = [left + (edge - sz) / 2, top + (edge - sz) / 2 - 1, sz, sz];
@@ -724,7 +725,7 @@ impl Ui {
         if b.mode == 8 || b.mode == 1 {
             if b.mode == 8 {
                 let count = b.commands.len() as i32;
-                // Keep the seventh tile and its panel rim in the viewport.
+                // Keep the last tile and its panel rim in the viewport.
                 let left = (1050 - count * 34).min(1254 - count * 68);
                 self.commands(b, left, 519, 68, None);
                 self.ability_picker(b, hover, (x, t, w, h));

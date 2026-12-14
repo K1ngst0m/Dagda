@@ -326,6 +326,7 @@ pub enum Command {
     Flee,
     Fusion,
     Next,
+    Flynn,
 }
 
 impl Command {
@@ -339,16 +340,21 @@ impl Command {
             Self::Flee => i18n::FLEE,
             Self::Fusion => i18n::FUSION,
             Self::Next => i18n::NEXT,
+            Self::Flynn => i18n::FLYNN,
         }
     }
 
     // A demon can lose Swap when the hunter falls. The controller
     // retains the same compact strip while the skill list is open.
-    fn strip(actor: usize, count: u32) -> &'static [Self] {
+    fn strip(actor: usize, count: u32, fusion: bool) -> &'static [Self] {
         use Command::*;
         match (actor, count) {
             (0, 6) => &[Skill, Item, Talk, Swap, Flee, Next],
+            // Both Fusion Lite and Flynn independently add a tile.
+            // Flynn follows Next, whereas Fusion goes before it.
+            (0, 7) if !fusion => &[Skill, Item, Talk, Swap, Flee, Next, Flynn],
             (0, 7) => &[Skill, Item, Talk, Swap, Flee, Fusion, Next],
+            (0, 8) => &[Skill, Item, Talk, Swap, Flee, Fusion, Next, Flynn],
             (1..=3, 4) => &[Skill, Swap, Flee, Next],
             (1..=3, 3) => &[Skill, Flee, Next],
             _ => &[],
@@ -360,6 +366,8 @@ impl Command {
 pub struct Battle {
     #[serde(skip)]
     pub commands: &'static [Command],
+    #[serde(skip)]
+    pub command_row: u8,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub holding: Option<crate::inventory::Entry>,
     pub mode: u8,
@@ -514,6 +522,15 @@ fn skill_cursor(grid: &[u8]) -> (u32, u32) {
         word(grid, 0x20).saturating_add(word(grid, 0x24)),
     )
 }
+// Flynn has a separate one-row cursor. The ordinary ability grid stays
+// populated, even when the player is looking at the joint attack.
+fn joint_skill(grid: &[u8], command: Option<Command>) -> Option<u16> {
+    if command != Some(Command::Flynn) || skill_cursor(&grid[0x28..]) != (1, 0) {
+        return None;
+    }
+    let id = half(grid, 0x64);
+    (1..401).contains(&id).then_some(id)
+}
 fn command_skills(slots: &[u8; 16], count: u32, hero: bool) -> Option<(bool, Vec<u16>)> {
     let ids: Vec<_> = (0..8)
         .map(|i| half(slots, 2 * i))
@@ -651,8 +668,15 @@ impl Battle {
             return Some(b);
         }
         let list = &cmd[0xbc + actor * 100..];
+        let count = word(list, 0x38);
+        let command_row = word(list, 0x48);
+        let fusion =
+            actor == 0 && count == 7 && crate::menu::bit(m, root.checked_add(0x2d68)?, 131);
+        let commands = Command::strip(actor, count, fusion);
+        let command = commands.get(command_row as usize).copied();
         if matches!(mode, 1 | 8) {
-            b.commands = Command::strip(actor, word(list, 0x38));
+            b.commands = commands;
+            b.command_row = command_row as u8;
         }
         let grid = &cmd[0x24c..];
         let (skill_count, selected) = skill_cursor(grid);
@@ -679,9 +703,15 @@ impl Battle {
             rows.extend(ids.iter().map(|&id| skill_name(m, id)));
             Some((rows, ids, gun))
         };
+        let joint = || {
+            // The joint grid begins at command + 0x3db4. The skill
+            // immediately following it belongs to the current route.
+            let grid = words::<0x68>(m, ptr.checked_add(0x3db4)?)?;
+            joint_skill(&grid, command)
+        };
         match mode {
             1 => {
-                b.row = word(list, 0x48) as u8;
+                b.row = b.command_row;
                 b.rows = b
                     .commands
                     .iter()
@@ -693,6 +723,14 @@ impl Battle {
                 if let Some(picker) = crate::inventory::sort_menu(m) {
                     b.row = picker.row;
                     b.rows = picker.entries.into_iter().map(|e| e.name).collect();
+                }
+            }
+            8 if command == Some(Command::Flynn) => {
+                if let Some(id) = joint() {
+                    b.rows.push(skill_name(m, id));
+                    b.icons.push(crate::inventory::skill_icon(m, id));
+                    b.cost = crate::inventory::skill_cost(m, -1, id)?.max(0) as u32;
+                    b.costs.push(b.cost);
                 }
             }
             8 => {
@@ -808,7 +846,13 @@ impl Battle {
         }
         // Group and self confirmations have no cursor. It retains the
         // selected command and pending cost just like an enemy target.
-        if matches!(mode, 19 | 35 | 36) && word(list, 0x48) == 0 {
+        if matches!(mode, 19 | 35 | 36) && command == Some(Command::Flynn) {
+            if let Some(id) = joint() {
+                b.skill = Some(skill_name(m, id));
+                b.skill_icon = crate::inventory::skill_icon(m, id);
+                b.cost = pending_cost().unwrap_or(0);
+            }
+        } else if matches!(mode, 19 | 35 | 36) && command_row == 0 {
             if let (Some(user), Some((rows, ids, gun))) = (slots[actor], skills()) {
                 b.skill = rows.get(selected as usize).cloned();
                 b.skill_icon = match selected {
@@ -1066,16 +1110,38 @@ mod tests {
         assert_eq!(b.party_focus(), None);
     }
     #[test]
+    fn flynn_follows_next_with_or_without_fusion_lite() {
+        use super::Command::{self, *};
+        assert_eq!(
+            Command::strip(0, 7, false),
+            [Skill, Item, Talk, Swap, Flee, Next, Flynn]
+        );
+        assert_eq!(
+            Command::strip(0, 8, true),
+            [Skill, Item, Talk, Swap, Flee, Fusion, Next, Flynn]
+        );
+        let mut joint = [0; 0x68];
+        joint[0x44] = 1;
+        joint[0x64..0x66].copy_from_slice(&364u16.to_le_bytes());
+        assert_eq!(super::joint_skill(&joint, Some(Flynn)), Some(364));
+        assert_eq!(super::joint_skill(&joint, Some(Skill)), None);
+        joint[0x44] = 0;
+        assert_eq!(super::joint_skill(&joint, Some(Flynn)), None);
+    }
+    #[test]
     fn demon_strip_can_drop_swap_without_changing_the_last_two_commands() {
         use super::Command::{self, *};
-        assert_eq!(Command::strip(3, 3), [Skill, Flee, Next]);
-        assert_eq!(Command::strip(3, 4), [Skill, Swap, Flee, Next]);
-        assert_eq!(Command::strip(0, 6), [Skill, Item, Talk, Swap, Flee, Next]);
+        assert_eq!(Command::strip(3, 3, true), [Skill, Flee, Next]);
+        assert_eq!(Command::strip(3, 4, true), [Skill, Swap, Flee, Next]);
         assert_eq!(
-            Command::strip(0, 7),
+            Command::strip(0, 6, true),
+            [Skill, Item, Talk, Swap, Flee, Next]
+        );
+        assert_eq!(
+            Command::strip(0, 7, true),
             [Skill, Item, Talk, Swap, Flee, Fusion, Next]
         );
-        assert!(Command::strip(4, 3).is_empty());
+        assert!(Command::strip(4, 3, true).is_empty());
     }
 
     #[test]

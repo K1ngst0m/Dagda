@@ -189,7 +189,9 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
             (855, 495 - 49 * i32::from(view.count.min(6)), 366, 49)
         } else if view.mode == 1 {
             let w = 92;
-            (640 - w * i32::from(view.count) / 2, 445, w, 101)
+            // Leave the partner's HP and Assist card clear of the panel rim.
+            let left = (640 - w * i32::from(view.count) / 2).max(350);
+            (left, 445, w, 101)
         } else if view.mode == 6 {
             // Keep the enemy portrait and the stat table visible above
             // the selector. The description ends above the tab buttons.
@@ -1717,7 +1719,7 @@ mod tests {
     }
     #[test]
     fn horizontal_command_rail_has_no_hidden_rows() {
-        for count in [3, 4, 6, 7] {
+        for count in [3, 4, 6, 7, 8] {
             let view = View {
                 page: Page::Battle,
                 mode: 1,
@@ -1727,6 +1729,11 @@ mod tests {
                 ..Default::default()
             };
             let (x, y, w, h) = geometry(view);
+            assert!(x - 26 >= 23 + 286 && x + w * i32::from(count) + 26 <= 1280);
+            assert!(!matches!(
+                hit_test(view, (294., 468.)),
+                Some(Intent::Row(_))
+            ));
             for i in 0..i32::from(count) {
                 assert!(
                     matches!(hit_test(view,((x+w*i+8)as f32,(y+8)as f32)),Some(Intent::Row(n))if i==n as i32)

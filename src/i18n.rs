@@ -256,6 +256,7 @@ catalog! {
     FUNDRAISE => "Fundraise", "ファンド", "筹款";
     MACCA => "Macca", "マッカ", "魔币";
     FUSE => "Fuse", "合体", "合体";
+    FLYNN => "Flynn", "フリン", "弗林";
     FUSION => "Fusion", "合体", "合体";
     FUSION_ERROR => "Fusion Error", "合体事故", "合体事故";
     FUSION_SEARCH => "Fusion search", "検索合体", "搜索合体";
