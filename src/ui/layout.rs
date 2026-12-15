@@ -26,6 +26,7 @@ impl Fit {
         let anchor = match view.page {
             Page::Battle if view.skill_grid() || view.battle_bar() => (0.5, 1.),
             Page::Battle if view.target_strip => (0.5, 0.),
+            _ if view.swap_sheet && view.page == Page::List => (0., 0.5),
             _ if view.swap_sheet => (0., 1.),
             Page::Battle if matches!(view.mode, 8 | 18 | 19) => (0., 0.),
             Page::Battle
@@ -97,10 +98,15 @@ impl Fit {
             }
             l.split = self.split;
         } else if self.swap_sheet {
-            // Projected stat icons are measured up from the bottom of the game
-            // rectangle. On a 16:10 panel that is 40px below the UI safe area.
-            let height = (h as f32).min(w as f32 / aspect);
-            l.top = (h as f32 + height) * 0.5 - H as f32 * l.scale;
+            let gh = (h as f32).min(w as f32 / aspect);
+            let gw = gh * aspect;
+            let (x, y) = crate::controls::party_origin(gw, gh, l.scale);
+            l.left = (w as f32 - gw) * 0.5 + x;
+            l.top = if self.anchor.1 == 1. {
+                (h as f32 - gh) * 0.5 + y
+            } else {
+                (h as f32 - H as f32 * l.scale) * 0.5
+            };
             l.gap = 0.;
         } else if edges {
             l.gap += dh;
@@ -277,23 +283,32 @@ mod tests {
             for pct in [70, 85, 90, 100] {
                 let fit = Fit::for_view(view, pct);
                 let host = fit.layout(size, aspect, false);
-                let game_h = (size.1 as f32).min(size.0 as f32 / aspect);
-                assert!(
-                    (host.top + 720. * host.scale - (size.1 as f32 + game_h) * 0.5).abs() < 0.001
-                );
+                let gh = (size.1 as f32).min(size.0 as f32 / aspect);
+                let space = (size.0 as f32 - gh * aspect) / 2.;
+                let inset = host.left - space + crate::controls::PARTY_X as f32 * host.scale;
+                assert!(inset >= 0. && inset < gh * 0.15);
+                if pct >= 90 {
+                    let bottom = (size.1 as f32 + gh) * 0.5 - host.top - 690. * host.scale;
+                    assert!(bottom > 0. && bottom < gh * 0.06);
+                }
                 let pixels = fit.layout((size.0 * 2, size.1 * 2), aspect, false);
                 for n in 0..12 {
                     let (x, y) = roster_slot(view, n);
                     let p = host
                         .point(
-                            (pixels.left + (x + 80) as f32 * pixels.scale) / 2.,
+                            (pixels.left + (x + 35) as f32 * pixels.scale) / 2.,
                             (pixels.top + (y + 30) as f32 * pixels.scale) / 2.,
                         )
                         .unwrap();
                     assert!(matches!(hit_test(view,p),Some(Intent::Row(i)) if i as usize==n));
                 }
+                let (u, v) = host
+                    .point(host.left + 80. * host.scale, host.top + 475. * host.scale)
+                    .unwrap();
+                assert!((v - 475.).abs() < 0.001);
+                assert!(matches!(hit_test(view, (u, v)), Some(Intent::Shortcut(_))));
                 assert!(hit_test(view, (900., 330.)).is_none());
-                assert!(matches!(
+                assert!(!matches!(
                     hit_test(view, (1120., 695.)),
                     Some(Intent::Confirm)
                 ));

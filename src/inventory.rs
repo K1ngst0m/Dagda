@@ -372,7 +372,7 @@ pub fn list(m: &Memory, camp: &crate::menu::Camp) -> Option<List> {
         }
         return Some(list);
     }
-    if camp.group == 4 && matches!(camp.state, 23 | 27 | 76) {
+    if camp.party_sheet() {
         return crate::status::party(m);
     }
     if camp.group == 8 && matches!(camp.state, 6 | 8) && camp.selected_unit < 3 {

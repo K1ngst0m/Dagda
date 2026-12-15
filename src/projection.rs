@@ -79,6 +79,9 @@ std::thread_local! {
     static RESULT_SCALE: std::cell::Cell<f32> = const { std::cell::Cell::new(1.) };
     static TURN_SHEET: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
     static FACE_SLOTS: std::cell::Cell<[Option<[u8;2]>;4]> = const { std::cell::Cell::new([None;4]) };
+    static PARTY_MARKS: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+    static BUST: std::cell::Cell<Option<[f32; 4]>> = const { std::cell::Cell::new(None) };
+    static DETAIL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static SWAP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static INTERFACE: std::cell::Cell<f32> = const { std::cell::Cell::new(1.) };
     static BOOK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -100,6 +103,56 @@ pub fn cathedral_dialogue(active: bool) {
 }
 pub fn swap_sheet(active: bool) {
     SWAP.set(active);
+    if !active {
+        DETAIL.set(false);
+        BUST.set(None);
+    }
+}
+
+// Some busts extend to the last texel. A freestanding crop would leave a
+// straight cut across the body when the grid below the portrait disappears.
+pub fn party_bust(bounds: Option<[f32; 4]>) {
+    BUST.set(bounds);
+}
+
+// Detail tabs replace the selector with a wider skill or biography list.
+pub fn party_detail(detail: bool) {
+    DETAIL.set(detail);
+}
+
+// Guest speech icons follow the visible grid (including sort order), not
+// saved demon IDs. No new drawing is different from a grid without marks.
+pub fn take_party_marks() -> Option<u32> {
+    PARTY_MARKS.take()
+}
+
+fn party_mark(vertices: &[[zakuro_gpu::shader::Vec4; 16]]) {
+    let [x, y, z, _] = vertices[0][0];
+    let [r, b, _, _] = vertices[3][0];
+    if z == 105. / 256. && x == 0. && y == 1. && r == 8. {
+        PARTY_MARKS.set(Some(PARTY_MARKS.get().unwrap_or_default()));
+    }
+    if z != 55. / 256.
+        || r - x != 24.
+        || b - y != 16.
+        || vertices[0][2][..2] != [0.5, 0.375]
+        || vertices[3][2][..2] != [0.59375, 0.5]
+    {
+        return;
+    }
+    let (left, step, row) = match y as i32 {
+        32 => (-1., 79., 0),
+        85 => (-1., 79., 1),
+        126 => (-1., 79., 2),
+        1 => (2., 79., 0),
+        y @ 25..=125 if (y - 25) % 20 == 0 => (15., 76., 1 + (y - 25) / 20),
+        _ => return,
+    };
+    if let Some(col) = (0..4).find(|&col| x == left + col as f32 * step) {
+        PARTY_MARKS.set(Some(
+            PARTY_MARKS.get().unwrap_or_default() | 1 << (row * 4 + col),
+        ));
+    }
 }
 
 pub fn interface_size(percent: u8) {
@@ -275,15 +328,56 @@ fn swap_quad(
     }
     let base = inverse.min(BASE / WIDE) / inverse;
     let ui = base * INTERFACE.get();
-    // Use the same physical dimensions as the overlay. Its party block ends
-    // at x=670. The other side of the picture runs up to the viewport edge.
-    let left = 200. - 640. / 3. * base * inverse;
-    let zoom = ((400. - left - 674. / 3. * ui * inverse) / (281. * inverse)).min(0.772);
-    // Keep the upper overdraw (horns and hair). Last texels of the original
-    // sheet can belong to the next tile when the guest uses linear filtering.
-    let crop = -13.0..238.5;
-    let cap = (240. - (crop.end - crop.start) * zoom) * 0.5;
+    let x0 = crate::controls::PARTY_X as f32;
+    let (inset, grid_top) = crate::controls::party_origin(400. / inverse, 240., ui / 3.);
+    let left = inset * inverse;
+    let head = 17. * ui;
+    let detail = DETAIL.get();
+
+    // A single 256px portrait may be offset down by the guest. Its bottom
+    // is still part of the texture. Multi-piece poses use a shared origin.
+    let single = r - l == 256. && b - t == 256.;
+    let crop = if single {
+        t + 0.5..b - 0.5
+    } else {
+        -13.0..238.5
+    };
+    // The same transform must cover the wing extensions, not just the
+    // central texture. The original art can be cut off at the bottom rail.
+    let span = if single { 256. } else { 287. };
     if art {
+        let occupied = if detail {
+            842.
+        } else {
+            x0 + crate::controls::PICKER_WIDTH as f32
+        };
+        let space = left + (occupied + 24.) * ui * inverse / 3.;
+        let width = (400. - left - space) / inverse;
+        // The stage stays full size at reduced UI scales. The portrait can
+        // use transparent margins, but its visible pixels stay off the text.
+        let (l, r, top_margin, height, cropped) = match BUST.get() {
+            Some([x, y, right, bottom]) if single => (x, right, y, bottom - y, bottom >= 254.),
+            other => (
+                0.,
+                span,
+                0.,
+                crop.end - crop.start,
+                other.is_some_and(|b| b[3] >= 254.),
+            ),
+        };
+        let zoom = ((width - 10.) / (r - l).max(1.))
+            .min((235. - head) / height.max(1.))
+            .min(1.14);
+        let cap = if cropped {
+            241. - height * zoom
+        } else {
+            (240. + head - height * zoom) * 0.5
+        } - top_margin * zoom;
+        // Share spare space between columns, with a slight bias toward
+        // the stats for slender poses. Never shift a full-width sprite.
+        let slack = (width - (r - l) * zoom - 10.).max(0.);
+        let center = width * 0.5 - slack * 0.13;
+        let edge = space + (center + (span - (l + r) * 0.5) * zoom) * inverse;
         let top = vertices[0][2][1];
         let bottom = vertices[3][2][1];
         let height = vertices[3][0][1] - vertices[0][0][1];
@@ -295,8 +389,72 @@ fn swap_quad(
         for v in vertices {
             let y = v[0][1].clamp(crop.start, crop.end);
             v[2][1] += (y - v[0][1]) * slope;
-            v[0][0] = 400. + (v[0][0] - 399.) * inverse * zoom;
+            v[0][0] = edge + (v[0][0] - if single { 402. } else { 407. }) * inverse * zoom;
             v[0][1] = cap + (y - crop.start) * zoom;
+        }
+        return true;
+    }
+    // The game uses different margins for its Lv / Next, HP / MP,
+    // resistance and parameter strips. Align their visible spans to the
+    // picker, preserving the shared coordinates of gauges and numbers.
+    let (origin, span) = if detail || status {
+        (0., 190.)
+    } else if t < 60. {
+        (0., 181.)
+    } else if t < 80. {
+        (4., 186.)
+    } else if t < 112. {
+        (8., 154.)
+    } else if t < 198. {
+        (0., 180.)
+    } else {
+        (0., 190.)
+    };
+    // The moving highlight on a capped stat is normally clipped by a
+    // guest scissor. Keep it inside its track after moving either tab.
+    let glint = z == 35.
+        && tex == 0x0100_0100
+        && (117. ..=181.).contains(&t)
+        && r - l == 46.
+        && b - t == 5.;
+    let (start, end) = if glint {
+        (68., 168.)
+    } else {
+        (origin, r.max(origin))
+    };
+    // Trim both the quad and the UV while a plate slides in from the left.
+    if stats && (l < start || r > end) && r > l {
+        let mut u = [0.; 2];
+        for v in vertices.iter() {
+            u[usize::from(v[0][0] == r)] = v[2][0];
+        }
+        for v in vertices.iter_mut() {
+            let x = v[0][0].clamp(start, end);
+            v[2][0] += (x - v[0][0]) * (u[1] - u[0]) / (r - l);
+            v[0][0] = x;
+        }
+    }
+    if (stats || status) && !detail {
+        let end = grid_top + (crate::controls::PICKER_HELP - 7) as f32 * ui / 3.;
+        let start = head + 5. + (240. - 720. * ui / 3. - grid_top);
+        let sx = crate::controls::PICKER_WIDTH as f32 / span * ui / 3.;
+        let sy = (end - start) / 181.;
+        for v in vertices {
+            let p = &mut v[0];
+            let (x, y) = if status {
+                (157. + p[0] - 348., p[1])
+            } else {
+                let y = if ((42. ..=43.).contains(&t) && b <= 59.) || (60. ..80.).contains(&t) {
+                    p[1] - 4.
+                } else if (80. ..112.).contains(&t) {
+                    112. + (p[1] - 112.) * 1.125
+                } else {
+                    p[1]
+                };
+                ((p[0] - origin).max(0.), y)
+            };
+            p[0] = left + (x0 * ui / 3. + x * sx) * inverse;
+            p[1] = start + (y - 38.) * sy;
         }
         return true;
     }
@@ -305,9 +463,9 @@ fn swap_quad(
         if rail && l <= 0. && r >= 400. {
             p[0] = if p[0] < 200. { 0. } else { 400. };
             p[1] = if t >= 219. {
-                240. - cap + (p[1] - 219.) * cap / 12.
+                240.
             } else {
-                (p[1] - 11.) * cap / 22.
+                (p[1] - 11.) * head / 24.
             };
         } else if rail {
             let x = if l < 100. {
@@ -317,23 +475,28 @@ fn swap_quad(
             } else {
                 p[0]
             };
-            p[0] = 400. + (x - 400.) * inverse * ui;
-            p[1] = cap * 0.47 + (p[1] - 226.) * ui;
+            p[0] = 400. - left + (x - 400.) * 0.86 * inverse * ui;
+            p[1] = head * 0.47 + (p[1] - 226.) * ui * 0.86;
         } else if title {
-            p[0] = left + (p[0] + 1.) * inverse * ui;
-            p[1] = cap * 0.47 + (p[1] - 21.5) * ui;
+            p[0] = left + (x0 / 3. + (p[0] - 22.) * 0.84) * inverse * ui;
+            p[1] = head * 0.47 + (p[1] - 21.5) * ui * 0.84;
         } else {
             let (x, y) = if status {
-                (247. + (p[0] - 348.) * 2.2, 254. + (p[1] - 210.) * 2.2)
+                (455. + (p[0] - 348.) * 2.2, 256. + (p[1] - 210.) * 2.2)
             } else if (112.0..192.0).contains(&t) {
-                (355. + p[0].max(0.) * 1.72, 97. + (p[1] - 112.) * 1.92)
+                (x0 + 424. + p[0].max(0.) * 2.20, 61. + (p[1] - 112.) * 2.20)
             } else if t >= 192. {
-                (21. + p[0] * 1.72, 232. + (p[1] - 192.) * 1.72)
+                (x0 + p[0].max(0.) * 2.14, 223. + (p[1] - 192.) * 2.05)
             } else {
-                (21. + p[0] * 1.72, 99. + (p[1] - 38.) * 1.72)
+                let next = if (42. ..=43.).contains(&t) && b <= 59. {
+                    4.
+                } else {
+                    0.
+                };
+                (x0 + p[0].max(0.) * 2.14, 61. + (p[1] - 38. - next) * 2.14)
             };
             p[0] = left + x * inverse * ui / 3.;
-            p[1] = 240. + (y - 720.) * ui / 3.;
+            p[1] = 120. + (y - 360.) * ui / 3.;
         }
     }
     true
@@ -439,6 +602,9 @@ pub fn overlay(
         return;
     }
     let dimensions = regs[REG_TEXTURE0_DIMENSIONS];
+    if dimensions == 0x0100_0080 && SWAP.get() && vs.float_uniforms[1] == [-0.00625, 0., 0., 1.] {
+        party_mark(vertices);
+    }
     if matches!(dimensions, 0x0100_0100 | 0x0080_0080) && regs[REG_TEXTURE_CONFIG] & 1 != 0 {
         let m = &vs.float_uniforms[..];
         if m[1] == [-0.00625, 0., 0., 1.] {
@@ -712,6 +878,32 @@ mod planes {
         interface_size(100);
     }
     #[test]
+    fn party_marks_follow_both_grids_and_expire_on_an_unmarked_draw() {
+        let mark = |x: f32, y: f32| {
+            let mut q = [[[0.; 4]; 16]; 4];
+            q[0][0] = [x, y, 55. / 256., 1.];
+            q[3][0] = [x + 24., y + 16., 55. / 256., 1.];
+            q[0][2] = [0.5, 0.375, 0., 0.];
+            q[3][2] = [0.59375, 0.5, 0., 0.];
+            party_mark(&q);
+        };
+        mark(78., 32.);
+        mark(157., 85.);
+        mark(-1., 126.);
+        mark(93., 126.); // still sliding
+        assert_eq!(take_party_marks(), Some((1 << 1) | (1 << 6) | (1 << 8)));
+        mark(81., 1.);
+        mark(167., 25.);
+        mark(15., 45.);
+        assert_eq!(take_party_marks(), Some((1 << 1) | (1 << 6) | (1 << 8)));
+        assert_eq!(take_party_marks(), None);
+        let mut q = [[[0.; 4]; 16]; 4];
+        q[0][0] = [0., 1., 105. / 256., 1.];
+        q[3][0] = [8., 12., 105. / 256., 1.];
+        party_mark(&q);
+        assert_eq!(take_party_marks(), Some(0));
+    }
+    #[test]
     fn party_portraits_skip_empty_and_moving_slots() {
         let mut q = [[[0.; 4]; 16]; 4];
         for x in [-4., 74., 233.] {
@@ -808,6 +1000,51 @@ mod planes {
         assert_eq!(draw(40., 147.), card);
     }
     #[test]
+    fn party_stat_rows_line_up_with_the_picker_and_clip_the_glint() {
+        use crate::controls::{PARTY_X, PICKER_WIDTH};
+        use crate::game::{Page, View};
+        let view = View {
+            page: Page::Units,
+            swap_sheet: true,
+            ..Default::default()
+        };
+        swap_sheet(true);
+        for aspect in [TALL, BASE, WIDE, ULTRA] {
+            let w = (720. * aspect).round() as u32;
+            for pct in [70, 90, 100] {
+                interface_size(pct);
+                let host =
+                    crate::ui::layout::Fit::for_view(view, pct).layout((w, 720), aspect, false);
+                let draw = |l: f32, t: f32, r: f32, b: f32| {
+                    let mut q = [[[0.; 4]; 16]; 2];
+                    q[0][0] = [l, t, 35. / 256., 1.];
+                    q[1][0] = [r, b, 35. / 256., 1.];
+                    q[1][2][0] = 1.;
+                    assert!(swap_quad(BASE / aspect, 0x0100_0100, &mut q, [l, t, r, b]));
+                    q.map(|p| (p[0][0] * w as f32 / 400., p[2][0]))
+                };
+                for [l, t, r, b] in [
+                    [4., 61., 190., 79.],
+                    [8., 80., 162., 112.],
+                    [-22., 144., 180., 161.],
+                ] {
+                    let [left, right] = draw(l, t, r, b);
+                    assert!((left.0 - host.left - PARTY_X as f32 * host.scale).abs() < 0.01);
+                    assert!((right.0 - left.0 - PICKER_WIDTH as f32 * host.scale).abs() < 0.01);
+                }
+                let track = draw(68., 149., 168., 154.);
+                let enter = draw(38., 149., 84., 154.);
+                let leave = draw(146., 149., 192., 154.);
+                assert_eq!(enter[0].0, track[0].0);
+                assert_eq!(leave[1].0, track[1].0);
+                assert!((enter[0].1 - 30. / 46.).abs() < 0.001);
+                assert!((leave[1].1 - 22. / 46.).abs() < 0.001);
+            }
+        }
+        swap_sheet(false);
+        interface_size(100);
+    }
+    #[test]
     fn swap_keeps_portrait_tiles_together_and_outside_stock() {
         let mut vs = ShaderUnit::default();
         vs.float_uniforms[1] = [-0.005, 0., 0., 1.];
@@ -828,21 +1065,36 @@ mod planes {
                     q.map(|v| v[0])
                 };
                 swap_sheet(true);
-                for dx in [245., 0.] {
-                    draw(-22., 422., 11., 127.);
-                    let body = draw(151. + dx, 377. + dx, -16., 125.);
-                    let wing = draw(377. + dx, 407. + dx, -16., 125.);
-                    assert_eq!(body[3], wing[0]);
-                    let edge = 200. + (674. * f32::from(percent) / 100. - 640.) / 3. * fit;
-                    assert!(wing[3][0] > 400.);
-                    assert!(draw(121. + dx, 151. + dx, 146., 125.)[0][0] > edge);
-                    assert!(body[0][1] > 0.);
-                    let low = draw(151. + dx, 377. + dx, 240., 125.);
-                    assert!((low[0][1] + body[0][1] - 240.).abs() < 0.01);
-                    assert!(low[0][1] - body[0][1] > 150.);
+                for detail in [false, true] {
+                    party_detail(detail);
+                    let scale = fit / inv * f32::from(percent) / 100.;
+                    let occupied = if detail {
+                        842.
+                    } else {
+                        (crate::controls::PARTY_X + crate::controls::PICKER_WIDTH) as f32
+                    };
+                    let inset = crate::controls::party_origin(400. / inv, 240., scale / 3.).0;
+                    let bound = (inset + occupied * scale / 3.) * inv;
+                    for dx in [245., 0.] {
+                        let body = draw(151. + dx, 377. + dx, -16., 125.);
+                        let wing = draw(377. + dx, 407. + dx, -16., 125.);
+                        assert_eq!(body[3], wing[0]);
+                        let l = draw(121. + dx, 151. + dx, 146., 125.)[0][0];
+                        assert!(l > bound);
+                        if dx == 0. {
+                            assert!(wing[3][0] <= 400.);
+                        }
+                        assert!(body[0][1] >= 17. * scale);
+                        let low = draw(151. + dx, 377. + dx, 240., 125.);
+                        assert!(low[0][1] <= 240.);
+                        // Removing the selector must not leave the portrait thumbnail-sized.
+                        if !detail {
+                            assert!(low[0][1] - body[0][1] > 180.);
+                        }
+                    }
                 }
                 let badge = draw(348., 380., 210., 45.);
-                assert!(badge[3][0] < 200. - 100. * fit);
+                assert!(badge[3][0] < 200.);
                 swap_sheet(false);
                 assert!(draw(348., 380., 210., 45.)[0][0] > 200.);
             }

@@ -91,11 +91,64 @@ fn decode(d: &[u8]) -> Option<Pixmap> {
     }
     Some(out)
 }
+// The party menu uses the same bust sheets as battle, including stock units
+// that have never appeared on the field. TTD groups point into variable-length
+// runs of sprite records. The first tile gives the portrait's focal rectangle.
+fn roster_faces(d: &[u8]) -> Option<HashMap<u16, [u8; 2]>> {
+    if d.get(..12)? != b"201\0stbustup" || d.len() < 48 {
+        return None;
+    }
+    let sprites = word(d, 28) as usize;
+    let index = word(d, 36) as usize;
+    let count = word(d, 40).min(65536) as usize;
+    let records = d.get(sprites..index)?;
+    let groups = d.get(index..)?.get(..count * 16)?;
+    let faces = groups
+        .chunks_exact(16)
+        .enumerate()
+        .filter_map(|(id, g)| {
+            let offset = (word(g, 0) as usize).checked_mul(20)?.checked_add(20)?;
+            let tile = records.get(offset..)?.get(..8)?;
+            let (x, y, w, h) = (half(tile, 0), half(tile, 2), half(tile, 4), half(tile, 6));
+            if !(81..=96).contains(&w) || !(100..=150).contains(&h) || x > 175 || y > 175 {
+                return None;
+            }
+            Some((id as u16, [x as u8, y as u8]))
+        })
+        .collect();
+    Some(faces)
+}
+
+#[test]
+fn roster_uses_the_group_index_even_with_extra_sprite_tiles() {
+    let mut data = [0u8; 48 + 5 * 20 + 3 * 16];
+    data[..12].copy_from_slice(b"201\0stbustup");
+    for (at, value) in [
+        (28, 48u32),
+        (36, 148),
+        (40, 3),
+        (148, 3),
+        (164, 0),
+        (180, u32::MAX),
+    ] {
+        data[at..at + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    for (at, x, y) in [(68, 0, 18), (128, 142, 10)] {
+        data[at..at + 8].copy_from_slice(&[x, 0, y, 0, 91, 0, 145, 0]);
+    }
+    assert_eq!(
+        roster_faces(&data).unwrap(),
+        HashMap::from([(1, [0, 18]), (0, [142, 10])])
+    );
+    assert!(roster_faces(&data[..180]).is_none());
+}
+
 pub(super) struct Art {
     pub font: Option<BitmapFont>,
     pub difficulty: [String; 5],
     pub sheets: HashMap<&'static str, Pixmap>,
     pub portraits: HashMap<u16, Option<(Pixmap, tiny_skia::IntRect)>>,
+    pub roster_faces: HashMap<u16, [u8; 2]>,
     pub faces: HashMap<u16, [u8; 2]>,
     pub places: HashMap<u16, Option<Pixmap>>,
 }
@@ -164,6 +217,9 @@ impl Art {
             difficulty,
             sheets,
             portraits: HashMap::new(),
+            roster_faces: read(t, "tex/stbustup.ttd")
+                .and_then(|d| roster_faces(&d))
+                .unwrap_or_default(),
             faces: HashMap::new(),
             places: HashMap::new(),
         }

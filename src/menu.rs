@@ -117,6 +117,12 @@ pub struct Camp {
     pub fusion: Option<crate::fusion::Selection>,
 }
 
+impl Camp {
+    pub fn party_sheet(&self) -> bool {
+        self.group == 4 && matches!(self.state, 23 | 27 | 76)
+    }
+}
+
 pub(crate) fn bit(m: &Memory, base: u32, index: u16) -> bool {
     let offset = index as u32 / 32 * 4;
     index == 0

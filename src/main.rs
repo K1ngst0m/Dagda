@@ -718,6 +718,7 @@ fn play(
                 }
             }
             crate::projection::interface_size(percent);
+            ui.track_portrait(&observer, system.title.as_ref().unwrap());
             ui.pan_map(
                 &observer,
                 drag,

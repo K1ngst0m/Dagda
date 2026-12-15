@@ -454,7 +454,7 @@ pub fn actions(v: View) -> impl Iterator<Item = (i32, i32, Pad, &'static str)> {
                 .filter(|&&i| v.shortcuts & (1 << i) != 0)
                 .count() as i32
     } else if units && v.swap_sheet {
-        674
+        crate::controls::PARTY_X
     } else if units {
         612
     } else {
@@ -479,7 +479,7 @@ pub fn actions(v: View) -> impl Iterator<Item = (i32, i32, Pad, &'static str)> {
     } else if upper {
         speech_y(v)
     } else if units && v.swap_sheet {
-        629
+        crate::controls::PICKER_HELP + 5
     } else if units {
         568
     } else if v.mode == 2 {

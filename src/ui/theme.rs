@@ -104,6 +104,37 @@ impl Ui {
             }
         }
     }
+    // Track the cursor on each game tick, including when the display drops
+    // presentations or a sparse capture skips the roster before a detail tab.
+    pub fn track_portrait(&mut self, game: &Game, title: &zakuro_fs::Title) {
+        if game.view.page != Page::Units || !game.view.swap_sheet {
+            return;
+        }
+        let Some(unit) = game
+            .roster
+            .get(usize::from(game.view.row))
+            .and_then(Option::as_ref)
+        else {
+            return;
+        };
+        self.art.portrait(title, unit.portrait);
+        let bounds = self
+            .art
+            .portraits
+            .get(&unit.portrait)
+            .and_then(Option::as_ref)
+            .map(|(pic, rect)| {
+                let sx = 256. / pic.width() as f32;
+                let sy = 256. / pic.height() as f32;
+                [
+                    rect.left() as f32 * sx,
+                    rect.top() as f32 * sy,
+                    rect.right() as f32 * sx,
+                    rect.bottom() as f32 * sy,
+                ]
+            });
+        crate::projection::party_bust(bounds);
+    }
     fn tint(piece: &mut tiny_skia::Pixmap, tint: u32) {
         if tint != 0xffffff {
             for c in piece.pixels_mut() {
@@ -301,56 +332,106 @@ impl Ui {
         );
     }
     pub(super) fn face(&mut self, id: u16, x: i32, y: i32, sz: i32) {
-        self.crop_face(id, x, y, sz, Some(100), 0xffffff);
+        self.crop_face(id, [x, y, sz, sz], None, 100, 0xffffff);
     }
     pub(super) fn bust(&mut self, id: u16, ailments: u16, x: i32, y: i32, sz: i32) {
         self.crop_face(
             id,
-            x,
-            y,
-            sz,
-            Some(if id == 0 { 53 } else { 89 }),
+            [x, y, sz, sz],
+            None,
+            if id == 0 { 53 } else { 89 },
             portrait_tint(ailments),
         );
     }
     pub(super) fn combat_face(&mut self, id: u16, ailments: u16, x: i32, y: i32, sz: i32) {
-        self.crop_face(id, x, y, sz, None, portrait_tint(ailments))
+        self.crop_face(
+            id,
+            [x, y, sz, sz],
+            self.art.faces.get(&id).copied(),
+            if id == 0 { 53 } else { 89 },
+            portrait_tint(ailments),
+        )
     }
-    fn crop_face(&mut self, id: u16, x: i32, y: i32, sz: i32, percent: Option<u32>, tint: u32) {
+    pub(super) fn roster_face(&mut self, id: u16, ailments: u16, dest: [i32; 4]) {
+        let focus = self
+            .art
+            .roster_faces
+            .get(&id)
+            .or_else(|| self.art.faces.get(&id))
+            .copied();
+        self.crop_face(
+            id,
+            dest,
+            focus,
+            if id == 0 { 53 } else { 100 },
+            portrait_tint(ailments),
+        );
+    }
+    fn crop_face(
+        &mut self,
+        id: u16,
+        dest: [i32; 4],
+        focus: Option<[u8; 2]>,
+        percent: u32,
+        tint: u32,
+    ) {
         let Some(Some((pic, bounds))) = self.art.portraits.get(&id) else {
             return;
         };
-        let (rect, key) =
-            if let Some(&[l, t]) = self.art.faces.get(&id).filter(|_| percent.is_none()) {
-                // Square inside the guest's 91x145 portrait, scaled with the
-                // source sheet so that a replacement can use a higher resolution.
-                let w = pic.width();
-                let h = pic.height();
-                let x = (u32::from(l) + 5) * w / 256;
-                let y = (u32::from(t) + 8) * h / 256;
-                let size = (w.min(h) * 81 / 256).max(1);
-                (
-                    IntRect::from_xywh(x.min(w - size) as i32, y.min(h - size) as i32, size, size),
-                    0x10000 + u32::from(l) * 256 + u32::from(t),
-                )
-            } else {
-                let percent = percent.unwrap_or(if id == 0 { 53 } else { 89 });
-                let size = (bounds.width().min(bounds.height()) * percent / 100).max(1);
-                (
-                    IntRect::from_xywh(
-                        bounds.left() + ((bounds.width() - size) / 2) as i32,
-                        bounds.top(),
-                        size,
-                        size,
-                    ),
-                    percent,
-                )
-            };
+        let (rect, key) = if let Some([l, t]) = focus {
+            // Square inside the guest's 91x145 portrait, scaled with the
+            // source sheet so that a replacement can use a higher resolution.
+            let w = pic.width();
+            let h = pic.height();
+            let x = (u32::from(l) + 5) * w / 256;
+            let y = (u32::from(t) + 8) * h / 256;
+            let size = (w.min(h) * 81 / 256).max(1);
+            (
+                IntRect::from_xywh(x.min(w - size) as i32, y.min(h - size) as i32, size, size),
+                0x10000 + u32::from(l) * 256 + u32::from(t),
+            )
+        } else {
+            let size = (bounds.width().min(bounds.height()) * percent / 100).max(1);
+            (
+                IntRect::from_xywh(
+                    bounds.left() + ((bounds.width() - size) / 2) as i32,
+                    bounds.top(),
+                    size,
+                    size,
+                ),
+                percent,
+            )
+        };
         let Some(crop_rect) = rect else {
             return;
         };
         let layer = Layer::Portrait(id, key, tint);
-        self.cached(layer, [x, y, sz, sz], |ui| {
+        let [_, _, width, height] = dest;
+        let crop_rect = if width > height {
+            // Keep the eyes and mouth in frame even when the gauges and
+            // the expanded stock leave very little height for each face.
+            let cw = (crop_rect.height() * 3 * width as u32 / (4 * height as u32))
+                .clamp(crop_rect.width(), pic.width());
+            let ch = (cw * height as u32 / width as u32).max(1);
+            let dx = (cw - crop_rect.width()) / 2;
+            let dy = if id == 0 {
+                crop_rect.height() - ch
+            } else {
+                (crop_rect.height() - ch) / 2
+            };
+            let Some(rect) = IntRect::from_xywh(
+                (crop_rect.left() - dx as i32).clamp(0, (pic.width() - cw) as i32),
+                crop_rect.top() + dy as i32,
+                cw,
+                ch,
+            ) else {
+                return;
+            };
+            rect
+        } else {
+            crop_rect
+        };
+        self.cached(layer, dest, |ui| {
             let Some(Some((pic, _))) = ui.art.portraits.get(&id) else {
                 return;
             };
@@ -358,7 +439,6 @@ impl Ui {
                 return;
             };
             Self::tint(&mut crop, tint);
-            let dest = [x, y, sz, sz];
             let clip = ui.damage.clip(&ui.canvas);
             if !ui
                 .cache

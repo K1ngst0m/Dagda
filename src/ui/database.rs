@@ -5,6 +5,10 @@ use zakuro_core::services::hid::PadState as Pad;
 impl Ui {
     pub(super) fn database(&mut self, game: &Game, list: &List, hover: Option<u8>) {
         let view = game.view;
+        if view.swap_sheet && view.mode == ORDER && !view.ready {
+            // The live order editor is covered by the guest's question.
+            return;
+        }
         let reading = matches!(view.mode, READING | ILLUSTRATED);
         let (x, y, w, h) = crate::controls::geometry(view);
         if view.mode == crate::fusion::RECOMMENDED {
@@ -155,7 +159,10 @@ impl Ui {
         } else if !reading {
             let height = h * list.entries.len() as i32;
             self.panel(x - 15, y - 55, w + 30, height + 71);
-            let reserved = if biography(view.mode) {
+            let reserved = if view.swap_sheet && view.mode == DEMON {
+                self.learnable(x + 128, y - 53, w - 218, &list.learnable);
+                w - 118
+            } else if biography(view.mode) {
                 if let Some(label) = list.secondary.first() {
                     self.center(x + w - 254, y - 20, 154, 22., LIGHT, label);
                 }
@@ -284,37 +291,48 @@ impl Ui {
             }
             if skill_page(view.mode) || view.mode == ORDER {
                 let mut top = y + height + 19;
-                if !list.learnable.is_empty()
-                    || matches!(
-                        view.mode,
-                        DEMON | crate::fusion::PREVIEW | crate::fusion::combat::SKILLS
-                    )
+                if !view.swap_sheet
+                    && (!list.learnable.is_empty()
+                        || matches!(
+                            view.mode,
+                            DEMON | crate::fusion::PREVIEW | crate::fusion::combat::SKILLS
+                        ))
                 {
                     self.panel(x - 15, top, w + 30, 47);
                     self.learnable(x, top, w, &list.learnable);
                     top += 51;
                 }
                 if view.swap_sheet {
-                    self.floating_help(19, 632, 649, &list.help)
+                    self.party_help(&list.help)
                 } else {
                     self.floating_help(x - 15, top, w + 30, &list.help);
                 }
             } else if matches!(view.mode, ANALYZE | EQUIPMENT) {
-                self.floating_help(603, y + height + 19, 406, &list.help);
+                if view.swap_sheet {
+                    self.party_help(&list.help);
+                } else {
+                    self.floating_help(603, y + height + 19, 406, &list.help);
+                }
             }
         }
         let actions = crate::database::actions(view.mode);
         let (left, top) = action_origin(view);
-        if view.swap_sheet && self.gamepad() && !self.motion.inspecting() {
+        if view.swap_sheet && !self.motion.inspecting() {
             self.hints
                 .hidden
                 .push([left, top, actions.len() as i32 * 155, 50]);
             return;
         }
-        if !self.gamepad() {
+        if !view.swap_sheet && !self.gamepad() {
             self.panel(left - 5, top, actions.len() as i32 * 155 + 10, 50);
         }
         for (i, &(btn, name)) in actions.iter().enumerate() {
+            if view.swap_sheet && matches!(name, crate::i18n::BACK | crate::i18n::OK) {
+                self.hints
+                    .hidden
+                    .push([left + i as i32 * 155, top, 155, 50]);
+                continue;
+            }
             self.hint(
                 left + i as i32 * 155,
                 top + 33,

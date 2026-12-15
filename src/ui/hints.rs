@@ -29,23 +29,7 @@ impl Ui {
     }
 
     pub(super) fn action_footer(&mut self, game: &Game) {
-        let v = game.view;
-        if v.page == Page::Units && v.swap_sheet {
-            if self.gamepad() {
-                self.hints.hidden.push([860, 677, 390, 42]);
-            } else {
-                if crate::actions::enabled(v, Pad::B) {
-                    self.hint(877, 707, 155, Pad::B, crate::i18n::BACK, true);
-                }
-                self.hint(
-                    1050,
-                    707,
-                    180,
-                    Pad::A,
-                    crate::i18n::OK,
-                    crate::actions::enabled(v, Pad::A),
-                );
-            }
+        if game.view.page == Page::Units && game.view.swap_sheet {
             return;
         }
         self.footer(
@@ -125,7 +109,11 @@ impl Ui {
                         && v.choice.is_none()
                         && label != crate::i18n::STOP_AUTO
                         && matches!(v.mode, 1 | 2 | 8 | 19)));
-            if self.gamepad() && (battle || (swap && !self.motion.inspecting())) {
+            if (self.gamepad() && battle)
+                || (swap
+                    && (!self.motion.inspecting()
+                        || matches!(label, crate::i18n::BACK | crate::i18n::OK)))
+            {
                 self.hints
                     .hidden
                     .push([x, y, crate::actions::KEY_WIDTH, 47]);
@@ -517,12 +505,12 @@ fn compact_hints_do_not_leave_buttons_under_the_first_touch() -> crate::Result<(
     ui.hints.hidden.clear();
     ui.action_bar(&game);
     ui.action_footer(&game);
-    assert!(!ui.pointer_allowed((710., 645.)));
-    assert!(!ui.pointer_allowed((1140., 690.)));
+    assert!(!ui.pointer_allowed((75., 475.)));
+    assert!(!ui.pointer_allowed((496., 475.)));
     ui.motion.request_hints(true);
     ui.hints.hidden.clear();
     ui.action_bar(&game);
-    assert!(ui.pointer_allowed((710., 645.)));
+    assert!(ui.pointer_allowed((75., 475.)));
     ui.motion.request_hints(false);
     ui.hints.hidden.clear();
     ui.footer(true, true);

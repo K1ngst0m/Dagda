@@ -26,35 +26,73 @@ pub const fn list_geometry(page: Page) -> (i32, i32, i32, i32) {
         _ => (10, 642, 252, 70),
     }
 }
+pub const PARTY_X: i32 = 31;
+#[cfg(test)]
+const PARTY_RIGHT: i32 = 1280 - PARTY_X;
+pub const PICKER_LABEL: i32 = 112;
+pub const PICKER_STEP: i32 = 98;
+pub const PICKER_WIDTH: i32 = PICKER_LABEL + 4 * PICKER_STEP - 5;
+pub const PICKER_TOP: i32 = 515;
+pub const PICKER_HELP: i32 = 452;
+// Shared by the upper-screen quads, the host grid and pointer inversion.
+// Give height freed by UI scaling to the stats above the grid. Limit the
+// stretch on tall screens and at small UI scales.
+pub fn party_origin(width: f32, height: f32, scale: f32) -> (f32, f32) {
+    let extra = (width - height * 16. / 9.).max(0.);
+    let margin = (height - 860. * scale).max(0.) * 0.5;
+    (0.15 * extra, height - 720. * scale - margin)
+}
 pub fn unit_left(view: View) -> i32 {
     if view.swap_sheet {
-        20
+        PARTY_X
     } else {
         604
     }
 }
 
 pub fn roster_slot(view: View, index: usize) -> (i32, i32) {
+    if view.swap_sheet {
+        let (x, y, _, _) = picker_cell(view, index);
+        return (x, y);
+    }
     let row = index as i32 / 4;
     let y = if row == 0 { 279 } else { 314 + row * 85 };
+    (unit_left(view) + index as i32 % 4 * 162, y)
+}
+
+// Party and Stock keep the guest's four-column cursor, even when a source
+// has been committed and only the four destinations still accept input.
+fn picker_cell(view: View, index: usize) -> (i32, i32, i32, i32) {
+    let rows = i32::from(view.overview_slots().div_ceil(4)).max(1);
+    let step = if view.unit_zoom {
+        (180 / rows).min(48)
+    } else {
+        60
+    };
     (
-        unit_left(view) + index as i32 % 4 * 162,
-        y + if view.swap_sheet { 52 } else { 0 },
+        PARTY_X + PICKER_LABEL + index as i32 % 4 * PICKER_STEP,
+        PICKER_TOP + index as i32 / 4 * step,
+        PICKER_STEP - 5,
+        step - 5,
     )
 }
 
-pub fn compact_slot(view: View, index: usize) -> (i32, i32, i32, i32) {
-    let row = index as i32 / 4;
+pub fn party_cell(view: View, index: usize) -> (i32, i32, i32, i32) {
     if view.swap_sheet {
-        let count = i32::from(view.overview_slots().div_ceil(4)).max(1);
-        let step = (272 / count).min(47);
-        return (
-            unit_left(view) + index as i32 % 4 * 162,
-            340 + row * step + if row == 0 { 0 } else { 13 },
-            159,
-            step - 3,
-        );
+        return picker_cell(view, index);
     }
+    if view.unit_zoom {
+        return compact_slot(view, index);
+    }
+    let (x, y) = roster_slot(view, index);
+    (x, y, 159, 80)
+}
+
+pub fn compact_slot(view: View, index: usize) -> (i32, i32, i32, i32) {
+    if view.swap_sheet {
+        return picker_cell(view, index);
+    }
+    let row = index as i32 / 4;
     // Keep the upper portrait visible for short summon and swap grids.
     let offset = if matches!(view.mode, 4 | 26) || crate::fusion::combat::picking(view.mode) {
         47 * (5 - i32::from(view.overview_slots().div_ceil(4))).max(0)
@@ -135,7 +173,14 @@ fn skill_hit(v: View, x: f32, y: f32) -> Option<Intent> {
     None
 }
 pub fn geometry(view: View) -> (i32, i32, i32, i32) {
-    if view.page == Page::List && view.mode == crate::results::REPLACE && view.choice.is_some() {
+    if view.swap_sheet && view.choice.is_some() {
+        // The selected portrait stays on the right while the guest asks
+        // whether to discard the skill order in its lower dialogue band.
+        (PARTY_X + 15, 361, 370, 57)
+    } else if view.page == Page::List
+        && view.mode == crate::results::REPLACE
+        && view.choice.is_some()
+    {
         (467, 354, 297, 58)
     } else if view.page == Page::Whisper && view.choice.is_some() {
         // Between the two skill columns, above the demon's subtitle.
@@ -197,11 +242,12 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
             }
             crate::fusion::RECOMMENDED => (699, 490 - 94 * i32::from(view.count.min(3)), 527, 94),
             crate::database::ANALYZE => (659, 135, 201, 36),
-            crate::database::PROFILE if view.swap_sheet => (39, 345, 605, 26),
+            crate::status::ORDER if view.swap_sheet => (PARTY_X + 15, 397, 780, 31),
+            crate::database::PROFILE if view.swap_sheet => (PARTY_X + 15, 397, 780, 28),
             mode if view.swap_sheet
                 && (crate::database::skill_page(mode) || mode == crate::status::EQUIPMENT) =>
             {
-                (39, 350, 602, 34)
+                (PARTY_X + 15, 397, 780, 35)
             }
             crate::status::EQUIPMENT => (654, 135, 519, 46),
             crate::status::ORDER => (675, (510 - 35 * i32::from(view.count)).min(322), 421, 35),
@@ -562,14 +608,14 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
         if view.partner_line {
             return None;
         }
-        let footer = if view.page == Page::Units && view.swap_sheet {
-            677.0..719.0
-        } else if crate::actions::command_menu(view) {
+        if crate::actions::command_menu(view) {
             return None;
-        } else {
-            632.0..707.0
-        };
-        if view.choice.is_none() && footer.contains(&y) && (860.0..1250.0).contains(&x) {
+        }
+        if !view.swap_sheet
+            && view.choice.is_none()
+            && (632.0..707.0).contains(&y)
+            && (860.0..1250.0).contains(&x)
+        {
             if view.page == Page::Battle && matches!(view.mode, 6 | 8 | 19)
                 || view.page == Page::Units && view.mode == crate::fusion::combat::PLACE
             {
@@ -834,11 +880,11 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
                 }
             }
         } else {
-            let offset = view.row.saturating_sub(4) / 8 * 8;
+            let offset = view.stock_offset();
             for i in 0..12 {
-                let (l, t) = roster_slot(view, i);
-                if (l as f32..(l + 159) as f32).contains(&x)
-                    && (t as f32..(t + 80) as f32).contains(&y)
+                let (l, t, width, height) = party_cell(view, i);
+                if (l as f32..(l + width) as f32).contains(&x)
+                    && (t as f32..(t + height) as f32).contains(&y)
                 {
                     let index = i as u8 + if i < 4 { 0 } else { offset };
                     if index >= view.count {
@@ -1148,6 +1194,75 @@ impl Navigation {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn party_order_waits_for_the_answer_cursor_and_keeps_the_portrait_clear() {
+        let mut v = View {
+            page: Page::List,
+            mode: crate::status::ORDER,
+            choice: Some(0),
+            count: 2,
+            swap_sheet: true,
+            ..Default::default()
+        };
+        let (x, y, w, h) = geometry(v);
+        assert!(x + w < PARTY_RIGHT && y + h * 2 < 500);
+        assert!(v.reading_question());
+        assert!(hit_test(v, (x as f32 + 20., y as f32 + 25.)).is_none());
+        v.ready = true;
+        assert!(!v.reading_question());
+        assert!(matches!(
+            hit_test(v, (x as f32 + 20., (y + h + 20) as f32)),
+            Some(Intent::Row(1))
+        ));
+        assert!(hit_test(v, (975., 310.)).is_none());
+    }
+    #[test]
+    fn party_sheet_maps_full_stock_and_retains_the_selected_page() {
+        let mut v = View {
+            page: Page::Units,
+            mode: 26,
+            count: 28,
+            stock: Some((24, 24)),
+            swap_sheet: true,
+            ready: true,
+            ..View::default()
+        };
+        for zoom in [false, true] {
+            v.unit_zoom = zoom;
+            for n in 0..28 {
+                v.row = n;
+                let i = n.saturating_sub(v.stock_offset());
+                let (x, y, w, h) = party_cell(v, usize::from(i));
+                assert!(x >= PARTY_X && x + w <= PARTY_RIGHT && y + h <= 695);
+                for (xx, yy) in [(x, y), (x + w - 1, y + h - 1)] {
+                    assert!(
+                        matches!(hit_test(v,(xx as f32, yy as f32)), Some(Intent::Row(r)) if r==n)
+                    );
+                }
+                assert!(hit_test(v, ((x + w) as f32, y as f32)).is_none());
+            }
+        }
+        v.unit_zoom = false;
+        v.stock_source = Some(22);
+        v.count = 4;
+        v.row = 1;
+        assert_eq!(v.stock_offset(), 16);
+        for zoom in [false, true] {
+            v.unit_zoom = zoom;
+            for i in 0..4 {
+                let (x, y, w, h) = party_cell(v, i);
+                assert!(
+                    matches!(hit_test(v,((x+w/2) as f32,(y+h/2) as f32)),Some(Intent::Row(n)) if n as usize == i)
+                );
+            }
+            // Neither a hidden reserve nor the read-only source strip is clickable.
+            for i in 4..12 {
+                let (x, y, w, h) = party_cell(v, i);
+                assert!(hit_test(v, ((x + w / 2) as f32, (y + h / 2) as f32)).is_none());
+            }
+            assert!(hit_test(v, (188., 604.)).is_none());
+        }
+    }
     #[test]
     fn zoomed_single_targeting_retains_the_absolute_cursor() {
         let v = View {

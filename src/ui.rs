@@ -16,6 +16,7 @@ mod metal;
 mod name;
 mod preferences;
 mod results;
+mod roster;
 mod scaled;
 mod settings;
 mod theme;
@@ -777,6 +778,10 @@ impl Ui {
             12 | 13 => "DDS",
             _ => crate::i18n::CAMP,
         };
+        if targeting && game.view.swap_sheet {
+            self.party_sheet(game, hover);
+            return;
+        }
         if !targeting && !crate::controls::cathedral(game.view) {
             self.panel(550, 24, 180, 61);
             self.center(550, 65, 180, 32., AQUA, title);
@@ -1010,11 +1015,6 @@ impl Ui {
         }
         if targeting {
             self.action_bar(game);
-            if game.view.swap_sheet {
-                self.floating_help(19, 632, 649, &game.help);
-                self.action_footer(game);
-                return;
-            }
             // The character sheet uses the lower left for skill affinities
             // and page controls. Keep the description with the target grid.
             let help_y = if game.view.unit_zoom {

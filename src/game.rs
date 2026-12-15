@@ -82,6 +82,8 @@ pub struct View {
     pub full_assist: bool,
     pub group_targets: u32,
     pub stock: Option<(u8, u8)>,
+    pub party_marks: u32,
+    pub stock_source: Option<u8>,
     pub unit_zoom: bool,
     pub swap_sheet: bool,
     pub price_visible: bool,
@@ -97,6 +99,20 @@ pub struct View {
     pub revision: u64,
 }
 impl View {
+    // When the cursor jumps to the party, keep the committed summon
+    // source on its original page until the player confirms or cancels.
+    pub fn stock_offset(self) -> u8 {
+        let row = if self.row < 4 {
+            self.stock_source.unwrap_or(self.row)
+        } else {
+            self.row
+        };
+        if self.unit_zoom {
+            0
+        } else {
+            row.saturating_sub(4) / 8 * 8
+        }
+    }
     pub fn battle_bar(self) -> bool {
         self.page == Page::Battle
             && matches!(self.mode, 1 | 23)
@@ -139,6 +155,7 @@ impl View {
                 (self.page, self.mode),
                 (Page::Stats | Page::Whisper, _)
                     | (Page::Save, 11)
+                    | (Page::List, crate::status::ORDER)
                     | (
                         Page::List,
                         crate::camp::PARTNER | crate::fusion::BOOK | crate::results::REPLACE
@@ -189,6 +206,7 @@ pub struct Game {
     pub atlas: Option<crate::map::Atlas>,
     pub roster: Vec<Option<crate::battle::Unit>>,
     pub unit_source: Option<usize>,
+    pub source_skills: Vec<(String, Option<u8>)>,
     pub fusion_parents: [u16; 2],
     pub list: Option<crate::inventory::List>,
     pub sort_stock: Option<crate::inventory::List>,
@@ -435,8 +453,10 @@ impl Game {
             let tab = crate::battle::analysis_tab(mem);
             self.install_list(tab, &mut next, &mut changed);
         }
+        let mut camp_party = false;
         if next.page == Page::Camp {
             let camp = crate::menu::camp(mem);
+            camp_party = camp.as_ref().is_some_and(crate::menu::Camp::party_sheet);
             if saw(9) {
                 let roster = crate::menu::roster(mem);
                 changed |= roster != self.roster;
@@ -530,10 +550,26 @@ impl Game {
         self.fusion_parents = parents;
         // The swap sheet stays underneath L/R tabs and the short
         // input handoff between selecting a demon and seeing its art.
+        if next.page == Page::Camp && camp_party {
+            // No grid while the controller hands off to a shoulder-button tab.
+            next.page = Page::Hidden;
+            next.ready = false;
+        }
         next.swap_sheet = match next.page {
+            Page::List => {
+                camp_party
+                    && matches!(
+                        next.mode,
+                        crate::status::HERO
+                            | crate::status::DEMON
+                            | crate::status::ORDER
+                            | crate::status::EQUIPMENT
+                            | crate::database::PROFILE
+                    )
+            }
             Page::Units => matches!(next.mode, 4 | 26),
             Page::Battle => next.mode == 26,
-            Page::Hidden => old.swap_sheet,
+            Page::Hidden => old.swap_sheet || camp_party,
             _ => false,
         };
         crate::projection::swap_sheet(next.swap_sheet);
@@ -554,7 +590,17 @@ impl Game {
                 self.install_list(Some(list), &mut next, &mut changed);
                 next.group_targets = 0;
                 next.unit_zoom = false;
+            } else if next.swap_sheet {
+                // The inactive grid still publishes its last cursor until the
+                // requested tab is ready. It owns neither drawing nor input.
+                next.page = Page::Hidden;
+                next.ready = false;
             }
+        }
+        // The original controller goes silent for a few frames even between
+        // adjacent detail tabs. Keep the portrait still during this gap.
+        if next.swap_sheet && next.page != Page::Hidden {
+            crate::projection::party_detail(next.page == Page::List);
         }
         let source = if next.page == Page::Units && matches!(next.mode, 2 | 4 | 26) {
             crate::menu::source_slot(mem, next.mode).filter(|&i| {
@@ -567,6 +613,48 @@ impl Game {
         };
         changed |= self.unit_source != source;
         self.unit_source = source;
+        // Empty destinations have no stats of their own. Keep the confirmed
+        // source separate from the destination cursor and its action mask.
+        if let Some(unit) = source
+            .filter(|&i| {
+                next.swap_sheet
+                    && i >= 4
+                    && self
+                        .roster
+                        .get(next.row as usize)
+                        .is_some_and(Option::is_none)
+            })
+            .and_then(|i| self.roster.get(i)?.as_ref())
+        {
+            if changed || self.source_skills.is_empty() {
+                self.source_skills = unit
+                    .skills
+                    .iter()
+                    .map(|&id| {
+                        (
+                            crate::battle::skill_name(mem, id),
+                            crate::inventory::skill_icon(mem, id),
+                        )
+                    })
+                    .collect();
+            }
+        } else {
+            self.source_skills.clear();
+        }
+        let marks = crate::projection::take_party_marks();
+        if next.swap_sheet && next.page == Page::Units {
+            next.stock_source = source.filter(|&slot| slot >= 4).map(|slot| slot as u8);
+            if next.mode == 4 {
+                next.party_marks = marks.unwrap_or_else(|| {
+                    if old.unit_zoom == next.unit_zoom && old.stock_offset() == next.stock_offset()
+                    {
+                        old.party_marks
+                    } else {
+                        0
+                    }
+                });
+            }
+        }
         next.shop_current =
             next.page == Page::List && crate::shop::fitting(next.mode) && crate::shop::current(mem);
         if next.page == Page::List && crate::shop::browsing(next.mode) {

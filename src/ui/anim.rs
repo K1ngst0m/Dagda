@@ -23,6 +23,7 @@ pub struct Motion {
     leaving: Option<u64>,
     defeated: Option<u64>,
     scan_exit: Option<(u64, u8)>,
+    empty_slot_since: Option<u64>,
     trapped: bool,
     sign_fade: u8,
     relic_fade: u8,
@@ -129,6 +130,15 @@ impl Motion {
     pub fn tick(&mut self, game: &Game, now: u64, down: bool) {
         self.now = now;
         let v = game.view;
+        if v.page == Page::Units
+            && v.swap_sheet
+            && game.unit_source.is_some_and(|i| i >= 4)
+            && game.roster.get(v.row as usize).is_some_and(Option::is_none)
+        {
+            self.empty_slot_since.get_or_insert(now);
+        } else {
+            self.empty_slot_since = None;
+        }
         // Blend the chart in place. Keep the full map, traps and modal
         // controls at normal contrast even while a field sign is fading.
         let walking = v.page == Page::Field
@@ -370,6 +380,12 @@ impl Motion {
         let v = ((self.now - self.moved) % 48) as f32 * std::f32::consts::TAU / 48.;
         0.5 + 0.5 * v.cos()
     }
+    pub(super) fn show_incoming(&self) -> bool {
+        // The game keeps the previous member's sheet on screen for up to
+        // ten vblanks after the cursor has moved to an empty destination.
+        self.empty_slot_since
+            .is_some_and(|t| self.now.saturating_sub(t) >= 10)
+    }
     pub fn status_phase(&self) -> u64 {
         self.now.saturating_sub(self.born)
     }
@@ -451,6 +467,29 @@ impl Motion {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn summon_preview_waits_for_the_outgoing_portrait_only_once() {
+        let mut m = Motion::default();
+        let mut game = Game::default();
+        game.view.page = Page::Units;
+        game.view.swap_sheet = true;
+        game.view.row = 1;
+        game.roster.resize_with(4, || None);
+        game.unit_source = Some(7);
+        for t in 50..60 {
+            m.tick(&game, t, false);
+            assert!(!m.show_incoming());
+        }
+        game.view.row = 2;
+        m.tick(&game, 60, false);
+        assert!(m.show_incoming());
+        game.unit_source = None;
+        m.tick(&game, 61, false);
+        assert!(!m.show_incoming());
+        game.unit_source = Some(4);
+        m.tick(&game, 62, false);
+        assert!(!m.show_incoming());
+    }
     #[test]
     fn a_sign_only_changes_opacity_and_never_dims_mapper() {
         let mut m = Motion::default();
