@@ -69,6 +69,8 @@ pub struct View {
     pub row: u8,
     pub count: u8,
     pub skill_start: u8,
+    pub battle_info: bool,
+    pub target_strip: bool,
     pub confirming: bool,
     pub choice: Option<u8>,
     pub speakers: bool,
@@ -95,6 +97,28 @@ pub struct View {
     pub revision: u64,
 }
 impl View {
+    pub fn battle_bar(self) -> bool {
+        self.page == Page::Battle
+            && matches!(self.mode, 1 | 23)
+            && self.choice.is_none()
+            && !crate::actions::speaking(self)
+    }
+    pub fn skill_grid(self) -> bool {
+        self.page == Page::Battle
+            && self.mode == 8
+            && self.count > 3
+            && self.choice.is_none()
+            && !self.partner_line
+            && !crate::actions::speaking(self)
+    }
+    pub fn battle_lift(self) -> i32 {
+        if self.battle_info {
+            78
+        } else {
+            0
+        }
+    }
+
     // Picking a destination restricts the cursor to the party, but the
     // stock and the selected summon source remain visible underneath.
     pub fn overview_slots(self) -> u8 {
@@ -149,6 +173,7 @@ pub struct Game {
     pub map_ptr: u32,
     pub(crate) sign_until: u64,
     pub(crate) relic_until: u64,
+    battle_info_until: u64,
     pub(crate) banner_until: u64,
     mido_offset: u8,
     pub command_ptr: u32,
@@ -828,6 +853,25 @@ impl Game {
         if matches!(next.page, Page::Camp | Page::Units) {
             next.stock = crate::menu::stock(mem);
         }
+        // The Info strip remains in the scanout queue for several ticks
+        // after the last draw. Freeze the same offset for drawing and clicks.
+        if crate::projection::take_battle_info() && next.page == Page::Battle {
+            self.battle_info_until = frame + 4;
+        }
+        next.battle_info = next.battle_bar() && self.battle_info_until >= frame;
+        next.target_strip = next.page == Page::Battle
+            && next.mode == 19
+            && next.choice.is_none()
+            && !crate::actions::speaking(next)
+            && self.battle.as_ref().is_some_and(|b| {
+                b.item.is_none()
+                    && b.skill.is_some()
+                    && !b.rows.is_empty()
+                    && b.party.get(b.actor as usize).is_some_and(Option::is_some)
+            });
+        crate::projection::targeting(
+            next.target_strip || (next.page == Page::Battle && next.mode == 18),
+        );
         if next.page == Page::Battle && next.mode == 19 {
             if let Some(b) = self
                 .battle

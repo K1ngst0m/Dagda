@@ -98,6 +98,7 @@ pub fn render<'a>(
         pixels: if ui.active { ui.canvas.data() } else { &[] },
         offset: [layout.left, layout.top + dy * layout.scale],
         gap: layout.gap,
+        column_gap: layout.column_gap(cw),
         opacity,
         style,
         mask,

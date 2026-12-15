@@ -220,7 +220,7 @@ impl Ui {
                 ),
             );
         }
-        hit_test(view, self.fit.pointer(view, (x, y)))
+        hit_test(view, (x, y))
     }
     fn density(&self) -> (f32, f32) {
         (
@@ -1573,22 +1573,38 @@ impl Ui {
                 }
                 let slice = &self.canvas.data()[(y0 * cw * 4) as usize..(y1 * cw * 4) as usize];
                 let strip = PixmapRef::from_bytes(slice, cw, y1 - y0).unwrap();
-                let transform = Transform::from_row(
-                    k * W as f32 / cw as f32,
-                    0.,
-                    0.,
-                    k * rows as f32 / (y1 - y0) as f32,
-                    layout.left,
-                    top + dy * k,
-                );
-                out.draw_pixmap(
-                    0,
-                    0,
-                    strip,
-                    &PixmapPaint { opacity, ..paint },
-                    transform,
-                    None,
-                );
+                for (col, width, left) in layout.columns() {
+                    let clipped;
+                    let section = if width == W {
+                        strip
+                    } else {
+                        let x0 = col * cw / W;
+                        let x1 = (col + width) * cw / W;
+                        clipped = strip
+                            .clone_rect(
+                                tiny_skia::IntRect::from_xywh(x0 as i32, 0, x1 - x0, y1 - y0)
+                                    .unwrap(),
+                            )
+                            .unwrap();
+                        clipped.as_ref()
+                    };
+                    let transform = Transform::from_row(
+                        k * width as f32 / section.width() as f32,
+                        0.,
+                        0.,
+                        k * rows as f32 / (y1 - y0) as f32,
+                        left,
+                        top + dy * k,
+                    );
+                    out.draw_pixmap(
+                        0,
+                        0,
+                        section,
+                        &PixmapPaint { opacity, ..paint },
+                        transform,
+                        None,
+                    );
+                }
             }
         }
         out

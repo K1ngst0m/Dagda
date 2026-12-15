@@ -368,17 +368,13 @@ pub const CARD_HEIGHT: i32 = 86;
 pub const PARTNER_HEIGHT: i32 = 58;
 pub const PARTY_TOP: i32 = 26;
 pub fn command_keys_y(v: View) -> i32 {
-    let (members, partner) = v.battle_party.unwrap_or((4, true));
-    PARTY_TOP
-        + i32::from(members) * (CARD_HEIGHT + 4)
-        + if partner { PARTNER_HEIGHT } else { 0 }
-        + 17
+    506 - v.battle_lift()
 }
 pub fn command_menu(v: View) -> bool {
     v.page == Page::Battle
         && v.mode == 1
         && v.choice.is_none()
-        && !v.partner_line
+        && !speaking(v)
         && v.count != 0
         && !assist_strip(v)
 }
@@ -448,7 +444,10 @@ pub fn actions(v: View) -> impl Iterator<Item = (i32, i32, Pad, &'static str)> {
     let placing = units && v.mode == crate::fusion::combat::PLACE;
     let upper = talking || assist_strip(v) || placing;
     let skills = v.page == Page::Battle && v.mode == 8 && !talking;
-    let base = if upper || skills {
+    let base = if v.target_strip {
+        // Leave the enemy nameplate and line clear below the battlefield.
+        448
+    } else if upper || skills {
         1258 - KEY_WIDTH
             * indices
                 .iter()
@@ -465,12 +464,16 @@ pub fn actions(v: View) -> impl Iterator<Item = (i32, i32, Pad, &'static str)> {
             _ => 25,
         }
     };
-    let y = if talking && v.mode == 29 {
+    let y = if v.target_strip {
+        12
+    } else if talking && v.mode == 29 {
         if v.choice.is_some() {
             501
         } else {
             652
         }
+    } else if v.skill_grid() {
+        516
     } else if skills {
         590
     } else if upper {
@@ -780,9 +783,9 @@ mod tests {
         assert_eq!(buttons.len(), 4);
         assert!(buttons
             .iter()
-            .all(|&(x, y, _, _)| x >= 622 && y >= 578 && y + 47 < 660));
+            .all(|&(x, y, _, _)| x >= 622 && y >= 480 && y + 47 < 580));
         assert!(matches!(
-            hit_test(picker, (1170., 610.)),
+            hit_test(picker, (1170., 535.)),
             Some(Intent::Confirm)
         ));
     }

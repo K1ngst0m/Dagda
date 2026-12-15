@@ -1201,14 +1201,13 @@ impl Desktop {
                 if y1 <= y0 {
                     continue;
                 }
-                let src = FRect::new(0., y0 as f32, cw as f32, (y1 - y0) as f32);
-                let dst = FRect::new(
-                    layout.left,
-                    top + dy * k,
-                    crate::ui::W as f32 * k,
-                    rows as f32 * k,
-                );
-                self.canvas.copy(layer, src, dst)?;
+                for (col, width, left) in layout.columns() {
+                    let x0 = col * cw / crate::ui::W;
+                    let x1 = (col + width) * cw / crate::ui::W;
+                    let src = FRect::new(x0 as f32, y0 as f32, (x1 - x0) as f32, (y1 - y0) as f32);
+                    let dst = FRect::new(left, top + dy * k, width as f32 * k, rows as f32 * k);
+                    self.canvas.copy(layer, src, dst)?;
+                }
             }
         }
         self.speed.indicator(&mut self.canvas, out.1)?;

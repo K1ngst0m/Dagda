@@ -66,6 +66,8 @@ mod tests {
 // Immediate draws run on the emulation thread. Pass only the overlap to
 // the host; the renderer still receives the original four vertices.
 std::thread_local! {
+    static BATTLE_INFO: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static TARGETING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static RELIC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static FIELD_BANNER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static WORLD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -106,6 +108,12 @@ pub fn interface_size(percent: u8) {
 
 pub fn compendium(active: bool) {
     BOOK.set(active);
+}
+pub fn take_battle_info() -> bool {
+    BATTLE_INFO.replace(false)
+}
+pub fn targeting(active: bool) {
+    TARGETING.set(active);
 }
 pub fn take_field_sign() -> bool {
     SIGN_OVER_MAP.replace(false)
@@ -499,6 +507,18 @@ pub fn overlay(
         max_x = max_x.max(v[0][0]);
         min_y = min_y.min(v[0][1]);
         max_y = max_y.max(v[0][1]);
+    }
+    // Lift only the two layers carrying the target nameplate and its
+    // leader line. Keep the anchor on the selected monster stationary.
+    let z = vertices[0][0][2];
+    if TARGETING.get() && (z == 191. / 256. || z == 190. / 256.) {
+        for v in vertices.iter_mut() {
+            let p = &mut v[0];
+            p[1] -= 14. * ((p[1] - 176.) / 26.).clamp(0., 1.);
+        }
+    }
+    if z == 235. / 256. && min_y == 219. && max_y == 236. && min_x <= 0. && max_x >= 400. {
+        BATTLE_INFO.set(true);
     }
     let solid = regs[REG_TEXTURE_CONFIG] & 1 == 0;
     let scale = RESULT_SCALE.get();

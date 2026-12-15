@@ -264,12 +264,15 @@ impl Hardware {
             params.gap.to_bits(),
             params.opacity.to_bits(),
             params.sharpness.to_bits(),
+            params.column_gap[0].to_bits(),
+            params.column_gap[1].to_bits(),
         ];
         let constants = args.map(u32::to_ne_bytes);
+        let constant_bytes = std::mem::size_of_val(&constants) as u32;
         if grid_needed && self.display.grid.is_none() {
             // The grid stage has no output image. Keep its layout independent
             // of the final pass so readback and direct frames can alternate.
-            self.display.grid = Some(self.compute(include_bytes!("../../../shaders/grid.comp.spv"), &bindings[..4], 60)?);
+            self.display.grid = Some(self.compute(include_bytes!("../../../shaders/grid.comp.spv"), &bindings[..4], constant_bytes)?);
         }
         if direct.is_some() {
             if self.display.direct[filtered as usize].is_none() {
@@ -278,10 +281,10 @@ impl Hardware {
                 } else {
                     include_bytes!("../../../shaders/direct.comp.spv")
                 };
-                self.display.direct[filtered as usize] = Some(self.compute(code, &bindings, 60)?);
+                self.display.direct[filtered as usize] = Some(self.compute(code, &bindings, constant_bytes)?);
             }
         } else if self.display.compose.is_none() {
-            self.display.compose = Some(self.compute(include_bytes!("../../../shaders/display.comp.spv"), &bindings, 60)?);
+            self.display.compose = Some(self.compute(include_bytes!("../../../shaders/display.comp.spv"), &bindings, constant_bytes)?);
         }
         // The preceding display submission is complete before these mapped
         // buffers are reused. No per-frame Vulkan allocation or guest write.

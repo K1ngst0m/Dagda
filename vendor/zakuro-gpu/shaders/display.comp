@@ -27,6 +27,8 @@ layout(push_constant) uniform Params {
     float gap;
     float opacity;
     float sharpness;
+    float splitX;
+    float gapX;
 } pc;
 const ivec2 grid = ivec2(400,240);
 ivec2 src(ivec2 p) {
@@ -35,6 +37,10 @@ ivec2 src(ivec2 p) {
 vec4 ui(vec2 pos) {
     if (pc.canvas.x == 0) return vec4(0.);
     vec2 at=pos-pc.offset;
+    if (pc.gapX > 0. && at.x >= pc.splitX) {
+        at.x -= pc.gapX;
+        if (at.x < pc.splitX) return vec4(0.);
+    }
     if (at.y >= pc.canvas.y*0.5) {
         at.y-=pc.gap;
         if(at.y<pc.canvas.y*0.5) return vec4(0.);

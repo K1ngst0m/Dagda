@@ -8,6 +8,7 @@ pub struct Fit {
     percent: u8,
     anchor: (f32, f32),
     swap_sheet: bool,
+    split: u32,
 }
 impl Default for Fit {
     fn default() -> Self {
@@ -15,6 +16,7 @@ impl Default for Fit {
             percent: 100,
             anchor: (0.5, 0.5),
             swap_sheet: false,
+            split: 0,
         }
     }
 }
@@ -22,6 +24,8 @@ impl Fit {
     pub fn for_view(view: crate::game::View, percent: u8) -> Self {
         use crate::game::Page;
         let anchor = match view.page {
+            Page::Battle if view.skill_grid() || view.battle_bar() => (0.5, 1.),
+            Page::Battle if view.target_strip => (0.5, 0.),
             _ if view.swap_sheet => (0., 1.),
             Page::Battle if matches!(view.mode, 8 | 18 | 19) => (0., 0.),
             Page::Battle
@@ -39,6 +43,14 @@ impl Fit {
             percent,
             anchor,
             swap_sheet: view.swap_sheet,
+            // Split only through transparent space between the two groups.
+            split: if view.battle_bar() {
+                730
+            } else if view.skill_grid() {
+                416
+            } else {
+                0
+            },
         }
     }
     pub fn for_game(game: &crate::game::Game, percent: u8) -> Self {
@@ -55,31 +67,6 @@ impl Fit {
         fit
     }
 
-    // The party stays at the left. Slide the command rail independently so
-    // that shrinking the HUD does not pull the commands away from the target.
-    pub(super) fn command_offset(self, v: crate::game::View) -> i32 {
-        if v.page != crate::game::Page::Battle
-            || v.mode != 1
-            || v.choice.is_some()
-            || self.anchor.0 != 0.
-        {
-            return 0;
-        }
-        let (left, _, width, _) = crate::controls::geometry(v);
-        let span = width * i32::from(v.count);
-        (64000 / i32::from(self.percent) - span / 2 - left).clamp(0, (1254 - span - left).max(0))
-    }
-
-    pub(super) fn pointer(self, view: crate::game::View, (x, y): (f32, f32)) -> (f32, f32) {
-        let shift = self.command_offset(view);
-        if shift != 0 {
-            let (_, top, _, h) = crate::controls::geometry(view);
-            if (top as f32..(top + h) as f32).contains(&y) {
-                return (x - shift as f32, y);
-            }
-        }
-        (x, y)
-    }
     pub fn layout(self, size: (u32, u32), aspect: f32, edges: bool) -> Layout {
         let (w, h) = size;
         let mut l = Layout::new((w, h), aspect, edges);
@@ -88,7 +75,28 @@ impl Fit {
         let dw = (original - l.scale) * W as f32;
         let dh = (original - l.scale) * H as f32;
         l.left += self.anchor.0 * dw;
-        if self.swap_sheet {
+        if self.split != 0 {
+            let (w, h) = (w as f32, h as f32);
+            let gh = h.min(w / aspect);
+            let gw = gh * aspect;
+            // The end tiles already carry 20 logical pixels of padding. Align
+            // their visible edges to the safe area, independent of UI scale.
+            let wide = (gw - gh * 16. / 9.).max(0.);
+            let (side, bottom) = (0.0375, 0.04);
+            let inset = (gw * side + wide * 0.09).round();
+            let floor = (gh * bottom).round();
+            l.scale = l.scale.min((gw - 2. * inset) / (W as f32 - 40.));
+            let x = (inset - 20. * l.scale).max(0.);
+            let y = (floor - 22. * l.scale).max(0.);
+            l.left = (w - gw) * 0.5 + x;
+            l.top = (h + gh) * 0.5 - H as f32 * l.scale - y;
+            l.gap = 0.;
+            l.gutter = (gw - W as f32 * l.scale - 2. * x).max(0.);
+            if l.gutter <= 0.25 {
+                l.gutter = 0.;
+            }
+            l.split = self.split;
+        } else if self.swap_sheet {
             // Projected stat icons are measured up from the bottom of the game
             // rectangle. On a 16:10 panel that is 40px below the UI safe area.
             let height = (h as f32).min(w as f32 / aspect);
@@ -108,6 +116,8 @@ pub struct Layout {
     pub left: f32,
     pub top: f32,
     pub(crate) gap: f32,
+    split: u32,
+    gutter: f32,
 }
 impl Layout {
     pub fn new((w, h): (u32, u32), aspect: f32, edges: bool) -> Self {
@@ -124,6 +134,8 @@ impl Layout {
             left: (w - W as f32 * scale) / 2.,
             top: (h - H as f32 * scale - gap) / 2.,
             gap,
+            split: 0,
+            gutter: 0.,
         }
     }
     pub fn bands(&self) -> impl Iterator<Item = (u32, u32, f32)> {
@@ -135,7 +147,41 @@ impl Layout {
         .into_iter()
         .filter(|&(_, height, _)| height > 0)
     }
+    // Vulkan samples the same canvas in physical texels. The split may
+    // fall between texels when UI size and drawable size differ.
+    pub fn column_gap(&self, canvas_width: u32) -> [f32; 2] {
+        [(self.split * canvas_width / W) as f32, self.gutter]
+    }
+    pub fn columns(&self) -> impl Iterator<Item = (u32, u32, f32)> {
+        let split = if self.split > 0 && self.gutter > 0. {
+            self.split
+        } else {
+            W
+        };
+        [
+            (0, split, self.left),
+            (
+                split,
+                W - split,
+                self.left + split as f32 * self.scale + self.gutter,
+            ),
+        ]
+        .into_iter()
+        .filter(|&(_, width, _)| width > 0)
+    }
     pub fn point(&self, x: f32, y: f32) -> Option<(f32, f32)> {
+        let x = if self.split != 0 && self.gutter > 0. {
+            let end = self.left + self.split as f32 * self.scale;
+            if x < end {
+                x
+            } else if x < end + self.gutter {
+                return None;
+            } else {
+                x - self.gutter
+            }
+        } else {
+            x
+        };
         self.bands().find_map(|(start, h, top)| {
             let local = (y - top) / self.scale;
             (local >= 0. && local < h as f32)
@@ -147,46 +193,60 @@ impl Layout {
 mod tests {
     use super::*;
     #[test]
-    fn command_hits_follow_raised_tiles_and_shortcuts_clear_the_last_member() {
+    fn split_battle_rows_follow_the_game_rectangle_at_every_ui_size() {
         use crate::{
             controls::{geometry, hit_test, Intent},
             game::{Page, View},
         };
-        for count in 3..=8 {
-            let view = View {
-                page: Page::Battle,
-                mode: 1,
-                count,
-                shortcuts: 0x227,
-                ready: true,
-                ..Default::default()
-            };
-            let (x, y, w, _) = geometry(view);
+        for (size, aspect) in [
+            ((1280, 800), 1.6),
+            ((1280, 720), 16. / 9.),
+            ((1920, 1080), 5. / 3.),
+            ((3440, 1440), 21. / 9.),
+        ] {
             for percent in (70..=100).step_by(5) {
-                let fit = Fit::for_view(view, percent);
-                let left = x + fit.command_offset(view);
-                assert!(left >= 26 && left + i32::from(count) * w <= 1254);
-                for i in 0..count {
-                    let p = ((left + w * i32::from(i) + w / 2) as f32, (y + 40) as f32);
-                    assert!(
-                        matches!(hit_test(view,fit.pointer(view,p)),Some(Intent::Row(n)) if n==i)
-                    );
-                }
-                assert!(hit_test(view, fit.pointer(view, (1150., 675.))).is_none());
-                assert!(hit_test(view, fit.pointer(view, (60., 580.))).is_none());
-                for roster in [(2, false), (3, true), (4, true)] {
-                    let v = View {
-                        battle_party: Some(roster),
-                        ..view
-                    };
-                    for (x, top, key, _) in crate::actions::actions(v) {
-                        use zakuro_core::services::hid::PadState as Pad;
-                        assert!(top + 47 < y);
-                        let hit = hit_test(v, fit.pointer(v, ((x + 12) as f32, (top + 16) as f32)));
-                        match key {
-                            Pad::A => assert!(matches!(hit, Some(Intent::Confirm))),
-                            Pad::B => assert!(matches!(hit, Some(Intent::Back))),
-                            _ => assert!(matches!(hit,Some(Intent::Shortcut(k)) if k==key)),
+                for count in 3..=8 {
+                    for battle_info in [true, false] {
+                        let v = View {
+                            page: Page::Battle,
+                            mode: 1,
+                            count,
+                            ready: true,
+                            shortcuts: 0x227,
+                            battle_info,
+                            ..Default::default()
+                        };
+                        let fit = Fit::for_view(v, percent);
+                        let ui = fit.layout(size, aspect, false);
+                        let (x, y, w, _) = geometry(v);
+                        let left = ui.left + ui.scale * 20.;
+                        let right = size.0 as f32 - ui.left - ui.gutter - ui.scale * 1260.;
+                        assert!((left - right).abs() < 1.);
+                        if size == (1280, 720) && percent == 90 {
+                            assert_eq!(left, 48.);
+                        }
+                        for i in 0..count {
+                            let pt = ui
+                                .point(
+                                    ui.left
+                                        + ui.gutter
+                                        + (x + w * i32::from(i) + w / 2) as f32 * ui.scale,
+                                    ui.top + (y + 12) as f32 * ui.scale,
+                                )
+                                .unwrap();
+                            assert!(matches!(hit_test(v,pt),Some(Intent::Row(r)) if r==i));
+                        }
+                        if ui.gutter > 0. {
+                            assert!(ui
+                                .point(
+                                    ui.left + 730. * ui.scale + ui.gutter / 2.,
+                                    ui.top + 620. * ui.scale
+                                )
+                                .is_none());
+                        }
+                        for (kx, ky, _, _) in crate::actions::actions(v) {
+                            assert!(ky + 47 < y);
+                            assert!(hit_test(v, ((kx + 10) as f32, (ky + 10) as f32)).is_some());
                         }
                     }
                 }

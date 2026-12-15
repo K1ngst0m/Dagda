@@ -169,6 +169,8 @@ pub struct DisplayParams<'a> {
     pub damage: Option<&'a [[u32; 4]]>,
     pub offset: [f32; 2],
     pub gap: f32,
+    /// Overlay split position in canvas pixels and added horizontal space.
+    pub column_gap: [f32; 2],
     pub opacity: f32,
     pub style: u32,
     pub mask: u32,

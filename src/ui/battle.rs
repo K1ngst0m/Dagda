@@ -141,6 +141,176 @@ impl Ui {
             self.canvas.fill_rect(tile, &light, tf, None);
         }
     }
+    fn skill_grid(&mut self, b: &crate::battle::Battle, help: &[String], hover: Option<u8>) {
+        let i = b.actor as usize;
+        let Some(Some(u)) = b.party.get(i) else {
+            return;
+        };
+        let top = 583;
+        self.party_frame(20, top, 386, 44, true);
+        self.battle_portrait(u, 22, top + 1, 42);
+        self.condition_tile(u, 45, top + 24, 18);
+        if let Some(rank) = b.order[i] {
+            self.turn_badge(20, top - 2, rank);
+        }
+        self.figures(72, top + 29, 24., AQUA, &u.name, 144);
+        self.gauge(222, top + 2, 172, u, 0, 20);
+        self.gauge(222, top + 22, 172, u, 1, 20);
+        self.strip(20, top + 44, 386, 76);
+        for (j, line) in self.wrap(help, 20., false, 372, 3).iter().enumerate() {
+            self.label(28, top + 65 + 23 * j as i32, 20., LIGHT, false, line, 370);
+        }
+        let start = b.skill_start as usize;
+        let selected = b.row as usize;
+        let n = b.rows.len().saturating_sub(start).min(6);
+        for pos in (0..n)
+            .filter(|pos| *pos + start != selected)
+            .chain(selected.checked_sub(start).filter(|&p| p < n))
+        {
+            let j = pos + start;
+            let Some(name) = b.rows.get(j) else { continue };
+            let on = j == selected;
+            let (x, y, w, _) = crate::controls::skill_cell(pos as u8);
+            if on {
+                let extra = 8 + (self.motion.slide() * 8.) as i32;
+                self.focus_bar(x - extra, y - 4, w + extra, 46, true);
+            } else {
+                self.metal_row(x, y, w, 38);
+            }
+            if hover == Some(j as u8) && !on {
+                self.outline(x, y, w, 38, 2, LIGHT);
+            }
+            let cost = b.costs.get(j).copied().unwrap_or_default();
+            let blocked = cost > 0 && (b.sealed || cost > u32::from(u.mp));
+            if let Some(code) = b.icons.get(j).copied().flatten() {
+                let sz = if on { 38 } else { 31 };
+                self.affinity_icon(
+                    code,
+                    if on { x - 10 } else { x + 4 },
+                    y + 19 - sz / 2,
+                    sz,
+                    b.affinities.get(j).copied().unwrap_or_default(),
+                    on,
+                );
+            }
+            self.figures(
+                x + 42,
+                y + if on { 30 } else { 28 },
+                if on { 31. } else { 26. },
+                if blocked {
+                    MUTED
+                } else if on {
+                    AQUA
+                } else {
+                    LIGHT
+                },
+                name,
+                if cost > 0 { 246 } else { 342 },
+            );
+            if cost > 0 {
+                self.price_mp(x + w - 100, y + 19, cost, blocked, on);
+            }
+        }
+        if b.rows.len() > 6 {
+            self.scroll_rail(1248, 584, 118, start, n, b.rows.len());
+        }
+    }
+    fn command_party(&mut self, b: &crate::battle::Battle, above: i32) {
+        let step = 141;
+        let mut x = 20;
+        let y = 588 - above;
+        for (i, slot) in b
+            .party
+            .iter()
+            .chain(std::iter::once(&b.partner))
+            .enumerate()
+        {
+            let Some(u) = slot else { continue };
+            let partner = i == 4;
+            let active = !partner && b.party_focus() == Some(i);
+            let w = step - 4;
+            let h = 108;
+            self.strip(x, y, w, h);
+            self.art("list", [115, 109, 140, 19], [x, y, w, 58], 0xe8ebfa, 0.87);
+            self.art(
+                "war",
+                [78, 32, 32, 33],
+                [x + 2, y + 2, 54, 54],
+                0xffffff,
+                0.9,
+            );
+            if partner {
+                self.partner_face(u.id, x + 2, y + 2, 54);
+            } else {
+                self.battle_portrait(u, x + 2, y + 2, 54);
+
+                self.condition_tile(u, x + 36, y + 1, 19);
+                if u.hp == 0 {
+                    self.center(x, y + 44, 55, 21., 0xff7061, crate::i18n::KO);
+                }
+            }
+            let lv = if partner {
+                self.strings.get(crate::i18n::ASSIST).to_string()
+            } else {
+                format!("Lv.{}", u.level)
+            };
+            self.center(x + 55, y + 22, w - 56, 19., PALE, &lv);
+            self.figures(
+                x + 57,
+                y + 47,
+                22.,
+                if active { AQUA } else { LIGHT },
+                &u.name,
+                w - 61,
+            );
+            self.gauge(x + 7, y + 60, w - 14, u, 0, 21);
+            if !partner {
+                self.gauge(x + 7, y + 82, w - 14, u, 1, 21);
+            } else {
+                for k in 0..8 {
+                    for j in 0..15 {
+                        let l = x + 9 + k * 15 + (14 - j) / 3;
+                        self.rect(
+                            l,
+                            y + 86 + j,
+                            13,
+                            1,
+                            if k < i32::from(b.assist) {
+                                if j < 3 {
+                                    0xb3ffff
+                                } else {
+                                    0x3bcdec
+                                }
+                            } else {
+                                0x474858
+                            },
+                        );
+                    }
+                }
+                if b.assist == 8 {
+                    self.center(x, y + 102, w, 20., LIGHT, crate::i18n::MAX);
+                }
+            }
+            if active {
+                self.art(
+                    "party",
+                    [162, 30, 86, 49],
+                    [x - 6, y - 6, w + 12, h + 12],
+                    0xdaffff,
+                    0.7 + 0.3 * self.motion.pulse(),
+                );
+                self.outline(x, y, w, h, 3, 0x98faff);
+            } else {
+                self.outline(x, y, w, h, 1, 0x8996aa);
+            }
+            if !partner && u.hp > 0 {
+                if let Some(rank) = b.order[i] {
+                    self.turn_badge(x + 1, y - 8, rank);
+                }
+            }
+            x += step;
+        }
+    }
     fn vitals(&mut self, x: i32, y: i32, unit: &Unit, active: bool) {
         self.party_frame(x, y, CARD_WIDTH, CARD_HEIGHT, active);
         self.battle_portrait(unit, x + 2, y + 2, CARD_HEIGHT - 4);
@@ -392,7 +562,7 @@ impl Ui {
         let edge = w - 10;
         let span = w * count;
         let cx = x + span / 2;
-        let width = span.max(392).min(2 * (1254 - cx));
+        let width = 522;
         // Reflow the lower screen's hard wraps under the same brush as the tiles.
         let mut text = String::new();
         for s in help {
@@ -407,27 +577,16 @@ impl Ui {
             text.push_str(part);
         }
         let caption = self.wrap(&[text], 22., true, width, 2);
-        self.art(
-            "panel",
-            [0, 10, 410, 108],
-            [
-                cx - width / 2 - 26,
-                t - 13,
-                width + 52,
-                h + 28 + caption.len() as i32 * 25,
-            ],
-            0xffffff,
-            1.,
-        );
+        // Keep long translations inside the command half of the screen.
+        // A text outline stays legible without a cropped rectangular backdrop.
         for (i, line) in caption.iter().enumerate() {
-            self.center(
-                cx - width / 2,
-                t + h + 29 + i as i32 * 25,
-                width,
-                22.,
-                LIGHT,
-                line,
-            );
+            let baseline = t + h + 27 + i as i32 * 24;
+            let width = (self.pixels(line, 22.) + 6).clamp(8, 520);
+            let cx = cx.min(1258 - width / 2);
+            for (x, y) in [(-2, 0), (2, 0), (0, 2), (0, -2)] {
+                self.center(cx - width / 2 + x, baseline + y, width, 22., 0x040308, line);
+            }
+            self.center(cx - width / 2, baseline, width, 22., LIGHT, line);
         }
         use crate::battle::Command;
         for (i, &command) in b.commands.iter().enumerate() {
@@ -574,6 +733,10 @@ impl Ui {
             let Some(u) = slot else { continue };
             let partner = i == b.party.len();
             let active = b.party_focus() == Some(i);
+            // Do not cut an inspection card at the skill-grid gutter.
+            if b.mode == 8 && b.rows.len() > 3 && !b.partner_line && x < 416 && x + 159 > 416 {
+                x = 437;
+            }
             self.metal_row(x, y, 159, 80);
             if active {
                 self.shade(x + 2, y + 2, 155, 76, 0x02cfee, 105);
@@ -713,7 +876,11 @@ impl Ui {
                 .all(|(i, name)| !b.rows[..i].contains(name))
             && b.horde.is_none()
             && !speaking;
-        if b.mode == 18 || simple_target {
+        if game.view.battle_bar() && b.mode == 23 {
+            self.command_party(b, game.view.battle_lift());
+            return;
+        }
+        if b.mode == 18 || simple_target || game.view.target_strip {
             if let (Some(skill), Some(Some(u))) =
                 (b.skill.as_deref(), b.party.get(b.actor as usize))
             {
@@ -735,11 +902,49 @@ impl Ui {
                 if b.cost > 0 {
                     self.price_mp(337, 35, b.cost, false, false);
                 }
+                if game.view.target_strip {
+                    // Separate the top summary and bottom strip on taller screens.
+                    self.edges = true;
+                    if !simple_target {
+                        let (x, t, w, h) = crate::controls::geometry(game.view);
+                        for (i, name) in b.rows.iter().enumerate() {
+                            let on = b.enemy_targets & (1 << i) != 0;
+                            let l = x + w * i as i32;
+                            let y = t - if on {
+                                (self.motion.slide() * 6.) as i32
+                            } else {
+                                0
+                            };
+                            if on {
+                                self.focus_bar(l, y, w - 3, h, true)
+                            } else {
+                                self.metal_row(l, y, w - 3, h)
+                            }
+                            if hover == Some(i as u8) && !on {
+                                self.outline(l, y, w - 3, h, 2, LIGHT);
+                            }
+                            let mut pad = 10;
+                            if let Some(id) = b.targets.get(i).copied().flatten() {
+                                self.face(id, l + 4, y + 4, 44);
+                                pad = 54;
+                            }
+                            self.figures(
+                                l + pad,
+                                y + 34,
+                                25.,
+                                if on { AQUA } else { LIGHT },
+                                name,
+                                w - pad - 10,
+                            );
+                        }
+                        self.action_bar(game);
+                    }
+                }
                 if simple_target {
                     let (x, y, w, h) = crate::controls::geometry(game.view);
                     self.hints
                         .hidden
-                        .push([x, y, w * i32::from(game.view.count), h]);
+                        .push([x, y - 6, w * i32::from(game.view.count), h + 6]);
                     self.action_bar(game);
                 }
                 if self.motion.inspecting() {
@@ -784,7 +989,16 @@ impl Ui {
             }
             return;
         }
-        if matches!(b.mode, 8 | 19) && active {
+        if game.view.skill_grid() && active {
+            if self.motion.inspecting() {
+                self.target_party(b, 420);
+            }
+            self.skill_grid(b, &game.help, hover);
+            return;
+        }
+        if game.view.battle_bar() {
+            self.command_party(b, game.view.battle_lift());
+        } else if matches!(b.mode, 8 | 19) && active {
             if self.motion.inspecting() {
                 self.target_party(b, 532);
             }
@@ -888,17 +1102,7 @@ impl Ui {
                 }
                 return;
             } else {
-                let left = x + self.fit.command_offset(game.view);
-                let help = if game.view.partner_line {
-                    &[][..]
-                } else {
-                    game.help.as_slice()
-                };
-                self.commands(b, (left, t, w, h), hover, help);
-            }
-            if game.view.partner_line {
-                self.floating_help(327, 15, 564, &game.help);
-            } else {
+                self.commands(b, (x, t, w, h), hover, &game.help);
                 self.command_legend(game.view);
             }
             return;

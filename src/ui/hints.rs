@@ -80,15 +80,8 @@ impl Ui {
             crate::actions::key_width(v)
         };
         let y = crate::actions::command_keys_y(v);
-        self.art(
-            "panel",
-            [0, 10, 410, 108],
-            [9, y - 8, step * n + 32, 58],
-            0xffffff,
-            1.,
-        );
         for (i, (_, _, key, label)) in actions().enumerate() {
-            let x = 28 + i as i32 * step;
+            let x = 25 + i as i32 * step;
             let key = self.binding(key);
             let width = (self.pixels(&key, 19.) + 12).clamp(28, 53);
             self.keycap(x, y + 7, width, 28, &key, 0xe4faff);
@@ -450,6 +443,7 @@ fn compact_hints_do_not_leave_buttons_under_the_first_touch() -> crate::Result<(
     game.view = crate::game::View {
         page: Page::Battle,
         mode: 19,
+        target_strip: true,
         ready: true,
         count: 2,
         shortcuts: 0x220,
@@ -462,7 +456,7 @@ fn compact_hints_do_not_leave_buttons_under_the_first_touch() -> crate::Result<(
     battle.skill = Some("Bufu".into());
     battle.enemy_targets = 1;
     game.battle = Some(battle);
-    let target = (394., 70.);
+    let target = (450., 685.);
     let (l, t, w, h) = crate::controls::geometry(game.view);
     assert!(matches!(
         ui.intent_at(game.view, target),
@@ -503,6 +497,7 @@ fn compact_hints_do_not_leave_buttons_under_the_first_touch() -> crate::Result<(
     ui.input_source(&menu);
     assert!(!ui.compact_actions());
     game.view.mode = 1;
+    game.view.target_strip = false;
     game.view.shortcuts = 0x207;
     game.view.count = 4;
     ui.hints.hidden.clear();
