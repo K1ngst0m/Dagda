@@ -272,12 +272,29 @@ impl Ui {
                 .push([origin, y, actions(mode).count() as i32 * width, 49]);
             return;
         }
+        // Reserve Auto's slot while the guest briefly disables it. Keep
+        // its inactive key out of the row count used by pointer input.
+        let inactive_auto = view.mido_line && mode == 14;
+        let left = if inactive_auto {
+            origin - width
+        } else {
+            origin
+        };
         if !self.gamepad() {
-            self.panel(origin - 9, y, actions(mode).count() as i32 * width + 16, 49);
+            self.panel(
+                left - 9,
+                y,
+                origin - left + actions(mode).count() as i32 * width + 16,
+                49,
+            );
+        }
+        if inactive_auto {
+            let (key, name) = COMMANDS[0];
+            self.hint(left + 5, y + 31, width - 11, key, name, false);
         }
         for (i, (key, name)) in actions(mode).enumerate() {
             let x = origin + i as i32 * width;
-            if i != 0 && !self.gamepad() {
+            if x != left && !self.gamepad() {
                 self.rect(x, y + 10, 1, 26, RULE);
             }
             if hover == Some(i as u8) {

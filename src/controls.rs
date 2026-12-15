@@ -1488,6 +1488,22 @@ mod tests {
         ));
     }
     #[test]
+    fn cathedral_messages_keep_next_stationary_when_auto_drops_out() {
+        for (mode, count) in [(15, 4), (14, 3)] {
+            let view = View {
+                page: Page::Dialogue,
+                mode,
+                count,
+                ready: true,
+                mido_line: true,
+                ..View::default()
+            };
+            assert!(matches!(hit_test(view,(570.,30.)), Some(Intent::Row(i)) if i==count-1));
+            assert!(hit_test(view, (1175., 30.)).is_none());
+            assert_eq!(hit_test(view, (102., 30.)).is_some(), mode == 15);
+        }
+    }
+    #[test]
     fn priced_dialogue_keeps_clicks_clear_of_the_total() {
         let view = View {
             page: Page::Dialogue,

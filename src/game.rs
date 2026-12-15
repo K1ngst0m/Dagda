@@ -81,6 +81,7 @@ pub struct View {
     pub stock: Option<(u8, u8)>,
     pub unit_zoom: bool,
     pub price_visible: bool,
+    pub mido_line: bool,
     pub shop_current: bool,
     pub item_scroll: bool,
     pub sorting_stock: bool,
@@ -823,6 +824,12 @@ impl Game {
                 next.group_targets = u32::from(b.enemy_targets);
             }
         }
+        next.mido_line = cathedral_line
+            && next.page == Page::Dialogue
+            && self
+                .camp
+                .as_ref()
+                .is_some_and(|c| matches!(c.group, 8 | 10 | 11));
         let modal_changed =
             self.choices.as_ref().map(|c| &c.lines) != choices.as_ref().map(|c| &c.lines);
         changed |= self.choices != choices;
@@ -830,6 +837,7 @@ impl Game {
         if old.page != next.page
             || old.reading_question() != next.reading_question()
             || old.shop_current != next.shop_current
+            || old.mido_line != next.mido_line
             || (old.group_targets != 0) != (next.group_targets != 0)
             || old.speakers != next.speakers
             || modal_changed
@@ -851,15 +859,9 @@ impl Game {
         }
         // Move Mido while the notices own the screen. Waiting for the
         // command grid makes its first few frames clip his glasses.
-        let mido_speaking = cathedral_line
-            && next.page == Page::Dialogue
-            && self
-                .camp
-                .as_ref()
-                .is_some_and(|c| matches!(c.group, 8 | 10 | 11));
-        crate::projection::cathedral_dialogue(mido_speaking);
+        crate::projection::cathedral_dialogue(next.mido_line);
         let search = crate::controls::cathedral(next)
-            || mido_speaking
+            || next.mido_line
             || (next.page == Page::List
                 && matches!(next.mode, crate::fusion::COMPACT | crate::fusion::SEARCH));
         crate::projection::compendium(

@@ -53,6 +53,13 @@ pub fn price_visible(m: &Memory) -> bool {
 pub fn origin(view: View) -> (i32, i32) {
     if view.skill_change {
         (38, 7)
+    } else if view.mido_line && matches!(view.mode, 14 | 15) {
+        // Leave the right side for Mido. Auto disappears for a tick
+        // between notices, so anchor Next and the other shared actions.
+        (
+            650 - width(view.mode) * actions(view.mode).count() as i32,
+            6,
+        )
     } else if view.price_visible || matches!(view.mode, SERVICE_EXIT | SERVICE_CANCEL) {
         // Below the association name and to the left of the two totals.
         (
