@@ -192,7 +192,7 @@ pub fn shop_keys(view: View) -> impl Iterator<Item = (i32, i32, i32, Pad, &'stat
         .enumerate()
         .map(move |(i, (_, key, label))| {
             if crate::shop::stock(view.mode) && label == crate::i18n::SORT {
-                (837, 126, 147, key, label)
+                (crate::controls::MARKET_STOCK.0 + 110, 126, 120, key, label)
             } else {
                 (left + i as i32 * w, top, w, key, label)
             }

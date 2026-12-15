@@ -286,59 +286,20 @@ impl Ui {
         let left = (1280 - 125 * members) / 2;
         self.compact_party(b, left, 666);
     }
-    fn skill_party(&mut self, b: &crate::battle::Battle) {
-        let focus = b.party_focus();
-        for (row, (i, u)) in b
-            .party
-            .iter()
-            .chain(std::iter::once(&b.partner))
-            .enumerate()
-            .filter_map(|(i, slot)| slot.as_ref().map(|u| (i, u)))
-            .enumerate()
-        {
-            let y = 8 + 42 * row as i32;
-            let partner = i == b.party.len();
-            let active = focus == Some(i);
-            self.party_frame(22, y, 345, 41, active);
-            if partner {
-                self.partner_face(u.id, 24, y + 1, 39);
-            } else {
-                self.battle_portrait(u, 24, y + 1, 39);
-                if u.hp != 0 {
-                    self.condition_tile(u, 46, y + 22, 18);
-                    if let Some(rank) = b.order[i] {
-                        self.turn_badge(21, y, rank);
-                    }
-                }
-            }
-            self.label(
-                71,
-                y + 27,
-                22.,
-                if active { AQUA } else { LIGHT },
-                true,
-                &u.name,
-                120,
-            );
-            self.gauge(196, y + 1, 159, u, 0, 20);
-            if partner {
-                for j in 0..8 {
-                    self.rect(
-                        199 + j * 19,
-                        y + 26,
-                        16,
-                        9,
-                        if j < i32::from(b.assist) {
-                            AQUA
-                        } else {
-                            0x4e5262
-                        },
-                    );
-                }
-            } else {
-                self.gauge(196, y + 21, 159, u, 1, 20)
-            }
+    fn caster(&mut self, b: &crate::battle::Battle, x: i32, w: i32) {
+        let i = b.actor as usize;
+        let Some(Some(u)) = b.party.get(i) else {
+            return;
+        };
+        self.party_frame(x, 8, w, 44, true);
+        self.battle_portrait(u, x + 3, 9, 42);
+        self.condition_tile(u, x + 25, 31, 18);
+        if let Some(rank) = b.order[i] {
+            self.turn_badge(x, 8, rank);
         }
+        self.label(x + 55, 37, 24., AQUA, true, &u.name, w - 238);
+        self.gauge(x + w - 175, 10, 158, u, 0, 20);
+        self.gauge(x + w - 175, 30, 158, u, 1, 20);
     }
     fn compact_party(&mut self, b: &crate::battle::Battle, left: i32, top: i32) {
         for (i, (u, partner)) in b
@@ -412,13 +373,11 @@ impl Ui {
         }
     }
     fn commands(&mut self, b: &crate::battle::Battle, x: i32, t: i32, w: i32, hover: Option<u8>) {
-        // The command strip stays behind the open ability picker.
         let count = b.commands.len() as i32;
         if count == 0 {
             return;
         }
-        let open = b.mode == 8;
-        let active = if open { b.command_row } else { b.row };
+        let active = b.row;
         let edge = w - 10;
         self.art(
             "panel",
@@ -432,15 +391,7 @@ impl Ui {
             let current = active == i as u8;
             let i = i as i32;
             let left = x + i * w + 5;
-            let up = if open {
-                if current {
-                    1.
-                } else {
-                    0.
-                }
-            } else {
-                self.motion.lift(i as u8, current)
-            };
+            let up = self.motion.lift(i as u8, current);
             let top = t + 9 - (up * 14.) as i32;
             self.command_tile(left, top, edge, current);
             let (atlas, rect) = match command {
@@ -457,7 +408,7 @@ impl Ui {
             let dst = [left + (edge - sz) / 2, top + (edge - sz) / 2 - 1, sz, sz];
             let tint = if current { 0xffffff } else { 0x181711 };
             self.art(atlas, rect, dst, tint, 1.);
-            if !open && hover == Some(i as u8) {
+            if hover == Some(i as u8) {
                 self.outline(left, top, edge, edge, 3, 0xffffff);
             }
             // Full-height glyphs need room below the bright bottom edge,
@@ -515,7 +466,7 @@ impl Ui {
             if hover == Some(i as u8) {
                 self.rect(left + 1, y + 2, 4, h - 4, LIGHT);
             }
-            let size = if on { 42 } else { 33 };
+            let size = if on { h + 3 } else { h - 8 };
             if let Some(code) = b.icons.get(i).copied().flatten() {
                 self.affinity_icon(
                     code,
@@ -545,7 +496,7 @@ impl Ui {
             self.label(
                 tx,
                 center + if on { 12 } else { 10 },
-                if on { 38. } else { 29. },
+                if on { (h + 1) as f32 } else { (h - 8) as f32 },
                 if blocked {
                     MUTED
                 } else if on {
@@ -569,8 +520,7 @@ impl Ui {
         let (color, alpha) = self.motion.cast_light(u.id);
         self.shade(x, y, size, size, color, alpha);
     }
-    fn target_party(&mut self, b: &crate::battle::Battle) {
-        let y = 432;
+    fn target_party(&mut self, b: &crate::battle::Battle, y: i32) {
         let mut x = 24;
         for (i, slot) in b
             .party
@@ -700,6 +650,53 @@ impl Ui {
             self.active = false;
             return;
         }
+        // While the guest acquires a target, keep only the current
+        // action. For distinct single targets the game already draws a
+        // marker, a line and a nameplate. Keep the full grid for ambiguous
+        // groups, mouse selection and manual inspection.
+        let simple_target = b.mode == 19
+            && self.compact_actions()
+            && (1..=3).contains(&b.rows.len())
+            && b.enemy_targets.count_ones() == 1
+            && game.view.group_targets == 0
+            && b.rows
+                .iter()
+                .enumerate()
+                .all(|(i, name)| !b.rows[..i].contains(name))
+            && b.horde.is_none()
+            && !speaking;
+        if b.mode == 18 || simple_target {
+            if let (Some(skill), Some(Some(u))) =
+                (b.skill.as_deref(), b.party.get(b.actor as usize))
+            {
+                self.metal_row(33, 10, 528, 50);
+                self.battle_portrait(u, 36, 13, 44);
+                self.label(89, 43, 24., AQUA, true, &u.name, 134);
+                if let Some(icon) = b.skill_icon {
+                    self.affinity_icon(icon, 234, 18, 33, b.skill_rank, true);
+                }
+                self.label(
+                    278,
+                    44,
+                    27.,
+                    LIGHT,
+                    true,
+                    skill,
+                    if b.cost > 0 { 179 } else { 268 },
+                );
+                if b.cost > 0 {
+                    self.price_mp(465, 35, b.cost, false, false);
+                }
+                if simple_target {
+                    let (x, y, w, h) = crate::controls::geometry(game.view);
+                    self.hints
+                        .hidden
+                        .push([x, y, w * i32::from(game.view.count), h]);
+                    self.action_bar(game);
+                }
+                return;
+            }
+        }
         self.action_bar(game);
         // Effects and Analyze use the full scene for statistics. Leave
         // the party's original stats and the enemy portrait unobscured.
@@ -736,10 +733,12 @@ impl Ui {
             }
             return;
         }
-        if b.mode == 8 && active {
-            self.skill_party(b);
+        if matches!(b.mode, 8 | 19) && active {
+            if self.motion.inspecting() {
+                self.target_party(b, if b.mode == 8 { 502 } else { 205 });
+            }
         } else if game.view.horizontal_party && b.mode != 19 {
-            self.target_party(b);
+            self.target_party(b, 432);
         } else if b.mode != 6 {
             let mut y = 26;
             let focus = b.party_focus();
@@ -812,11 +811,30 @@ impl Ui {
         let (x, t, w, h) = crate::controls::geometry(game.view);
         if b.mode == 8 || b.mode == 1 {
             if b.mode == 8 {
-                let width = (342 / b.commands.len().max(1) as i32).min(61);
-                self.commands(b, 32, 496, width, None);
+                let width = w + 34;
+                self.caster(b, x - 5, width);
                 self.ability_picker(b, hover, (x, t, w, h));
-                // Leave the guest's transient preemptive message its own lane.
-                self.floating_help(18, 578, 604, &game.help);
+                let bottom = t + h * i32::from(game.view.count.min(6)) + 13;
+                if game.view.count >= 5 && !game.help.is_empty() {
+                    self.panel(x - 5, bottom, width, 58);
+                    for (i, line) in self
+                        .wrap(&game.help, 20., false, width - 26, 2)
+                        .iter()
+                        .enumerate()
+                    {
+                        self.label(
+                            x + 8,
+                            bottom + 22 + 24 * i as i32,
+                            20.,
+                            LIGHT,
+                            false,
+                            line,
+                            width - 26,
+                        );
+                    }
+                } else {
+                    self.floating_help(x - 5, bottom, width, &game.help);
+                }
                 return;
             } else {
                 self.commands(b, x, t, w, hover);

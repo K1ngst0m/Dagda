@@ -883,13 +883,13 @@ impl Battle {
         }
         // Group and self confirmations have no cursor. It retains the
         // selected command and pending cost just like an enemy target.
-        if matches!(mode, 19 | 35 | 36) && command == Some(Command::Flynn) {
+        if matches!(mode, 18 | 19 | 35 | 36) && command == Some(Command::Flynn) {
             if let Some((name, icon, cost)) = joint() {
                 b.skill = Some(name);
                 b.skill_icon = icon;
                 b.cost = cost;
             }
-        } else if matches!(mode, 19 | 35 | 36) && command_row == 0 {
+        } else if matches!(mode, 18 | 19 | 35 | 36) && command_row == 0 {
             if let (Some(user), Some((rows, ids, gun))) = (slots[actor], skills()) {
                 b.skill = rows.get(selected as usize).cloned();
                 b.skill_icon = match selected {

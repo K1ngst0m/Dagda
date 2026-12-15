@@ -11,7 +11,12 @@ impl Ui {
         row: Option<u8>,
         hover: Option<u8>,
     ) {
-        self.panel(x - 9, top - 54, w + 18, 54 + 94 * c.pairs.len() as i32);
+        let step = if row.is_none() && c.pairs.len() == 3 {
+            80
+        } else {
+            94
+        };
+        self.panel(x - 9, top - 54, w + 18, 54 + step * c.pairs.len() as i32);
         self.label(
             x + 14,
             top - 17,
@@ -22,11 +27,11 @@ impl Ui {
             w - 28,
         );
         for (i, pair) in c.pairs.iter().enumerate() {
-            let y = top + 94 * i as i32;
+            let y = top + step * i as i32;
             if row == Some(i as u8) {
                 self.focus_bar(x - 7, y - 2, w + 7, 90, true);
             } else {
-                self.metal_row(x, y, w, 86);
+                self.metal_row(x, y, w, step - 6);
             }
             for (j, id) in pair.portraits.iter().enumerate() {
                 self.face(*id, x + 10 + j as i32 * 71, y + 14, 56);
@@ -256,7 +261,7 @@ impl Ui {
             }
             if let Some(label) = list.secondary.get(i).filter(|s| !s.is_empty()) {
                 let l = left + w - 80;
-                let t = top + 10;
+                let t = top + (h - 26) / 2;
                 self.rect(l, t, 65, 26, 0x101710);
                 self.outline(l, t, 65, 26, 2, 0xc3eb37);
                 self.center(l, t + 20, 65, 19., 0xeeff64, label);
@@ -264,7 +269,9 @@ impl Ui {
         }
         if recipe {
             self.floating_help(664, 478, 586, &list.help);
-        } else if compact || game.view.count <= 2 {
+        } else if compact {
+            self.floating_help(x - 11, y + height + 20, width + 22, &list.help);
+        } else if game.view.count <= 2 {
             self.floating_help(707, 414, 544, &list.help);
         } else {
             self.floating_help(30, 452, 770, &list.help);

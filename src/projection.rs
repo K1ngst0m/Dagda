@@ -74,8 +74,16 @@ std::thread_local! {
     static SIGN_WIDTH: std::cell::Cell<f32> = const { std::cell::Cell::new(126.) };
     static GLYPH_END: std::cell::Cell<f32> = const { std::cell::Cell::new(0.) };
     static TOKYO_SIGN: std::cell::Cell<Option<(f32,f32)>> = const { std::cell::Cell::new(None) };
+    static RESULT_SCALE: std::cell::Cell<f32> = const { std::cell::Cell::new(1.) };
+    static BOOK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static SHIFT: std::cell::Cell<f32> = const { std::cell::Cell::new(0.) };
     static SIGN_OVER_MAP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+pub fn result_cards(scale: f32) {
+    RESULT_SCALE.set(scale);
+}
+pub fn compendium(active: bool) {
+    BOOK.set(active);
 }
 pub fn take_field_sign() -> bool {
     SIGN_OVER_MAP.replace(false)
@@ -217,6 +225,50 @@ pub fn overlay(
         max_y = max_y.max(v[0][1]);
     }
     let solid = regs[REG_TEXTURE_CONFIG] & 1 == 0;
+    let scale = RESULT_SCALE.get();
+    // The UI uses a 16:9 design canvas, including when the physical
+    // viewport is narrower. Map the reflowed columns into that rectangle.
+    let fit = inverse.min(BASE / WIDE);
+    if scale < 1. && min_y >= 39. && max_y <= 151. && max_x - min_x <= 110. {
+        // XP gauges, particle highlights and portraits all use the same
+        // local coordinates. Leave the partner and both loot columns intact.
+        for v in vertices {
+            let p = &mut v[0];
+            let x = 13. + (p[0] - 13.) * scale;
+            let y = 94. + (p[1] - 94.) * scale;
+            p[0] = 200. + (x - 200.) * fit;
+            p[1] = 120. + (y - 120.) * (fit / inverse);
+        }
+        return;
+    }
+    // Compendium art can span several quads (Senri's foot, for example).
+    // Apply one transform per layer, keeping the heading and wallet fixed.
+    if BOOK.get() {
+        let depth = vertices[0][0][2];
+        // Lift the entire guest tab strip above the host action keys.
+        if depth == 127. / 256. && min_y >= 219. && max_y <= 235. {
+            for v in &mut *vertices {
+                v[0][1] -= 16.;
+            }
+        }
+        let portrait = depth == 125. / 256. && regs[REG_TEXTURE0_DIMENSIONS] == 0x01000100;
+        let sheet = min_y >= 35. && max_y <= 219. && max_x <= 215. && depth <= 40. / 256.;
+        if portrait || sheet {
+            let (cx, cy, scale) = if portrait {
+                (340., 128., 0.44)
+            } else {
+                (137., 128., 0.74)
+            };
+            for v in vertices {
+                let p = &mut v[0];
+                let x = cx + (p[0] - if portrait { 256. } else { 0. }) * scale;
+                let y = cy + (p[1] - 128.) * scale;
+                p[0] = 200. + (x - 200.) * fit;
+                p[1] = 120. + (y - 120.) * (fit / inverse);
+            }
+            return;
+        }
+    }
     // The field's upper banner uses a split black plate and a two-pixel rule.
     if solid && min_y == 0. && max_y == 22. && max_x == 150. {
         FIELD_BANNER.set(true);
@@ -312,6 +364,59 @@ pub fn overlay(
 mod planes {
     use super::*;
     use zakuro_gpu::{registers::REG_TEXTURE_CONFIG, shader::ShaderUnit};
+    #[test]
+    fn reserve_cards_leave_both_payout_bands_untouched() {
+        let mut vs = ShaderUnit::default();
+        vs.float_uniforms[1] = [-0.005, 0., 0., 1.];
+        let draw = |top: f32, bottom: f32| {
+            let mut quad =
+                [(304., top), (381., top), (304., bottom), (381., bottom)].map(|(x, y)| {
+                    let mut v = [[0.; 4]; 16];
+                    v[0] = [x, y, 0.57421875, 1.];
+                    v
+                });
+            overlay(BASE / WIDE, &[0; 1024], &vs, &mut quad);
+            quad.map(|v| v[0])
+        };
+        let partner = draw(151., 167.);
+        let item = draw(188., 206.);
+        let card = draw(40., 147.);
+        result_cards(0.5);
+        let moved = draw(40., 147.);
+        assert_eq!(draw(151., 167.), partner);
+        assert_eq!(draw(188., 206.), item);
+        result_cards(1.);
+        assert!(moved[1][0] < card[0][0]);
+        assert_eq!(draw(40., 147.), card);
+    }
+    #[test]
+    fn compendium_keeps_split_portraits_connected_and_wallet_fixed() {
+        let mut vs = ShaderUnit::default();
+        vs.float_uniforms[1] = [-0.005, 0., 0., 1.];
+        let mut regs = [0; 1024];
+        regs[zakuro_gpu::registers::REG_TEXTURE0_DIMENSIONS] = 0x01000100;
+        regs[REG_TEXTURE_CONFIG] = 1;
+        for aspect in [TALL, BASE, WIDE, ULTRA] {
+            let draw = |x: f32, y: f32, z: f32| {
+                let mut q = [[[0.; 4]; 16]; 4];
+                for p in &mut q {
+                    p[0] = [x, y, z, 1.];
+                }
+                q[1][0][0] = 202.;
+                overlay(BASE / aspect, &regs, &vs, &mut q);
+                q.map(|v| v[0])
+            };
+            let wallet = draw(259., 19., 245. / 256.);
+            compendium(true);
+            assert_eq!(wallet, draw(259., 19., 245. / 256.));
+            let foot = draw(146., 86., 125. / 256.);
+            let body = draw(202., 86., 125. / 256.);
+            compendium(false);
+            assert_eq!(foot[1], body[0]);
+            assert!(foot[0][0] > 260.);
+        }
+    }
+
     #[test]
     fn field_signs_use_projected_bounds_without_changing_the_draw() {
         let mut vs = ShaderUnit::default();

@@ -112,6 +112,7 @@ fn color(value: u32) -> tiny_skia::Color {
 }
 pub struct Ui {
     pub edges: bool,
+    sheet_scale: f32,
     pub canvas: Pixmap,
     fonts: [FontArc; 2],
     plates: metal::Plates,
@@ -167,6 +168,7 @@ impl Ui {
         }
         Ok(Self {
             edges: false,
+            sheet_scale: 1.,
             plates: Default::default(),
             cache: Default::default(),
             art: assets::Art::new(title, codec),
@@ -186,6 +188,12 @@ impl Ui {
     // All input, animation and layout stay in 1280×720 logical units.
     // Only rasterization depends on the drawable size (which may differ from SDL points).
     pub fn resize(&mut self, out: (u32, u32), aspect: f32) {
+        let sheet = crate::projection::WIDE
+            / aspect.clamp(crate::projection::BASE, crate::projection::WIDE);
+        if self.sheet_scale != sheet {
+            self.sheet_scale = sheet;
+            self.invalidate();
+        }
         let k = layout::Layout::new(out, aspect, false).scale;
         let (w, h) = ((W as f32 * k).round() as u32, (H as f32 * k).round() as u32);
         if (w, h) == (self.canvas.width(), self.canvas.height()) || w == 0 || h == 0 {
@@ -199,6 +207,18 @@ impl Ui {
             self.invalidate();
             self.generation = self.generation.wrapping_add(1);
         }
+    }
+    pub fn intent_at(&self, view: crate::game::View, (x, y): (f32, f32)) -> Option<Intent> {
+        if view.page == Page::Stats && view.choice.is_none() && y < 614. {
+            return hit_test(
+                view,
+                (
+                    640. + (x - 640.) / self.sheet_scale,
+                    360. + (y - 360.) / self.sheet_scale,
+                ),
+            );
+        }
+        hit_test(view, (x, y))
     }
     fn density(&self) -> (f32, f32) {
         (
@@ -456,17 +476,17 @@ impl Ui {
             if view.page == Page::Save && view.mode == 11 && game.choices.is_some() {
                 if let Some(s) = saved {
                     self.edges = true;
-                    self.panel(708, 118, 520, 106);
-                    self.rect(708, 118, 520, 3, 0xffbc47);
+                    // Reuse the empty name strip so the preview doesn't
+                    // obscure the character between the stats and the reply.
                     let question = format!(
                         "{} {:02}  ·  Lv.{} ?",
                         self.strings.get(crate::i18n::OVERWRITE_SLOT),
                         current + 1,
                         s.level
                     );
-                    self.center(720, 159, 496, 30., LIGHT, &question);
-                    self.label(729, 202, 24., AQUA, true, s.description(), 335);
-                    self.center(1069, 202, 147, 25., LIGHT, &duration(s));
+                    self.label(514, 75, 23., 0xffbc47, true, &question, 261);
+                    self.label(789, 75, 22., AQUA, true, s.description(), 280);
+                    self.center(1078, 75, 147, 23., LIGHT, &duration(s));
                 }
             }
             return;
@@ -738,7 +758,7 @@ impl Ui {
             12 | 13 => "DDS",
             _ => crate::i18n::CAMP,
         };
-        if !targeting {
+        if !targeting && !crate::controls::cathedral(game.view) {
             self.panel(550, 24, 180, 61);
             self.center(550, 65, 180, 32., AQUA, title);
         }
@@ -998,7 +1018,11 @@ impl Ui {
         self.art(
             "panel",
             [0, 11, 410, 110],
-            [-38, rail, 1356, 174],
+            if cathedral {
+                [10, rail, 560, 147]
+            } else {
+                [-38, rail, 1356, 174]
+            },
             0xffffff,
             1.,
         );
@@ -1134,15 +1158,15 @@ impl Ui {
         }
         if cathedral {
             if let Some(cmd) = c.entries.get(c.row as usize) {
-                self.panel(30, 458, 778, 49);
-                self.label(52, 491, 23., LIGHT, false, &cmd.help, 738);
+                self.panel(33, 458, 505, 49);
+                self.label(48, 491, 23., LIGHT, false, &cmd.help, 475);
             }
             if !self.compact_actions() {
                 use zakuro_core::services::hid::PadState as Pad;
-                self.hint(874, 489, 156, Pad::B, crate::i18n::BACK, true);
-                self.hint(1050, 489, 180, Pad::A, crate::i18n::OK, game.can_confirm());
+                self.hint(558, 401, 141, Pad::B, crate::i18n::BACK, true);
+                self.hint(558, 455, 141, Pad::A, crate::i18n::OK, game.can_confirm());
             } else {
-                self.hints.hidden.push([860, 455, 390, 53]);
+                self.hints.hidden.push([553, 367, 151, 107]);
             }
             return;
         }
@@ -1228,6 +1252,14 @@ impl Ui {
         }
         if game.view.prompt_controls() {
             for (x, y, key, label) in crate::controls::prompt_keys(game.view) {
+                if self.gamepad()
+                    && !self.motion.inspecting()
+                    && (crate::controls::story_reply(game.view)
+                        || (game.view.page == Page::Save && game.view.mode == 11))
+                {
+                    self.hints.hidden.push([x, y, 130, 46]);
+                    continue;
+                }
                 self.shade(x, y, 129, 46, BG, 230);
                 self.hint(x + 3, y + 30, 124, key, label, true);
             }
@@ -1308,7 +1340,7 @@ impl Ui {
         pointer: Option<(f32, f32)>,
         keyboard: Option<(&Request, &str)>,
     ) -> bool {
-        let hover = match pointer.and_then(|p| hit_test(game.view, p)) {
+        let hover = match pointer.and_then(|p| self.intent_at(game.view, p)) {
             Some(Intent::Row(r)) => Some(r),
             _ => None,
         };

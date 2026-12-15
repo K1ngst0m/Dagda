@@ -36,7 +36,8 @@ impl Ui {
             self.panel(23, 652, 810, 66);
             self.label(43, 694, 23., LIGHT, false, &list.help.join("  "), 763);
         } else if shop::stock(list.mode) {
-            self.floating_help(641, 539, 609, &list.help);
+            let (left, _, width, _) = crate::controls::MARKET_STOCK;
+            self.floating_help(left - 12, 539, width + 24, &list.help);
         } else {
             self.floating_help(46, 359, 538, &list.help);
         }
@@ -134,7 +135,7 @@ impl Ui {
             AQUA,
             true,
             &list.heading,
-            if shop::stock(list.mode) { 175 } else { w - 73 },
+            if shop::stock(list.mode) { 97 } else { w - 73 },
         );
         if !narrow {
             let value = if matches!(list.mode, shop::SELL | shop::SELL_NUMBER) {
@@ -142,8 +143,8 @@ impl Ui {
             } else {
                 crate::i18n::PRICE
             };
-            self.center(x + w - 244, y - 18, 120, 22., LIGHT, value);
-            self.center(x + w - 120, y - 18, 94, 22., LIGHT, crate::i18n::HAVE);
+            self.center(x + w - 171, y - 18, 96, 22., LIGHT, value);
+            self.center(x + w - 74, y - 18, 56, 22., LIGHT, crate::i18n::HAVE);
         } else if let Some(fit) = &list.fitting {
             self.center(
                 x + w - 101,
@@ -226,10 +227,10 @@ impl Ui {
                     col,
                     true,
                     &e.name,
-                    w - 288,
+                    w - 218,
                 );
-                self.center(x + w - 244, top + 26, 120, 24., LIGHT, value.trim());
-                self.center(x + w - 120, top + 26, 94, 24., PALE, amount.trim());
+                self.center(x + w - 171, top + 26, 96, 24., LIGHT, value.trim());
+                self.center(x + w - 74, top + 26, 56, 24., PALE, amount.trim());
             }
         }
     }
@@ -387,7 +388,8 @@ impl Ui {
         let (x, y, w, h) = crate::controls::geometry(game.view);
         if let Some(stock) = game.sort_stock.as_ref().filter(|_| game.view.sorting_stock) {
             self.market_rows(stock, None);
-            self.floating_help(641, 539, 609, &stock.help);
+            let (left, _, width, _) = crate::controls::MARKET_STOCK;
+            self.floating_help(left - 12, 539, width + 24, &stock.help);
         }
         if list.mode == crate::camp::PARTNER {
             if game.choices.is_some() {

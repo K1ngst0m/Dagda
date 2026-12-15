@@ -634,7 +634,7 @@ fn play(
                 if let Some(intent) = host
                     .pointer
                     .filter(|&p| ui.as_ref().is_none_or(|ui| ui.pointer_allowed(p)))
-                    .and_then(|p| controls::hit_test(observer.view, p))
+                    .and_then(|p| ui.as_ref()?.intent_at(observer.view, p))
                 {
                     nav.command(&observer, observer.view, intent, frame);
                 }

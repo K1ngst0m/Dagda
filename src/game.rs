@@ -557,7 +557,16 @@ impl Game {
         if matches!(next.page, Page::Units | Page::Battle) {
             if next.mode < crate::fusion::FIRST {
                 let mask = crate::actions::read(mem).unwrap_or_default();
-                next.shortcuts = crate::actions::combat_shortcuts(next, mask);
+                // The skill's action strip survives closing the list. The
+                // target controller is still empty during this handoff.
+                next.shortcuts = if next.page == Page::Battle
+                    && next.mode == 18
+                    && self.battle.as_ref().is_some_and(|b| b.skill.is_some())
+                {
+                    0
+                } else {
+                    crate::actions::combat_shortcuts(next, mask)
+                };
                 if next.page == Page::Battle
                     && next.shortcuts != 0
                     && self.battle.as_ref().is_some_and(|b| b.visible())
@@ -786,6 +795,7 @@ impl Game {
             next.partner_level = *slot >= 25;
         }
         changed |= results != self.results;
+        crate::projection::result_cards(crate::results::card_scale(results.as_ref()));
         self.results = results;
         if let Some(row) = self.title_notice {
             if next.page == Page::Title && next.choice.is_none() && next.row == row {
@@ -835,7 +845,15 @@ impl Game {
         if changed || old != next {
             next.revision += 1
         }
-        let search = next.page == Page::List && next.mode == crate::fusion::COMPACT;
+        let search = crate::controls::cathedral(next)
+            || (next.page == Page::List && next.mode == crate::fusion::COMPACT);
+        crate::projection::compendium(
+            next.page == Page::List
+                && matches!(
+                    next.mode,
+                    crate::fusion::BOOK | crate::fusion::REGISTER | crate::fusion::PREVIOUS
+                ),
+        );
         self.mido_offset = if search {
             (self.mido_offset + 1).min(14)
         } else {

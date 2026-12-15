@@ -80,12 +80,38 @@ pub enum Summary {
         entries: Vec<Gain>,
         partners: Vec<Gain>,
         rewards: Vec<Reward>,
+        last_card: usize,
     },
     Points(u32),
     Level {
         slot: u8,
         list: crate::inventory::List,
     },
+}
+// Use empty active slots when available. On a crowded results page the
+// reserve grid becomes narrower before reducing the in-game card size.
+pub fn reserve_columns(last_card: usize, stock: usize, partners: usize) -> usize {
+    let limit = if last_card <= 1 || stock + partners > 24 {
+        4
+    } else {
+        3
+    };
+    stock.max(partners).clamp(1, limit)
+}
+pub fn card_scale(results: Option<&Summary>) -> f32 {
+    let Some(Summary::Stock {
+        entries,
+        partners,
+        last_card,
+        ..
+    }) = results
+    else {
+        return 1.;
+    };
+    let columns = reserve_columns(*last_card, entries.len(), partners.len());
+    let right = 98. + *last_card as f32 * 95.;
+    let room = (1280. - 40. - 135. * columns as f32 - 152.) / 3.;
+    ((room - 13.) / (right - 13.)).min(1.)
 }
 // The preferred partner takes the first payout meter even when that
 // partner is not stored in slot zero. Disabled slots still occupy a meter.
@@ -180,6 +206,10 @@ impl Summary {
                     } else {
                         rewards(m, p, phase)?
                     },
+                    last_card: slots[24..27]
+                        .iter()
+                        .rposition(|&slot| slot < 24)
+                        .map_or(0, |i| i + 1),
                     entries: stock,
                     partners,
                 })

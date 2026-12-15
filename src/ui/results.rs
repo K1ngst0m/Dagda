@@ -91,58 +91,19 @@ impl Ui {
                 entrance,
                 entries,
                 partners,
-                rewards,
+                last_card,
+                ..
             } => {
-                // The original second column sits under the reserve gauges.
-                // Reflow both item columns into the left half of the strip.
-                if !rewards.is_empty() {
-                    self.rect(0, 510, 1280, 210, 0x01060b);
-                    self.panel(18, 518, 574, 190);
-                    self.label(38, 554, 26., AQUA, true, crate::i18n::OBTAINED, 528);
-                    let cols = if rewards.len() <= 3 { 1 } else { 2 };
-                    let w = 552 / cols;
-                    for (i, item) in rewards.iter().enumerate() {
-                        let left = 31 + (i as i32 % cols) * w;
-                        let top = 564 + (i as i32 / cols) * 45;
-                        self.rect(left, top, w - 8, 1, RULE);
-                        if let Some(icon) = item.icon {
-                            self.element(icon, left + 6, top + 7, 29);
-                        }
-                        let inset = if item.new {
-                            self.art(
-                                "result",
-                                [45, 0, 32, 15],
-                                [left + 39, top + 12, 43, 21],
-                                0xe3f548,
-                                1.,
-                            );
-                            86
-                        } else {
-                            42
-                        };
-                        self.label(
-                            left + inset,
-                            top + 30,
-                            23.,
-                            LIGHT,
-                            true,
-                            &item.name,
-                            w - inset - 64,
-                        );
-                        self.center(
-                            left + w - 70,
-                            top + 30,
-                            62,
-                            21.,
-                            AQUA,
-                            &format!("×{}", item.count),
-                        );
-                    }
-                }
-                let rows = (entries.len().div_ceil(4) + partners.len().div_ceil(4)) as i32;
-                let h = (176 / rows.max(1)).min(68);
-                let mut y = 700 - rows * h;
-                self.panel(610, y - 9, 650, rows * h + 19);
+                // Both columns of Obtained and the partner stay entirely
+                // guest-rendered, including their reveal and level-up effects.
+                let cols =
+                    crate::results::reserve_columns(*last_card, entries.len(), partners.len());
+                let rows = (entries.len().div_ceil(cols) + partners.len().div_ceil(cols)) as i32;
+                let h = (300 / rows.max(1)).min(68);
+                let mut y = 282 - rows * h / 2;
+                let width = 110 + cols as i32 * 135;
+                let left = 1260 - width;
+                self.panel(left, y - 9, width, rows * h + 19);
                 let mut offset = 0;
                 for (group, label, human) in [
                     (entries, crate::i18n::STOCK, false),
@@ -151,15 +112,23 @@ impl Ui {
                     if group.is_empty() {
                         continue;
                     }
-                    self.rect(620, y, 630, 1, RULE);
-                    self.label(623, y + (h / 2 + 6).min(30), 20., AQUA, true, label, 82);
+                    self.rect(left + 10, y, width - 20, 1, RULE);
+                    self.label(
+                        left + 13,
+                        y + (h / 2 + 6).min(30),
+                        20.,
+                        AQUA,
+                        true,
+                        label,
+                        82,
+                    );
                     for (i, g) in group.iter().enumerate() {
                         offset += slide(*entrance, i / 4 + if human { 6 } else { 0 });
-                        let x = 709 + i as i32 % 4 * 135 + offset * 135 / 74;
+                        let x = left + 99 + (i % cols) as i32 * 135 + offset * 135 / 74;
                         if x >= 1280 {
                             continue;
                         }
-                        let top = y + i as i32 / 4 * h;
+                        let top = y + (i / cols) as i32 * h;
                         let sz = (h - 7).min(47);
                         if human {
                             self.partner_face(g.unit.id, x, top + 3, sz);
@@ -212,7 +181,7 @@ impl Ui {
                         self.rect(left, top + h - 5, w, 3, RULE);
                         self.rect(left, top + h - 5, w * g.progress as i32 / 44, 3, AQUA);
                     }
-                    y += h * (group.len().div_ceil(4) as i32);
+                    y += h * (group.len().div_ceil(cols) as i32);
                 }
             }
             Summary::Level { list, .. } => {
@@ -257,64 +226,55 @@ impl Ui {
             return;
         }
         let (x, y, w, h) = crate::controls::geometry(game.view);
-        self.panel(551, 279, 226, 51);
-        self.label(561, 312, 22., AQUA, true, crate::i18n::REMAINING, 114);
+        // The game already draws the sheet, including its fill and level-up
+        // animations. Only annotate the gutter and the empty change cells.
+        let scale = self.sheet_scale;
+        let sy = |y: i32| (360. + (y - 360) as f32 * scale).round() as i32;
+        let gutter = (640. + (x - 640) as f32 * scale).round() as i32;
+        self.label(530, sy(76), 22., AQUA, true, crate::i18n::REMAINING, 153);
         self.center(
-            677,
-            312,
-            92,
-            24.,
+            686,
+            sy(76),
+            128,
+            25.,
             LIGHT,
             &format!("{} / {}", s.remaining, s.total),
         );
-        // Keep HP, MP and resistance emblems on the original stat sheet.
-        // Replace only the five stat rows, leaving the level-up art on the right.
-        self.rect(0, y - 6, x + w + 14, h * 5 + 12, 0x060d15);
-        for (i, (&name, &(prev, cur))) in [
-            crate::i18n::ST,
-            crate::i18n::DX,
-            crate::i18n::MA,
-            crate::i18n::AG,
-            crate::i18n::LU,
-        ]
-        .iter()
-        .zip(&s.values[2..])
-        .enumerate()
-        {
-            let top = y + i as i32 * h;
-            if i == usize::from(s.row) {
-                self.cursor(x, top, w, h - 2)
-            } else {
-                self.metal_row(x, top, w, h - 2)
+        for (i, &(prev, cur)) in s.values[2..].iter().enumerate() {
+            let mid = sy(y + i as i32 * h + h / 2);
+            if s.ready && i == usize::from(s.row) {
+                let pulse = self.motion.pulse();
+                self.art(
+                    "selection",
+                    [140, 74, 25, 20],
+                    [gutter + 2 + (4. * pulse) as i32, mid - 11, 30, 24],
+                    0xbcf5ff,
+                    0.72 + 0.28 * pulse,
+                );
             }
             if hover == Some(i as u8) {
-                self.rect(x + w - 6, top, 4, h - 2, LIGHT)
+                self.rect((gutter - 6).max(0), mid - 17, 4, 34, LIGHT);
             }
-            self.label(x + 51, top + 31, 29., AQUA, true, name, 64);
-            self.center(x + 116, top + 31, 79, 27., LIGHT, &prev.to_string());
-            self.rect(x + 202, top + 15, 303, 16, 0x202b38);
-            let val = |v: u16| 303 * i32::from(v.min(400)) / 400;
-            self.rect(
-                x + 202,
-                top + 15,
-                val(cur),
-                16,
-                if cur > prev { 0xa6f759 } else { AQUA },
-            );
-            self.rect(x + 202, top + 15, val(prev), 16, 0x397ca4);
-            self.center(x + 515, top + 31, 36, 24., AQUA, ">");
-            self.center(
-                x + 558,
-                top + 31,
-                95,
-                29.,
-                if cur > prev { 0xaafa52 } else { LIGHT },
-                &cur.to_string(),
-            );
+            if cur > prev {
+                self.center(
+                    x + w - 106,
+                    mid + 10,
+                    100,
+                    26.,
+                    0xaafa52,
+                    &format!("+{}", cur - prev),
+                );
+            }
         }
         if s.ready {
-            self.panel(17, 0, 749, 34);
-            self.label(31, 25, 21., LIGHT, false, &s.help.join(" "), 716);
+            if !s.help.is_empty() {
+                self.shade(0, 0, 765, if scale > 1. { 28 } else { 34 }, BG, 213);
+                self.label(31, 25, 21., LIGHT, true, &s.help.join(" "), 716);
+            }
+            if self.gamepad() && !self.motion.inspecting() {
+                self.hints.hidden.push([860, 632, 390, 75]);
+                return;
+            }
             self.hint(869, 679, 164, Pad::B, crate::i18n::RESET, true);
             self.hint(1055, 679, 173, Pad::A, crate::i18n::ALLOT, true);
         }
@@ -359,6 +319,7 @@ fn reserve_xp_keeps_its_last_digit_at_every_row_count() -> crate::Result<()> {
                     entries: (0..4 * stock).map(|_| gain(0)).collect(),
                     partners,
                     rewards: vec![],
+                    last_card: 0,
                 };
                 ui.canvas.fill(tiny_skia::Color::TRANSPARENT);
                 ui.results(&summary, Default::default(), None);
@@ -366,7 +327,8 @@ fn reserve_xp_keeps_its_last_digit_at_every_row_count() -> crate::Result<()> {
                     .clone_rect(
                         tiny_skia::IntRect::from_xywh(
                             1164 * scale as i32,
-                            632 * scale as i32,
+                            (282 + rows as i32 * (300 / rows as i32).min(68) / 2 - 66)
+                                * scale as i32,
                             85 * scale,
                             68 * scale,
                         )

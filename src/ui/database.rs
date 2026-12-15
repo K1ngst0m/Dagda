@@ -23,18 +23,16 @@ impl Ui {
         ) {
             let height = h * list.entries.len() as i32;
             let current = view.mode == crate::fusion::REGISTER;
-            // Cover the sheet beneath short lists as well as full pages.
-            self.rect(0, 106, 604, 554, 0x081119);
             self.panel(x - 16, y - 50, w + 32, height + 66);
-            self.label(x, y - 16, 28., AQUA, true, &list.heading, w - 158);
+            self.label(x, y - 16, 23., AQUA, true, &list.heading, w - 113);
             self.label(
-                x + w - 148,
+                x + w - 106,
                 y - 16,
-                22.,
+                20.,
                 LIGHT,
                 true,
                 crate::i18n::SUMMON_COST,
-                148,
+                106,
             );
             self.list_frame(x, y, w, h, list, true);
             for (i, e) in list.entries.iter().enumerate() {
@@ -50,18 +48,18 @@ impl Ui {
                 if e.id != 0 {
                     self.face(e.id, x + 2, top + 1, h - 2);
                 }
-                self.label(x + 42, top + 27, 22., color, true, &e.detail, 146);
+                self.label(x + 40, top + 26, 20., color, true, &e.detail, 105);
                 self.label(
-                    x + 194,
+                    x + 150,
                     top + 27,
-                    if on { 28. } else { 24. },
+                    if on { 26. } else { 23. },
                     color,
                     true,
                     &e.name,
-                    221,
+                    w - 238,
                 );
                 if let Some(value) = list.secondary.get(i) {
-                    let space = 92;
+                    let space = 82;
                     self.center(
                         x + w - space,
                         top + 27,

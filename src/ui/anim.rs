@@ -14,6 +14,7 @@ pub struct Motion {
     phase_started: u64,
     hint_start: u64,
     hint_requested: bool,
+    recalled: bool,
     pressed: Option<u64>,
     held: bool,
     before: u8,
@@ -118,6 +119,9 @@ impl Motion {
     pub fn inspecting(&self) -> bool {
         self.hint_requested
     }
+    pub fn recalled(&self) -> bool {
+        self.recalled && self.hint_alpha() != 0
+    }
     pub fn hint_alpha(&self) -> u8 {
         let age = self.now.saturating_sub(self.hint_start);
         (255. * (1. - eased(age.saturating_sub(72), 16))).round() as u8
@@ -148,6 +152,7 @@ impl Motion {
             || v.ready && !self.last.ready
         {
             self.hint_start = now;
+            self.recalled = self.hint_requested;
         }
         if v.page != self.last.page || v.mode != self.last.mode {
             self.phase_started = now;
@@ -603,7 +608,11 @@ mod tests {
         m.tick(&game, 196, false);
         assert_eq!(m.hint_alpha(), 255);
         m.request_hints(false);
+        m.tick(&game, 276, false);
+        assert!(m.recalled() && !m.inspecting());
+        assert!((120..=135).contains(&m.hint_alpha()));
         m.tick(&game, 300, false);
+        assert!(!m.recalled());
         assert_eq!(m.hint_alpha(), 0);
         game.view.shortcuts = 5;
         m.tick(&game, 301, false);

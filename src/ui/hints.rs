@@ -35,10 +35,14 @@ impl Ui {
     }
     pub(super) fn action_bar(&mut self, game: &Game) {
         for (x, y, key, label) in crate::actions::actions(game.view) {
-            if game.view.mode == 29
+            if (game.view.mode == 29
                 && crate::actions::speaking(game.view)
-                && self.compact_actions()
-                && key != Pad::A
+                && self.gamepad()
+                && !self.motion.inspecting())
+                || (game.view.page == Page::Battle
+                    && matches!(game.view.mode, 8 | 19)
+                    && self.compact_actions()
+                    && !self.motion.recalled())
             {
                 self.hints
                     .hidden
@@ -335,6 +339,59 @@ fn compact_hints_do_not_leave_buttons_under_the_first_touch() -> crate::Result<(
     ui.dialogue(v, None);
     assert!(!ui.pointer_allowed((x as f32 + 10., y as f32 + 9.)));
     assert!(ui.pointer_allowed((1240., y as f32 + 9.)));
+    // The first touch on a collapsed target must not confirm an unseen cell.
+    let mut game = Game::default();
+    game.view = crate::game::View {
+        page: Page::Battle,
+        mode: 19,
+        ready: true,
+        count: 2,
+        shortcuts: 0x220,
+        ..Default::default()
+    };
+    let mut battle = crate::battle::Battle::default();
+    battle.mode = 19;
+    battle.party[0] = Some(crate::battle::Unit::default());
+    battle.rows = vec!["Left".into(), "Right".into()];
+    battle.skill = Some("Bufu".into());
+    battle.enemy_targets = 1;
+    game.battle = Some(battle);
+    let target = (394., 70.);
+    let (l, t, w, h) = crate::controls::geometry(game.view);
+    assert!(matches!(
+        ui.intent_at(game.view, target),
+        Some(Intent::Row(0))
+    ));
+    ui.hints.hidden.clear();
+    ui.battle(&game, None);
+    for p in [
+        target,
+        (l as f32, t as f32),
+        ((l + 2 * w - 1) as f32, (t + h - 1) as f32),
+    ] {
+        assert!(!ui.pointer_allowed(p));
+    }
+    ui.hints.hidden.clear();
+    ui.motion.request_hints(true);
+    ui.battle(&game, None);
+    assert!(ui.pointer_allowed(target));
+    ui.motion.request_hints(false);
+    game.battle.as_mut().unwrap().rows[1] = "Left".into();
+    ui.hints.hidden.clear();
+    ui.battle(&game, None);
+    assert!(ui.pointer_allowed(target));
+
+    let stats = crate::game::View {
+        page: Page::Stats,
+        count: 5,
+        ready: true,
+        ..Default::default()
+    };
+    ui.resize((1280, 800), crate::projection::TALL);
+    for i in 0..5 {
+        let y = 360. + (339. + 48. * f32::from(i) + 42. - 360.) * (16. / 15.);
+        assert!(matches!(ui.intent_at(stats,(120.,y)),Some(Intent::Row(r)) if r==i));
+    }
     menu.buttons.swap(0, 1);
     menu.touch();
     ui.input_source(&menu);
