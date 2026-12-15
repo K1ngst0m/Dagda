@@ -23,7 +23,7 @@ impl Ui {
         ) {
             let height = h * list.entries.len() as i32;
             let current = view.mode == crate::fusion::REGISTER;
-            self.panel(x - 16, y - 50, w + 32, height + 66);
+            self.strip(x - 16, y - 50, w + 32, height + 66);
             self.label(x, y - 16, 23., AQUA, true, &list.heading, w - 113);
             self.label(
                 x + w - 106,
@@ -73,7 +73,7 @@ impl Ui {
                     self.rect(x + w - 4, top + 3, 3, h - 6, LIGHT);
                 }
             }
-            self.floating_help(x - 16, y + height + 21, w + 32, &list.help);
+            self.strip_help(x - 16, y + height + 16, w + 32, &list.help);
         } else if view.mode == PARTNER_SKILLS {
             self.panel(23, y - 11, 1234, 648 - y);
             for (i, e) in list.entries.iter().enumerate() {

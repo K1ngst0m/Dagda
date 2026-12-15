@@ -64,6 +64,8 @@ pub const MARKET_STOCK: (i32, i32, i32, i32) = (826, 177, 412, 34);
 pub const CURRENT_BAR: (i32, i32, i32, i32) = (626, 105, 282, 98);
 pub const CURRENT_ARROW: i32 = 39;
 pub const GEAR_SLOTS: (i32, i32, i32, i32) = (565, 113, 622, 48);
+// Shared by the recommendation table, command strip, help and pointer targets.
+pub const CATHEDRAL: (i32, i32, i32) = (30, 296, 528);
 pub fn cathedral(view: View) -> bool {
     view.page == Page::Camp && matches!(view.mode, 8 | 10 | 11)
 }
@@ -88,8 +90,8 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
         (841, 487 - gap * i32::from(view.count), 394, gap)
     } else if view.page == Page::Save && view.mode == 11 && view.choice.is_some() && view.count == 2
     {
-        // Anchor the overwrite preview and choices just above the guest prompt.
-        (707, 417, 516, 57)
+        // Use the space beside the question, above the guest Choose badge.
+        (770, 548, 373, 54)
     } else if story_reply(view) {
         let gap = if view.count == 3 { 50 } else { 64 };
         (824, 489 - gap * i32::from(view.count), 394, gap)
@@ -163,7 +165,7 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
         let rows = i32::from(view.count.clamp(1, 10));
         let h = (345 / rows).min(44);
         if view.sorting_stock {
-            (63, 184, 514, h)
+            (51, 184, 417, h)
         } else {
             (721, 612 - h * rows, 515, h)
         }
@@ -188,14 +190,15 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
     } else if view.page == Page::List && view.mode == 108 {
         (if view.count <= 2 { 45 } else { 100 }, 134, 270, 297)
     } else if view.page == Page::List && view.mode == crate::fusion::COMPACT {
-        (39, 77, 620, 34)
+        (39, 77, 555, 34)
     } else if view.page == Page::List && view.mode == crate::fusion::RECIPE {
         (669, 195, 570, 65)
     } else if view.page == Page::Camp {
         let count = (view.count as i32).max(1);
         if cathedral(view) {
-            let w = (518 / count).min(160);
-            (286 - w * count / 2, 350, w, 107)
+            let (x, y, width) = CATHEDRAL;
+            let w = (width / count).min(160);
+            (x + (width - w * count) / 2, y, w, 107)
         } else {
             let w = (1192 / count).min(174);
             (640 - w * count / 2, 509, w, 111)
@@ -774,11 +777,17 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
             };
         }
         if cathedral(view) {
-            return match (x, y) {
-                (553.0..704.0, 367.0..420.0) => Some(Intent::Back),
-                (553.0..704.0, 421.0..474.0) => Some(Intent::Confirm),
-                _ => None,
-            };
+            let (l, t, w) = CATHEDRAL;
+            if (l as f32..(l + w) as f32).contains(&x)
+                && ((t + 158) as f32..(t + 209) as f32).contains(&y)
+            {
+                return Some(if x < (l + w / 2) as f32 {
+                    Intent::Back
+                } else {
+                    Intent::Confirm
+                });
+            }
+            return None;
         }
         if view.page == Page::Title {
             return None;
@@ -1216,7 +1225,11 @@ mod tests {
                 } else {
                     if page == Page::Save && mode == 11 {
                         assert!(
-                            y + 46 < t && t + 2 * h < 540 && hit_test(v, (1000., 260.)).is_none()
+                            y + 46 < t
+                                && t >= 540
+                                && t + 2 * h <= 660
+                                && l >= 740
+                                && hit_test(v, (1000., 260.)).is_none()
                         );
                     } else {
                         assert!(y > t + 2 * h && y + 46 <= 510);
@@ -2195,7 +2208,7 @@ mod tests {
         };
         assert!(matches!(hit_test(v, (200., 193.)), Some(Intent::Row(0))));
         assert!(matches!(hit_test(v, (200., 380.)), Some(Intent::Row(4))));
-        for p in [(890., 145.), (811., 204.), (890., 549.)] {
+        for p in [(890., 145.), (811., 204.), (890., 549.), (528., 224.)] {
             assert!(hit_test(v, p).is_none());
         }
     }
@@ -2556,6 +2569,26 @@ mod tests {
         ));
     }
     #[test]
+    fn overwrite_rows_only_take_clicks_after_the_question() {
+        let mut v = View {
+            page: Page::Save,
+            mode: 11,
+            choice: Some(0),
+            count: 2,
+            shortcuts: 0x4a00,
+            ..Default::default()
+        };
+        let (x, y, w, h) = geometry(v);
+        let click = |i: i32| ((x + w / 2) as f32, (y + i * h + h / 2) as f32);
+        assert!(v.reading_question());
+        assert!(hit_test(v, click(0)).is_none());
+        v.ready = true;
+        assert!(!v.reading_question());
+        assert!(matches!(hit_test(v, click(0)), Some(Intent::Row(0))));
+        assert!(matches!(hit_test(v, click(1)), Some(Intent::Row(1))));
+        assert!(hit_test(v, (900., 430.)).is_none());
+    }
+    #[test]
     fn cathedral_shortcuts_stay_clear_of_mido_and_the_dialogue() {
         let view = View {
             page: Page::Camp,
@@ -2570,12 +2603,18 @@ mod tests {
                 matches!(hit_test(view,((l+i*w+w/2) as f32,(t+40) as f32)),Some(Intent::Row(row)) if i32::from(row)==i)
             );
         }
-        assert!(matches!(hit_test(view, (623., 403.)), Some(Intent::Back)));
+        assert!(matches!(hit_test(view, (170., 476.)), Some(Intent::Back)));
         assert!(matches!(
-            hit_test(view, (623., 442.)),
+            hit_test(view, (420., 476.)),
             Some(Intent::Confirm)
         ));
-        for p in [(1032., 410.), (1112., 485.), (998., 486.)] {
+        for p in [
+            (623., 403.),
+            (623., 442.),
+            (1032., 410.),
+            (1112., 485.),
+            (998., 486.),
+        ] {
             assert!(hit_test(view, p).is_none());
         }
     }

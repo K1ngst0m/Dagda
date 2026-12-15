@@ -226,7 +226,14 @@ impl Motion {
             || (v.mode != self.last.mode
                 && matches!(v.page, Page::Camp | Page::Field | Page::List));
         if entering {
-            self.switching = v.page == Page::Camp && self.last.page == Page::Camp && self.live;
+            // The stock column stays on screen while the sort list
+            // opens and closes. Re-entering would fade both columns.
+            let sort = v.page == Page::List
+                && self.last.page == Page::List
+                && ((v.sorting_stock && crate::shop::stock(self.last.mode))
+                    || (self.last.sorting_stock && crate::shop::stock(v.mode)));
+            self.switching =
+                self.live && (sort || (v.page == Page::Camp && self.last.page == Page::Camp));
             self.born = now;
             self.moved = now;
             self.before = row;

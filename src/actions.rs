@@ -60,6 +60,50 @@ const COMMANDS: [(usize, u32, Pad, &str); 16] = [
 pub const CONFIRM: u16 = 1 << 9;
 pub const NEXT: u16 = 1 << 13;
 
+pub fn cathedral_message(mask: u16) -> Option<u8> {
+    // Auto, Hide, FFWD and Next occupy adjacent bits in both tables.
+    // Auto goes away for the first tick of a new line.
+    match mask {
+        0x3800 | 0x3c00 => Some((mask >> 10) as u8),
+        _ => None,
+    }
+}
+#[test]
+fn cathedral_transitions_belong_to_the_message_not_the_commands() {
+    for (mask, mode) in [(0x3800, 14), (0x3c00, 15)] {
+        let group = cathedral_message(mask).unwrap();
+        assert_eq!(group, mode);
+        assert_eq!(crate::dialogue::actions(group).last().unwrap().0, Pad::A);
+    }
+    assert_eq!(cathedral_message(0xa20), None);
+    assert_eq!(cathedral_message(0), None);
+}
+
+// Combat entry and the negotiation handoff briefly retain the old
+// Auto / Effects / OK strip, sometimes with Back or Analyze.
+pub fn transitioning(v: View) -> bool {
+    if v.page != Page::Battle || v.count != 0 || !matches!(v.mode, 9 | 14..=17 | 28 | 29) {
+        return false;
+    }
+    let base = CONFIRM | (1 << 0) | (1 << 2);
+    let optional = (1 << 1) | (1 << 5);
+    v.shortcuts & !optional == base
+}
+#[test]
+fn entry_actions_do_not_hide_auto_cancel_or_a_choice() {
+    let mut v = View {
+        page: Page::Battle,
+        mode: 14,
+        shortcuts: 0x205,
+        ..Default::default()
+    };
+    assert!(transitioning(v));
+    v.shortcuts = 1 << 5;
+    assert!(!transitioning(v));
+    v.shortcuts = 0x227;
+    v.count = 3;
+    assert!(!transitioning(v));
+}
 // The help strip omits A for vacant party slots. Swap accepts either
 // order: choose a demon first, or reserve an empty slot and open Stock.
 pub fn party_confirm(view: View, source: Option<usize>, empty: bool) -> bool {

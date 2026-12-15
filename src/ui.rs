@@ -473,7 +473,7 @@ impl Ui {
             )
         };
         if game.choices.is_some() || matches!(view.mode, 10 | 11 | 21) {
-            if view.page == Page::Save && view.mode == 11 && game.choices.is_some() {
+            if view.page == Page::Save && view.mode == 11 && game.choices.is_some() && view.ready {
                 if let Some(s) = saved {
                     self.edges = true;
                     // Reuse the empty name strip so the preview doesn't
@@ -1015,23 +1015,29 @@ impl Ui {
         }
         let cathedral = crate::controls::cathedral(game.view);
         let rail = t - 23;
-        self.art(
-            "panel",
-            [0, 11, 410, 110],
-            if cathedral {
-                [10, rail, 560, 147]
-            } else {
-                [-38, rail, 1356, 174]
-            },
-            0xffffff,
-            1.,
-        );
+        if cathedral {
+            let (l, y, width) = crate::controls::CATHEDRAL;
+            self.strip(l, y - 26, width, 132);
+        } else {
+            self.art(
+                "panel",
+                [0, 11, 410, 110],
+                [-38, rail, 1356, 174],
+                0xffffff,
+                1.,
+            );
+        }
         let reveal = self.motion.reveal();
         for (i, cmd) in c.entries.iter().enumerate() {
             let left = x + i as i32 * w;
             let selected = i == c.row as usize;
             let lift = self.motion.lift(i as u8, selected);
-            let t = t - (12. * lift).round() as i32 + ((1. - self.motion.reveal()) * 25.) as i32;
+            let t = t - (12. * lift).round() as i32
+                + if cathedral {
+                    0
+                } else {
+                    ((1. - self.motion.reveal()) * 25.) as i32
+                };
             if hover == Some(i as u8) {
                 self.rect(left + 10, t + h - 5, w - 20, 2, LIGHT);
             }
@@ -1147,7 +1153,7 @@ impl Ui {
                 },
             );
         }
-        if reveal < 1. {
+        if !cathedral && reveal < 1. {
             // Animate the command rail independently from the party panel.
             let alpha = (255. * reveal) as u16;
             let row = |y: u32| (y * self.canvas.height() / H * self.canvas.width() * 4) as usize;
@@ -1157,16 +1163,25 @@ impl Ui {
             }
         }
         if cathedral {
+            let (l, y, width) = crate::controls::CATHEDRAL;
+            self.strip(l, y + 106, width, 52);
+            self.rect(l, y + 106, width, 1, 0x648698);
             if let Some(cmd) = c.entries.get(c.row as usize) {
-                self.panel(33, 458, 505, 49);
-                self.label(48, 491, 23., LIGHT, false, &cmd.help, 475);
+                self.label(l + 14, y + 140, 23., LIGHT, false, &cmd.help, width - 28);
             }
             if !self.compact_actions() {
                 use zakuro_core::services::hid::PadState as Pad;
-                self.hint(558, 401, 141, Pad::B, crate::i18n::BACK, true);
-                self.hint(558, 455, 141, Pad::A, crate::i18n::OK, game.can_confirm());
+                self.hint(l, y + 191, width / 2, Pad::B, crate::i18n::BACK, true);
+                self.hint(
+                    l + width / 2,
+                    y + 191,
+                    width / 2,
+                    Pad::A,
+                    crate::i18n::OK,
+                    game.can_confirm(),
+                );
             } else {
-                self.hints.hidden.push([553, 367, 151, 107]);
+                self.hints.hidden.push([l, y + 158, width, 51]);
             }
             return;
         }
@@ -1247,14 +1262,14 @@ impl Ui {
     fn prompt(&mut self, game: &Game, hover: Option<u8>) {
         let c = game.choices.as_ref().unwrap();
         let (l, t, w, h) = crate::controls::geometry(game.view);
-        if crate::controls::partner_prompt(game.view) && !game.view.reading_question() {
+        if crate::controls::partner_prompt(game.view) {
             self.rect(0, 642, 1280, 78, 0x070b12);
         }
         if game.view.prompt_controls() {
             for (x, y, key, label) in crate::controls::prompt_keys(game.view) {
-                if self.gamepad()
-                    && !self.motion.inspecting()
-                    && (crate::controls::story_reply(game.view)
+                if self.compact_actions()
+                    && (crate::controls::partner_prompt(game.view)
+                        || crate::controls::story_reply(game.view)
                         || (game.view.page == Page::Save && game.view.mode == 11))
                 {
                     self.hints.hidden.push([x, y, 130, 46]);
@@ -1280,7 +1295,15 @@ impl Ui {
         } else {
             (1, c.lines.len() as i32)
         };
-        self.panel(l - 9, t - 12, w * cols + 18, rows * h + 21);
+        if across
+            || crate::controls::story_reply(game.view)
+            || (game.view.page == Page::Save && game.view.mode == 11)
+            || (game.view.page == Page::Battle && game.view.mode == 29)
+        {
+            self.rect(l, t, w * cols, rows * h - 3, 0x080c0e);
+        } else {
+            self.panel(l - 9, t - 12, w * cols + 18, rows * h + 21);
+        }
         for (i, line) in c.lines.iter().enumerate() {
             let l = l + i as i32 % cols * w;
             let y = t + i as i32 / cols * h;
@@ -1294,6 +1317,7 @@ impl Ui {
                 self.rect(l + w - 5, y + 2, 3, h - 8, LIGHT);
             }
             let inline = across
+                && !self.compact_actions()
                 && selected
                 && crate::actions::enabled(game.view, zakuro_core::services::hid::PadState::A);
             if inline {

@@ -10,6 +10,7 @@ use zakuro_core::memory::Memory;
 #[derive(Debug, serde::Serialize, PartialEq, Eq)]
 pub struct Pair {
     pub portraits: [u16; 3],
+    pub new: bool,
     pub result: String,
     pub level: u16,
     pub parents: String,
@@ -35,6 +36,7 @@ fn pair(m: &Memory, p: u32) -> Option<Pair> {
     });
     Some(Pair {
         portraits,
+        new: registered(m, result) == Some(false),
         level: (m.plain_read32(crate::battle::demon_record(m, result)? + 4)? >> 16) as u16,
         result: demon_name(m, result)?,
         parents: format!("{}  +  {}", demon_name(m, left)?, demon_name(m, right)?),
@@ -220,7 +222,7 @@ fn level_limit(level: u16, extended: bool, app: impl Fn(u16) -> bool) -> u16 {
         .saturating_add(bonus)
         .min(if extended { 999 } else { 99 })
 }
-fn limit(m: &Memory) -> Option<u16> {
+pub(super) fn limit(m: &Memory) -> Option<u16> {
     let save = m.plain_read32(0x57f69c)?;
     let apps = save.checked_add(0x2d68)?;
     let extended = crate::menu::bit(m, save.checked_add(0x5558)?, 0x534);
@@ -451,6 +453,19 @@ fn ceremony(m: &Memory, ptr: u32) -> Option<List> {
     })
 }
 
+// During opening the result cursor has already published ten rows,
+// but the task stays in phase 6 until the animation finishes. Phase 6
+// alone cannot distinguish the list from a genuine portrait grid.
+fn compact_results(phase: u32, grid: [u32; 3]) -> bool {
+    phase == 7 || (phase == 6 && grid == [10, 1, 10])
+}
+#[test]
+fn results_keep_their_layout_while_opening() {
+    for phase in [6, 7] {
+        assert!(compact_results(phase, [10, 1, 10]));
+    }
+    assert!(!compact_results(6, [3, 1, 3]));
+}
 pub fn list(m: &Memory) -> Option<List> {
     let ptr = m
         .plain_read32(0x57f290)
@@ -467,7 +482,8 @@ pub fn list(m: &Memory) -> Option<List> {
             if n > 508 || pos >= n {
                 return None;
             }
-            let compact = m.plain_read32(ptr + if special { 0x8eb0 } else { 0x61d8 })? == 7;
+            let view = words::<28>(m, ptr + if special { 0x8eb0 } else { 0x61d8 })?;
+            let compact = compact_results(word(&view, 0), [16, 20, 24].map(|off| word(&view, off)));
             let cols = if compact { 10 } else { 4 };
             let start = if compact {
                 word(&cursor, 8) as usize

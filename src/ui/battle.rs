@@ -438,9 +438,9 @@ impl Ui {
         let start = b.skill_start as usize;
         let count = b.rows.len().min(6);
         let height = count as i32 * h;
-        // Only claim the rows the current list can actually draw.
+        // Join the caster, skill rows and help without three panel rims.
         let covered = (count > 0 && start + count <= b.rows.len()).then_some([x, t, w, height]);
-        self.list_panel([x - 5, t - 5, w + 34, height + 10], covered);
+        self.menu_strip([x - 5, 52, w + 34, t + height + 10 - 52], covered);
         self.scroll_rail(x + w + 3, t, height, start, count, b.rows.len());
         // Draw the enlarged selected strip last, on top of its neighbours.
         let selected = b.row as usize;
@@ -669,23 +669,23 @@ impl Ui {
             if let (Some(skill), Some(Some(u))) =
                 (b.skill.as_deref(), b.party.get(b.actor as usize))
             {
-                self.metal_row(33, 10, 528, 50);
+                self.metal_row(33, 10, 397, 50);
                 self.battle_portrait(u, 36, 13, 44);
-                self.label(89, 43, 24., AQUA, true, &u.name, 134);
+                self.label(86, 43, 23., AQUA, true, &u.name, 93);
                 if let Some(icon) = b.skill_icon {
-                    self.affinity_icon(icon, 234, 18, 33, b.skill_rank, true);
+                    self.affinity_icon(icon, 185, 18, 33, b.skill_rank, true);
                 }
                 self.label(
-                    278,
+                    231,
                     44,
                     27.,
                     LIGHT,
                     true,
                     skill,
-                    if b.cost > 0 { 179 } else { 268 },
+                    if b.cost > 0 { 101 } else { 192 },
                 );
                 if b.cost > 0 {
-                    self.price_mp(465, 35, b.cost, false, false);
+                    self.price_mp(337, 35, b.cost, false, false);
                 }
                 if simple_target {
                     let (x, y, w, h) = crate::controls::geometry(game.view);
@@ -814,9 +814,9 @@ impl Ui {
                 let width = w + 34;
                 self.caster(b, x - 5, width);
                 self.ability_picker(b, hover, (x, t, w, h));
-                let bottom = t + h * i32::from(game.view.count.min(6)) + 13;
+                let bottom = t + h * i32::from(game.view.count.min(6)) + 10;
                 if game.view.count >= 5 && !game.help.is_empty() {
-                    self.panel(x - 5, bottom, width, 58);
+                    self.strip(x - 5, bottom, width, 58);
                     for (i, line) in self
                         .wrap(&game.help, 20., false, width - 26, 2)
                         .iter()
@@ -833,7 +833,7 @@ impl Ui {
                         );
                     }
                 } else {
-                    self.floating_help(x - 5, bottom, width, &game.help);
+                    self.strip_help(x - 5, bottom, width, &game.help);
                 }
                 return;
             } else {

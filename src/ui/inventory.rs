@@ -25,7 +25,7 @@ impl Ui {
                 game.view.ready && game.view.count > 0 && list.quantity.is_none(),
             );
         } else {
-            self.market_rows(list, hover);
+            self.market_rows(list, hover, true);
         }
         if shop::browsing(list.mode) {
             for (x, y, w, key, label) in crate::actions::shop_keys(game.view) {
@@ -37,7 +37,7 @@ impl Ui {
             self.label(43, 694, 23., LIGHT, false, &list.help.join("  "), 763);
         } else if shop::stock(list.mode) {
             let (left, _, width, _) = crate::controls::MARKET_STOCK;
-            self.floating_help(left - 12, 539, width + 24, &list.help);
+            self.market_help(list, left, width);
         } else {
             self.floating_help(46, 359, 538, &list.help);
         }
@@ -48,6 +48,11 @@ impl Ui {
         }
     }
 
+    fn market_help(&mut self, list: &crate::inventory::List, left: i32, width: i32) {
+        let (_, t, _, h) = crate::controls::MARKET_STOCK;
+        let bottom = t + h * list.entries.len().max(1) as i32 + 15;
+        self.strip_help(left - 12, bottom, width + 24, &list.help);
+    }
     fn current_gear_bar(&mut self, list: &crate::inventory::List, browsing: bool) {
         use crate::controls::{CURRENT_ARROW, CURRENT_BAR};
         let i = list.row as usize;
@@ -113,7 +118,7 @@ impl Ui {
             std::cmp::Ordering::Equal => PALE,
         }
     }
-    fn market_rows(&mut self, list: &crate::inventory::List, hover: Option<u8>) {
+    fn market_rows(&mut self, list: &crate::inventory::List, hover: Option<u8>, focused: bool) {
         use crate::shop;
         let (x, y, w, h) = crate::controls::geometry(crate::game::View {
             page: Page::List,
@@ -122,12 +127,12 @@ impl Ui {
         });
         let narrow = shop::fitting(list.mode);
         let header = if narrow { 71 } else { 53 };
-        self.panel(
-            x - 12,
-            y - header,
-            w + 24,
-            h * list.entries.len().max(1) as i32 + header + 15,
-        );
+        let rows = h * list.entries.len().max(1) as i32;
+        if shop::stock(list.mode) {
+            self.strip(x - 12, y - header, w + 24, rows + header + 15);
+        } else {
+            self.panel(x - 12, y - header, w + 24, rows + header + 15);
+        }
         self.label(
             x + 8,
             y - header + 28,
@@ -156,10 +161,14 @@ impl Ui {
             );
             self.label(x + 8, y - 14, 22., PALE, true, &fit.current, w - 16);
         }
-        self.list_frame(x, y, w, h, list, true);
+        self.list_frame(x, y, w, h, list, focused);
         for (i, e) in list.entries.iter().enumerate() {
             let top = y + h * i as i32;
-            let selected = i == list.row as usize;
+            let current = i == list.row as usize;
+            let selected = current && focused;
+            if current && !focused {
+                self.rect(x + 1, top + 1, 3, h - 3, AQUA);
+            }
             if hover == Some(i as u8) {
                 self.rect(x + w - 6, top, 4, h - 3, LIGHT);
             }
@@ -189,7 +198,7 @@ impl Ui {
             let (value, amount) = e.detail.split_once('×').unwrap_or(("", &e.detail));
             let col = if e.marker == crate::inventory::Marker::Unavailable {
                 MUTED
-            } else if selected {
+            } else if current {
                 AQUA
             } else {
                 LIGHT
@@ -278,10 +287,10 @@ impl Ui {
             }
             true
         } else if matches!(c.group, 8 | 10 | 11) {
-            if c.pairs.is_empty() {
-                return true;
+            let (x, t, w) = crate::controls::CATHEDRAL;
+            if !c.pairs.is_empty() {
+                self.recommendations(c, x, t - 26 - 76 * c.pairs.len() as i32, w, None, None);
             }
-            self.recommendations(c, 42, 72, 487, None, None);
             true
         } else {
             false
@@ -387,9 +396,9 @@ impl Ui {
         }
         let (x, y, w, h) = crate::controls::geometry(game.view);
         if let Some(stock) = game.sort_stock.as_ref().filter(|_| game.view.sorting_stock) {
-            self.market_rows(stock, None);
+            self.market_rows(stock, None, false);
             let (left, _, width, _) = crate::controls::MARKET_STOCK;
-            self.floating_help(left - 12, 539, width + 24, &stock.help);
+            self.market_help(stock, left, width);
         }
         if list.mode == crate::camp::PARTNER {
             if game.choices.is_some() {
@@ -641,12 +650,12 @@ impl Ui {
             self.hint(855, 486, 185, Pad::B, crate::i18n::BACK, list.ready);
             self.hint(1040, 486, 196, Pad::A, crate::i18n::OK, list.ready);
         }
-        self.panel(
-            x - 14,
-            y - 65,
-            w + 28,
-            list.entries.len().clamp(1, 12) as i32 * h + 79,
-        );
+        let height = list.entries.len().clamp(1, 12) as i32 * h + 79;
+        if game.view.sorting_stock {
+            self.strip(x - 14, y - 65, w + 28, height);
+        } else {
+            self.panel(x - 14, y - 65, w + 28, height);
+        }
         self.label(
             x + 12,
             y - 24,
@@ -794,9 +803,9 @@ impl Ui {
             } else if list.mode == 109 {
                 self.floating_help(30, 516, 592, &list.help);
             } else if game.view.sorting_stock {
-                self.floating_help(
+                self.strip_help(
                     x - 14,
-                    y + h * i32::from(game.view.count) + 20,
+                    y + h * i32::from(game.view.count) + 14,
                     w + 28,
                     &list.help,
                 );
@@ -813,6 +822,24 @@ impl Ui {
                 self.command_strip(Some(crate::i18n::BACK), crate::i18n::BUY, game.view.ready);
             } else {
                 self.footer(true, game.view.ready);
+            }
+        }
+    }
+    pub(super) fn strip_help(&mut self, x: i32, y: i32, w: i32, lines: &[String]) {
+        if !lines.is_empty() {
+            let wrapped = self.wrap(lines, 23., false, w - 32, 2);
+            self.strip(x, y, w, 20 + 29 * wrapped.len() as i32);
+            self.rect(x, y, w, 1, 0x63818d);
+            for (i, line) in wrapped.iter().enumerate() {
+                self.label(
+                    x + 16,
+                    y + 32 + 29 * i as i32,
+                    23.,
+                    LIGHT,
+                    false,
+                    line,
+                    w - 32,
+                );
             }
         }
     }

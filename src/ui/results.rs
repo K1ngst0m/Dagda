@@ -103,7 +103,7 @@ impl Ui {
                 let mut y = 282 - rows * h / 2;
                 let width = 110 + cols as i32 * 135;
                 let left = 1260 - width;
-                self.panel(left, y - 9, width, rows * h + 19);
+                self.strip(left, y - 9, width, rows * h + 19);
                 let mut offset = 0;
                 for (group, label, human) in [
                     (entries, crate::i18n::STOCK, false),
@@ -168,7 +168,7 @@ impl Ui {
                         // XP only if the level has a separate baseline.
                         if h >= 40 {
                             if h >= 56 {
-                                self.label(left, top + 15, 16., LIGHT, true, &g.unit.name, w);
+                                self.label(left, top + 17, 18., LIGHT, true, &g.unit.name, w);
                             }
                             self.figures(left, top + h - 27, 18., ink, &level, w);
                             self.figures(left, top + h - 8, 21., xp_ink, &xp, w);

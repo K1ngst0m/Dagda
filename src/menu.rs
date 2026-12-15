@@ -113,6 +113,7 @@ pub struct Camp {
     pub open: bool,
     pub equipment: Vec<crate::inventory::Entry>,
     pub pairs: Vec<crate::fusion::Pair>,
+    pub fusion_limit: Option<u16>,
     pub fusion: Option<crate::fusion::Selection>,
 }
 
@@ -212,7 +213,10 @@ pub fn camp(m: &Memory) -> Option<Camp> {
         } else {
             None
         },
-        pairs: if matches!(group, 8 | 10) {
+        fusion_limit: matches!(group, 8 | 10 | 11)
+            .then(|| crate::fusion::limit(m))
+            .flatten(),
+        pairs: if matches!(group, 8 | 10 | 11) {
             crate::fusion::recommendations(m)
         } else {
             vec![]

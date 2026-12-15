@@ -35,14 +35,15 @@ impl Ui {
     }
     pub(super) fn action_bar(&mut self, game: &Game) {
         for (x, y, key, label) in crate::actions::actions(game.view) {
-            if (game.view.mode == 29
-                && crate::actions::speaking(game.view)
-                && self.gamepad()
-                && !self.motion.inspecting())
-                || (game.view.page == Page::Battle
-                    && matches!(game.view.mode, 8 | 19)
-                    && self.compact_actions()
-                    && !self.motion.recalled())
+            let v = game.view;
+            // On entry and in the handoff to a skill or negotiation, the
+            // old action slots can outlive the command menu by several ticks.
+            if v.page == Page::Battle
+                && self.compact_actions()
+                && !self.motion.recalled()
+                && ((v.mode == 29 && crate::actions::speaking(v))
+                    || matches!(v.mode, 8 | 19)
+                    || crate::actions::transitioning(v))
             {
                 self.hints
                     .hidden
@@ -263,19 +264,19 @@ impl Ui {
         let (origin, y) = origin(view);
         let width = width(mode);
 
-        // The ordinary four-button dialogue rail has two auxiliary
-        // playback commands. Keep fast-forward and Next visible;
-        // tutorial, service, info and single-action messages stay explicit.
-        let short = self.compact_actions() && matches!(mode, 14 | 15);
+        // Ordinary dialogue, results and single Next messages use the
+        // guest's own advance cue. Keep paired prompts and special actions.
+        if self.compact_actions() && matches!(mode, 8 | 12 | 14 | 15) {
+            self.hints
+                .hidden
+                .push([origin, y, actions(mode).count() as i32 * width, 49]);
+            return;
+        }
         if !self.gamepad() {
             self.panel(origin - 9, y, actions(mode).count() as i32 * width + 16, 49);
         }
         for (i, (key, name)) in actions(mode).enumerate() {
             let x = origin + i as i32 * width;
-            if short && (key == Pad::L || key == Pad::R) {
-                self.hints.hidden.push([x, y, width, 49]);
-                continue;
-            }
             if i != 0 && !self.gamepad() {
                 self.rect(x, y + 10, 1, 26, RULE);
             }
@@ -338,7 +339,7 @@ fn compact_hints_do_not_leave_buttons_under_the_first_touch() -> crate::Result<(
     let (x, y) = crate::dialogue::origin(v);
     ui.dialogue(v, None);
     assert!(!ui.pointer_allowed((x as f32 + 10., y as f32 + 9.)));
-    assert!(ui.pointer_allowed((1240., y as f32 + 9.)));
+    assert!(!ui.pointer_allowed((1240., y as f32 + 9.)));
     // The first touch on a collapsed target must not confirm an unseen cell.
     let mut game = Game::default();
     game.view = crate::game::View {

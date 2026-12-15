@@ -11,30 +11,69 @@ impl Ui {
         row: Option<u8>,
         hover: Option<u8>,
     ) {
-        let step = if row.is_none() && c.pairs.len() == 3 {
-            80
+        let compact = row.is_none();
+        let step = if compact { 76 } else { 94 };
+        if compact {
+            self.strip(x, top - 42, w, 42);
+            self.label(
+                x + 14,
+                top - 12,
+                27.,
+                AQUA,
+                true,
+                crate::i18n::RECOMMENDED,
+                w / 2 - 16,
+            );
+            if let Some(limit) = c.fusion_limit {
+                self.label(
+                    x + w / 2 + 6,
+                    top - 12,
+                    22.,
+                    LIGHT,
+                    true,
+                    crate::i18n::FUSION_LIMIT,
+                    w / 2 - 106,
+                );
+                self.label(
+                    x + w - 91,
+                    top - 12,
+                    24.,
+                    LIGHT,
+                    true,
+                    &format!("Lv. {limit}"),
+                    84,
+                );
+            }
+            self.rect(x, top - 2, w, 2, AQUA);
         } else {
-            94
-        };
-        self.panel(x - 9, top - 54, w + 18, 54 + step * c.pairs.len() as i32);
-        self.label(
-            x + 14,
-            top - 17,
-            29.,
-            AQUA,
-            true,
-            crate::i18n::RECOMMENDED,
-            w - 28,
-        );
+            self.panel(x - 9, top - 54, w + 18, 54 + step * c.pairs.len() as i32);
+            self.label(
+                x + 14,
+                top - 17,
+                29.,
+                AQUA,
+                true,
+                crate::i18n::RECOMMENDED,
+                w - 28,
+            );
+        }
         for (i, pair) in c.pairs.iter().enumerate() {
             let y = top + step * i as i32;
             if row == Some(i as u8) {
                 self.focus_bar(x - 7, y - 2, w + 7, 90, true);
+            } else if compact {
+                self.strip(x, y, w, step);
+                self.rect(x, y + step - 1, w, 1, 0x486979);
             } else {
                 self.metal_row(x, y, w, step - 6);
             }
             for (j, id) in pair.portraits.iter().enumerate() {
-                self.face(*id, x + 10 + j as i32 * 71, y + 14, 56);
+                self.face(
+                    *id,
+                    x + 10 + j as i32 * 71,
+                    y + if compact { 10 } else { 14 },
+                    56,
+                );
             }
             self.label(x + 68, y + 51, 22., LIGHT, true, "+", 19);
             self.label(x + 139, y + 51, 22., LIGHT, true, "=", 19);
@@ -48,7 +87,21 @@ impl Ui {
                 76,
             );
             self.label(x + 301, y + 36, 28., AQUA, true, &pair.result, w - 311);
-            self.label(x + 220, y + 68, 22., LIGHT, true, &pair.parents, w - 227);
+            let badge = compact && pair.new;
+            self.label(
+                x + 220,
+                y + 65,
+                22.,
+                LIGHT,
+                true,
+                &pair.parents,
+                w - 228 - if badge { 66 } else { 0 },
+            );
+            if badge {
+                self.rect(x + w - 68, y + 41, 60, 28, 0x080909);
+                self.outline(x + w - 68, y + 41, 60, 28, 1, 0xfffa00);
+                self.center(x + w - 66, y + 63, 56, 21., 0xfffa00, crate::i18n::NEW);
+            }
             if hover == Some(i as u8) {
                 self.rect(x + w - 5, y + 3, 4, 80, AQUA);
             }
@@ -178,7 +231,11 @@ impl Ui {
         } else {
             h
         };
-        self.panel(x - 11, y - 69, width + 22, height + 83);
+        if compact {
+            self.strip(x - 11, y - 59, width + 22, height + 68);
+        } else {
+            self.panel(x - 11, y - 69, width + 22, height + 83);
+        }
         self.label(
             x + 11,
             y - 25,
@@ -270,7 +327,7 @@ impl Ui {
         if recipe {
             self.floating_help(664, 478, 586, &list.help);
         } else if compact {
-            self.floating_help(x - 11, y + height + 20, width + 22, &list.help);
+            self.strip_help(x - 11, y + height + 9, width + 22, &list.help);
         } else if game.view.count <= 2 {
             self.floating_help(707, 414, 544, &list.help);
         } else {

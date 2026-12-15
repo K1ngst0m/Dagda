@@ -111,6 +111,7 @@ impl View {
             && matches!(
                 (self.page, self.mode),
                 (Page::Stats | Page::Whisper, _)
+                    | (Page::Save, 11)
                     | (
                         Page::List,
                         crate::camp::PARTNER | crate::fusion::BOOK | crate::results::REPLACE
@@ -666,14 +667,14 @@ impl Game {
             .and_then(|c| Some((c.group, c.state, c.entries.get(c.row as usize)?.id)));
         // Cathedral notices, Mido's introduction and missing components
         // all keep the command/list controller alive behind the message.
-        let cathedral_line = match next.page {
+        let cathedral_actions = match next.page {
             Page::Camp if matches!(next.mode, 8 | 10 | 11) => next.shortcuts,
             Page::List if matches!(next.mode, 102..=105 | crate::fusion::INHERIT | 108..=110 | crate::fusion::RECIPE | crate::fusion::COMPACT) => {
                 crate::actions::read(mem).unwrap_or_default()
             }
             _ => 0,
-        } & crate::actions::NEXT
-            != 0;
+        };
+        let cathedral_line = cathedral_actions & crate::actions::NEXT != 0;
         let dds = command == Some((9, 70, 51));
         let talk = command == Some((4, 74, 17));
         if talk {
@@ -707,6 +708,9 @@ impl Game {
             && !choices.as_ref().is_some_and(|choice| choice.interactive)
         {
             if let Some(mask) = crate::dialogue::read(mem)
+                // Between successive fusion notices the message task leaves
+                // its steady state. Its live Next strip still owns input.
+                .or_else(|| crate::actions::cathedral_message(cathedral_actions))
                 .or_else(|| {
                     if !file_message {
                         return None;
@@ -845,8 +849,17 @@ impl Game {
         if changed || old != next {
             next.revision += 1
         }
+        // Move Mido while the notices own the screen. Waiting for the
+        // command grid makes its first few frames clip his glasses.
         let search = crate::controls::cathedral(next)
-            || (next.page == Page::List && next.mode == crate::fusion::COMPACT);
+            || (cathedral_line
+                && next.page == Page::Dialogue
+                && self
+                    .camp
+                    .as_ref()
+                    .is_some_and(|c| matches!(c.group, 8 | 10 | 11)))
+            || (next.page == Page::List
+                && matches!(next.mode, crate::fusion::COMPACT | crate::fusion::SEARCH));
         crate::projection::compendium(
             next.page == Page::List
                 && matches!(

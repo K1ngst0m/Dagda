@@ -51,15 +51,11 @@ impl Ui {
         self.rect(x + w - n, y + n, n, h - 2 * n, color);
     }
     pub(super) fn backplate(&mut self, x: i32, y: i32, w: i32, h: i32) {
-        self.list_panel([x, y, w, h], None);
-    }
-    pub(super) fn list_panel(&mut self, [x, y, w, h]: [i32; 4], covered: Option<[i32; 4]>) {
         self.shade(x - 3, y - 3, w + 6, 3, 0, 228);
         self.shade(x - 3, y + h, w + 6, 4, 0, 228);
         self.shade(x - 3, y, 3, h, 0, 228);
         self.shade(x + w, y, 3, h, 0, 228);
-        let layer = covered.map_or(Layer::Panel, Layer::ListPanel);
-        self.cached(layer, [x, y, w, h], |ui| ui.paint_panel(x, y, w, h));
+        self.cached(Layer::Panel, [x, y, w, h], |ui| ui.paint_panel(x, y, w, h));
     }
     fn paint_panel(&mut self, x: i32, y: i32, w: i32, h: i32) {
         self.rect(x, y, w, h, 0x111318);
@@ -81,6 +77,18 @@ impl Ui {
         self.outline(x, y, w, h, 2, 0x59606b);
         self.rect(x + 1, y + 1, w - 2, 1, 0xb5bec5);
         self.rect(x + 1, y + h - 2, w - 2, 1, 0x2e3743);
+    }
+    // Full-bleed pieces of a continuous menu. No transparent rim or
+    // independent outer frame between adjacent strips.
+    pub(super) fn strip(&mut self, x: i32, y: i32, w: i32, h: i32) {
+        self.menu_strip([x, y, w, h], None);
+    }
+    pub(super) fn menu_strip(&mut self, bounds: [i32; 4], covered: Option<[i32; 4]>) {
+        self.cached(Layer::Strip(covered), bounds, |ui| {
+            let [x, y, w, h] = bounds;
+            ui.rect(x, y, w, h, 0x07090b);
+            ui.art("panel", [0, 11, 410, 110], bounds, 0xffffff, 0.95);
+        });
     }
     pub(super) fn metal_row(&mut self, x: i32, y: i32, w: i32, h: i32) {
         self.cached(Layer::Row, [x, y, w, h], |ui| ui.paint_row(x, y, w, h));
