@@ -17,7 +17,11 @@ Dagda rebuilds *Shin Megami Tensei IV: Apocalypse* for modern PCs in Rust, unify
 - **Modding & Texture Packs**: Mod profiles (`profile.toml`), layered asset/text replacement with extended CJK font support, Rhai scripting, IPS/BPS patches, and Citra/Azahar HD texture packs with category controls.
 - **RecompLauncher Ready**: Ships with `recomplauncher.json` for quick setup, launcher-integrated settings, and save/ExtData backups.
 
-## Screenshots
+## Showcase
+
+[![The same battle on the original 3DS dual screens and Dagda's single screen](media/battle-comparison.webp)](media/battle-comparison.mp4?raw=true)
+
+Dagda puts party stats on the left and commands on the right, keeping enemies in view as you choose skills and switch targets.
 
 | | | |
 | :---: | :---: | :---: |
