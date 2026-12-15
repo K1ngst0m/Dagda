@@ -225,9 +225,9 @@ impl Ui {
         if game.choices.is_some() {
             return;
         }
-        let (x, y, w, h) = crate::controls::geometry(game.view);
-        // The game already draws the sheet, including its fill and level-up
-        // animations. Only annotate the gutter and the empty change cells.
+        let (x, y, _, h) = crate::controls::geometry(game.view);
+        // The guest fills its empty change cells as points are spent.
+        // Keep both the current value and its animated delta guest-rendered.
         let scale = self.sheet_scale;
         let sy = |y: i32| (360. + (y - 360) as f32 * scale).round() as i32;
         let gutter = (640. + (x - 640) as f32 * scale).round() as i32;
@@ -240,7 +240,7 @@ impl Ui {
             LIGHT,
             &format!("{} / {}", s.remaining, s.total),
         );
-        for (i, &(prev, cur)) in s.values[2..].iter().enumerate() {
+        for i in 0..s.values[2..].len() {
             let mid = sy(y + i as i32 * h + h / 2);
             if s.ready && i == usize::from(s.row) {
                 let pulse = self.motion.pulse();
@@ -254,16 +254,6 @@ impl Ui {
             }
             if hover == Some(i as u8) {
                 self.rect((gutter - 6).max(0), mid - 17, 4, 34, LIGHT);
-            }
-            if cur > prev {
-                self.center(
-                    x + w - 106,
-                    mid + 10,
-                    100,
-                    26.,
-                    0xaafa52,
-                    &format!("+{}", cur - prev),
-                );
             }
         }
         if s.ready {
