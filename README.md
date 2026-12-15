@@ -21,16 +21,11 @@ Dagda rebuilds *Shin Megami Tensei IV: Apocalypse* for modern PCs in Rust, unify
 
 [![The same battle on the original 3DS dual screens and Dagda's single screen](media/battle-comparison.webp)](media/battle-comparison.mp4?raw=true)
 
-Dagda puts party stats on the left and commands on the right, keeping enemies in view as you choose skills and switch targets.
-
-| | | |
-| :---: | :---: | :---: |
-| ![Shesha Boss Battle](media/screenshots/boss-shesha.webp)<br>Shesha Boss Battle | ![Medusa Boss Battle](media/screenshots/boss-medusa.webp)<br>Medusa Boss Battle | ![Odin Boss Battle](media/screenshots/boss-odin.webp)<br>Odin Boss Battle |
-| ![Toki Boss Battle](media/screenshots/boss-toki.webp)<br>Toki Boss Battle | ![Zhong Kui Boss Challenge](media/screenshots/boss-zhong-kui.webp)<br>Zhong Kui Boss Challenge | ![Metropolitan Government Plaza](media/screenshots/explore-plaza.webp)<br>Metropolitan Government Plaza |
-| ![Shinjuku Exploration](media/screenshots/explore-shinjuku.webp)<br>Shinjuku Exploration | ![Battle Target Selection](media/screenshots/battle-targeting.webp)<br>Battle Target Selection | ![Camp & Party Overview](media/screenshots/camp-menu.webp)<br>Camp & Party Overview |
-| ![Field Skills & Ailments](media/screenshots/field-skills.webp)<br>Field Skills & Ailments | ![Cathedral of Shadows Fusion Search](media/screenshots/fusion-search.webp)<br>Cathedral of Shadows Fusion Search | ![Five-Slot Save & Load](media/screenshots/save-load.webp)<br>Five-Slot Save & Load |
-| ![Hunter Association Bar](media/screenshots/hunter-association.webp)<br>Hunter Association Bar | ![Tokyo Overworld Mapper](media/screenshots/tokyo-mapper.webp)<br>Tokyo Overworld Mapper | ![Tokyo Overworld Exploration](media/screenshots/tokyo-overworld.webp)<br>Tokyo Overworld Exploration |
-| ![Horde Battle Targeting](media/screenshots/battle-horde.webp)<br>Horde Battle Targeting | ![Compendium Fusion Results](media/screenshots/fusion-results.webp)<br>Compendium Fusion Results | ![Fusion Results List View](media/screenshots/fusion-list.webp)<br>Fusion Results List View |
+| ![Odin](media/screenshots/boss-odin.webp)<br>Odin | ![Toki](media/screenshots/boss-toki.webp)<br>Toki | ![Dual Boss Battle](media/screenshots/dual-boss.webp)<br>Dual Boss Battle | ![Ichigaya Battle](media/screenshots/mixed-street.webp)<br>Ichigaya Battle |
+| :---: | :---: | :---: | :---: |
+| ![Messiah Blast](media/screenshots/joint-attack.webp)<br>Messiah Blast | ![Dagda’s Offer](media/screenshots/dagda-revival.webp)<br>Dagda’s Offer | ![Asahi](media/screenshots/asahi-phone.webp)<br>Asahi | ![Mido’s Fusion Search](media/screenshots/fusion-list.webp)<br>Mido’s Fusion Search |
+| ![Fairy Forest](media/screenshots/fairy-forest.webp)<br>Fairy Forest | ![Ikebukuro Underground](media/screenshots/ikebukuro-scan.webp)<br>Ikebukuro Underground | ![Firmament](media/screenshots/firmament-leap.webp)<br>Firmament | ![Crimson Corridor](media/screenshots/red-bridge.webp)<br>Crimson Corridor |
+| ![Ichigaya at Night](media/screenshots/tokyo-overworld.webp)<br>Ichigaya at Night | ![Tokyo Mapper](media/screenshots/tokyo-mapper.webp)<br>Tokyo Mapper | ![Mikado Castle](media/screenshots/mikado-castle.webp)<br>Mikado Castle | ![Hunter Association](media/screenshots/hunter-association.webp)<br>Hunter Association |
 
 ## Getting Started
 
