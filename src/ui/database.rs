@@ -23,6 +23,8 @@ impl Ui {
         ) {
             let height = h * list.entries.len() as i32;
             let current = view.mode == crate::fusion::REGISTER;
+            // Cover the sheet beneath short lists as well as full pages.
+            self.rect(0, 106, 604, 554, 0x081119);
             self.panel(x - 16, y - 50, w + 32, height + 66);
             self.label(x, y - 16, 28., AQUA, true, &list.heading, w - 158);
             self.label(
@@ -300,7 +302,9 @@ impl Ui {
         }
         let actions = crate::database::actions(view.mode);
         let left = actions_left(view.mode);
-        self.panel(left - 5, 666, actions.len() as i32 * 155 + 10, 50);
+        if !self.gamepad() {
+            self.panel(left - 5, 666, actions.len() as i32 * 155 + 10, 50);
+        }
         for (i, &(btn, name)) in actions.iter().enumerate() {
             self.hint(
                 left + i as i32 * 155,

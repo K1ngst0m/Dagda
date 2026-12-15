@@ -22,6 +22,9 @@ pub fn current(m: &Memory) -> bool {
         .is_some_and(|flags| flags & 0xff == 1)
 }
 
+pub fn stock(mode: u8) -> bool {
+    browsing(mode) && !fitting(mode)
+}
 pub fn browsing(mode: u8) -> bool {
     (BUY..=SELL).contains(&mode)
 }

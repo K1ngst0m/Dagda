@@ -8,6 +8,8 @@ pub(super) struct Hints {
     stamp: Option<(u64, bool)>,
     labels: [String; ACTIONS.len()],
     standard: bool,
+    pub(super) alpha: Option<u8>,
+    scratch: Vec<u8>,
     // A touch can be the first mouse event since the player used the pad.
     // It must not activate an invisible control on the previous picture.
     pub(super) hidden: Vec<[i32; 4]>,
@@ -22,7 +24,7 @@ impl Ui {
         self.hints.stamp.is_some_and(|s| s.1)
     }
     pub(super) fn compact_actions(&self) -> bool {
-        self.gamepad() && self.hints.standard
+        self.gamepad() && self.hints.standard && !self.motion.inspecting()
     }
 
     pub(super) fn action_footer(&mut self, game: &Game) {
@@ -33,6 +35,16 @@ impl Ui {
     }
     pub(super) fn action_bar(&mut self, game: &Game) {
         for (x, y, key, label) in crate::actions::actions(game.view) {
+            if game.view.mode == 29
+                && crate::actions::speaking(game.view)
+                && self.compact_actions()
+                && key != Pad::A
+            {
+                self.hints
+                    .hidden
+                    .push([x, y, crate::actions::KEY_WIDTH, 47]);
+                continue;
+            }
             if self.compact_actions()
                 && (label == crate::i18n::BACK || label == crate::i18n::OK)
                 && crate::actions::enabled(game.view, Pad::A)
@@ -85,8 +97,54 @@ impl Ui {
         }
     }
     pub(super) fn hint(&mut self, x: i32, y: i32, w: i32, k: Pad, s: &str, active: bool) {
+        let a = match self.hints.alpha {
+            // Keep the action required to advance a message, commit or
+            // cancel a transaction, or stop an automatic action.
+            Some(_)
+                if k == Pad::A && s != crate::i18n::OK || k == Pad::B && s != crate::i18n::BACK =>
+            {
+                255
+            }
+            Some(a) => a,
+            None => 255,
+        };
+        if a == 0 {
+            self.hints.hidden.push([x - 5, y - 34, w + 10, 53]);
+            return;
+        }
         let key = self.binding(k);
-        self.key_hint(x, y, w, &key, s, active)
+        if a == 255 {
+            self.key_hint(x, y, w, &key, s, active);
+            return;
+        }
+        // Cross-fade just the keycap footprint with the pixels it covers.
+        // Multiplying the whole region's alpha would punch a hole in the
+        // item header underneath it. Work in premultiplied physical pixels.
+        let bounds = [x - 3, y - 33, x + w + 3, y + 16];
+        let bounds = [
+            bounds[0].clamp(0, 1280) as u32,
+            bounds[1].clamp(0, 720) as u32,
+            bounds[2].clamp(0, 1280) as u32,
+            bounds[3].clamp(0, 720) as u32,
+        ];
+        let stride = self.canvas.width() as usize * 4;
+        let [l, t, r, b] = super::damage::pixels(bounds, self.canvas.width(), self.canvas.height())
+            .map(|v| v as usize);
+        let line = |j: usize| j * stride + l * 4..j * stride + r * 4;
+        self.hints.scratch.clear();
+        for j in t..b {
+            self.hints
+                .scratch
+                .extend_from_slice(&self.canvas.data()[line(j)]);
+        }
+        self.key_hint(x, y, w, &key, s, active);
+        let mut src = self.hints.scratch.iter();
+        let a = u32::from(a);
+        for j in t..b {
+            for (out, &old) in self.canvas.data_mut()[line(j)].iter_mut().zip(&mut src) {
+                *out = ((u32::from(old) * (255 - a) + u32::from(*out) * a + 127) / 255) as u8;
+            }
+        }
     }
     pub(super) fn key_hint(&mut self, x: i32, y: i32, w: i32, key: &str, s: &str, active: bool) {
         if w < 36 {

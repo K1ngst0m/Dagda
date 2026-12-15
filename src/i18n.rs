@@ -190,6 +190,7 @@ catalog! {
     CHANGE_BUTTONS => "Change buttons", "ボタン設定", "修改按键";
     CHANGE_KEYS => "Change keys", "キー設定", "修改按键";
     CHANGE_SKILLS => "Change skills", "スキル変更", "更换技能";
+    OVERWRITE_SLOT => "Overwrite slot", "上書き先", "覆盖存档";
     CHOOSE_A_SLOT_TO_SAVE_YOUR_PROGRESS => "Choose a slot to save your progress.", "セーブ先を選んでください。", "请选择存档位置。";
     CHOOSE_ANOTHER_GAME_FILE => "Choose another game file", "別のゲームファイルを選ぶ", "选择其他游戏文件";
     CHOOSE_FILE => "Choose file", "ファイルを選ぶ", "选择文件";

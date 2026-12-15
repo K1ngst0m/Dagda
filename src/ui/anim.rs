@@ -12,6 +12,8 @@ pub struct Motion {
     born: u64,
     moved: u64,
     phase_started: u64,
+    hint_start: u64,
+    hint_requested: bool,
     pressed: Option<u64>,
     held: bool,
     before: u8,
@@ -22,6 +24,8 @@ pub struct Motion {
     scan_exit: Option<(u64, u8)>,
     trapped: bool,
     sign_fade: u8,
+    relic_fade: u8,
+    pub(super) banner: bool,
     dots: [[u8; 3]; 4],
     hits: [crate::battle::Callouts; 4],
     bars: HashMap<u16, Bar>,
@@ -88,11 +92,35 @@ impl Motion {
             };
         }
     }
+    pub fn recent_change(&self, id: u16) -> bool {
+        self.bars
+            .get(&id)
+            .is_some_and(|bar| bar.source != bar.target && self.now.saturating_sub(bar.start) < 90)
+    }
     pub fn hits(&self, slot: usize) -> [Option<crate::battle::Callout>; 2] {
         self.hits[0][slot]
     }
     pub fn speech_dots(&self) -> [u8; 3] {
         self.dots[0]
+    }
+    // Hint time belongs to a command set. Moving the cursor or the
+    // dismissal of a battle caption must not restart the timer.
+    pub fn request_hints(&mut self, held: bool) {
+        self.hint_requested = held;
+    }
+    pub fn inheriting(&self) -> bool {
+        self.last.page == Page::List
+            && matches!(
+                self.last.mode,
+                crate::fusion::INHERIT | crate::fusion::PARENTS
+            )
+    }
+    pub fn inspecting(&self) -> bool {
+        self.hint_requested
+    }
+    pub fn hint_alpha(&self) -> u8 {
+        let age = self.now.saturating_sub(self.hint_start);
+        (255. * (1. - eased(age.saturating_sub(72), 16))).round() as u8
     }
     pub fn tick(&mut self, game: &Game, now: u64, down: bool) {
         self.now = now;
@@ -103,7 +131,24 @@ impl Motion {
             && v.choice.is_none()
             && game.map.as_ref().is_some_and(|m| m.free_look());
         self.sign_fade = sign_fade(self.sign_fade, walking, game.sign_until > now);
+        self.relic_fade = if walking && game.relic_until > now {
+            12
+        } else if walking {
+            self.relic_fade.saturating_sub(1)
+        } else {
+            0
+        };
+        self.banner = walking && game.banner_until > now;
 
+        if self.hint_requested
+            || v.page != self.last.page
+            || v.mode != self.last.mode
+            || v.choice.is_some() != self.last.choice.is_some()
+            || v.shortcuts != self.last.shortcuts
+            || v.ready && !self.last.ready
+        {
+            self.hint_start = now;
+        }
         if v.page != self.last.page || v.mode != self.last.mode {
             self.phase_started = now;
         }
@@ -343,7 +388,7 @@ impl Motion {
         {
             self.now
         } else {
-            0
+            u64::from(self.banner)
         }
     }
     pub fn exiting(&self) -> bool {
@@ -357,6 +402,9 @@ impl Motion {
         if let Some(t) = self.leaving {
             let p = eased(self.now - t + 1, Self::EXIT_TICKS);
             return (1. - p, p * 15.);
+        }
+        if self.relic_fade > 0 {
+            return (1. - eased(self.relic_fade.into(), 12), 0.);
         }
         if self.last.page == Page::Field && self.last.choice.is_none() && self.sign_fade > 0 {
             return (1. - 0.78 * eased(self.sign_fade.into(), 12), 0.);
@@ -537,6 +585,30 @@ mod tests {
         assert_eq!(a.redraw(), stable);
     }
 
+    #[test]
+    fn auxiliary_hints_ignore_motion_and_return_on_request() {
+        let mut game = Game::default();
+        game.view.page = Page::Battle;
+        game.view.mode = 8;
+        let mut m = Motion::default();
+        m.tick(&game, 100, false);
+        assert_eq!(m.hint_alpha(), 255);
+        game.view.row = 1;
+        game.view.partner_line = true;
+        m.tick(&game, 180, false);
+        assert!((120..=135).contains(&m.hint_alpha()));
+        m.tick(&game, 195, false);
+        assert_eq!(m.hint_alpha(), 0);
+        m.request_hints(true);
+        m.tick(&game, 196, false);
+        assert_eq!(m.hint_alpha(), 255);
+        m.request_hints(false);
+        m.tick(&game, 300, false);
+        assert_eq!(m.hint_alpha(), 0);
+        game.view.shortcuts = 5;
+        m.tick(&game, 301, false);
+        assert_eq!(m.hint_alpha(), 255);
+    }
     #[test]
     fn static_field_has_no_repaint_clock() {
         let mut a = Motion::default();

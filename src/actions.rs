@@ -190,7 +190,13 @@ pub fn shop_keys(view: View) -> impl Iterator<Item = (i32, i32, i32, Pad, &'stat
     keys.into_iter()
         .filter(|k| k.0)
         .enumerate()
-        .map(move |(i, (_, key, label))| (left + i as i32 * w, top, w, key, label))
+        .map(move |(i, (_, key, label))| {
+            if crate::shop::stock(view.mode) && label == crate::i18n::SORT {
+                (837, 126, 147, key, label)
+            } else {
+                (left + i as i32 * w, top, w, key, label)
+            }
+        })
 }
 
 #[test]
@@ -274,12 +280,12 @@ pub fn camp_keys(v: View) -> impl Iterator<Item = (i32, i32, i32, Pad, &'static 
             Pad::X,
             crate::i18n::SORT,
         ),
-        (cast, 675, 595, 128, Pad::L, crate::i18n::USER),
-        (cast, 805, 595, 128, Pad::R, crate::i18n::USER),
+        (cast, 675, 19, 128, Pad::L, crate::i18n::USER),
+        (cast, 805, 19, 128, Pad::R, crate::i18n::USER),
         (
             cast && enabled(v, Pad::X),
             935,
-            595,
+            19,
             128,
             Pad::X,
             crate::i18n::SORT,
@@ -300,9 +306,9 @@ pub fn camp_keys(v: View) -> impl Iterator<Item = (i32, i32, i32, Pad, &'static 
         (
             v.page == Page::List
                 && matches!(v.mode, crate::fusion::INHERIT | crate::fusion::PARENTS),
-            927,
-            576,
-            280,
+            1058,
+            518,
+            192,
             Pad::X,
             crate::i18n::RECOMMENDATIONS,
         ),
@@ -371,7 +377,8 @@ pub fn actions(v: View) -> impl Iterator<Item = (i32, i32, Pad, &'static str)> {
     // Mido's placement instructions use the bottom of the scene.
     let placing = units && v.mode == crate::fusion::combat::PLACE;
     let upper = talking || assist_strip(v) || placing;
-    let base = if upper {
+    let skills = v.page == Page::Battle && v.mode == 8 && !talking;
+    let base = if upper || skills {
         1258 - KEY_WIDTH
             * indices
                 .iter()
@@ -386,7 +393,15 @@ pub fn actions(v: View) -> impl Iterator<Item = (i32, i32, Pad, &'static str)> {
             _ => 25,
         }
     };
-    let y = if upper {
+    let y = if talking && v.mode == 29 {
+        if v.choice.is_some() {
+            501
+        } else {
+            652
+        }
+    } else if skills {
+        590
+    } else if upper {
         speech_y(v)
     } else if units {
         568
@@ -420,7 +435,8 @@ pub fn actions(v: View) -> impl Iterator<Item = (i32, i32, Pad, &'static str)> {
             } else {
                 label
             };
-            let inline = placing
+            let inline = skills
+                || placing
                 || talking
                 || v.page == Page::Battle && (v.mode == 19 || v.count == 0 || v.partner_line)
                 || key != Pad::A && (key != Pad::B || (!units && (v.count == 0 || v.mode == 6)));
@@ -678,7 +694,15 @@ mod tests {
             mode: 8,
             ..v
         };
-        assert_eq!(super::actions(picker).count(), 3);
+        let buttons: Vec<_> = super::actions(picker).collect();
+        assert_eq!(buttons.len(), 4);
+        assert!(buttons
+            .iter()
+            .all(|&(x, y, _, _)| x >= 622 && y >= 578 && y + 47 < 660));
+        assert!(matches!(
+            hit_test(picker, (1170., 610.)),
+            Some(Intent::Confirm)
+        ));
     }
     #[test]
     fn action_slots_follow_ambush_auto_and_analyze() {

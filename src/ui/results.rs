@@ -168,13 +168,19 @@ impl Ui {
                         }
                         if g.raised {
                             self.shade(x, top, 129, h - 1, 0x159ab5, 85);
-                            let badge = (sz + 4) / 4;
-                            self.art(
-                                "result",
-                                [22, 74, 48, 11],
-                                [x - 1, top + h - badge - 2, sz + 2, badge],
-                                0xffffff,
-                                1.,
+                            let edge = (sz - 1).clamp(11, 22);
+                            let ax = x + sz - edge + 1;
+                            let ay = top + h - edge - 2;
+                            self.shade(ax - 1, ay - 1, edge + 2, edge + 2, 0x241702, 229);
+                            for dy in 0..edge / 2 {
+                                self.rect(ax + edge / 2 - dy, ay + dy, dy * 2 + 1, 1, 0xffd440);
+                            }
+                            self.rect(
+                                ax + edge / 3,
+                                ay + edge / 2,
+                                edge - 2 * (edge / 3),
+                                edge / 2,
+                                0xffd440,
                             );
                         } else if !human && g.unit.ailments != 0 {
                             let tile = sz.min(24);
@@ -185,6 +191,8 @@ impl Ui {
                         }
                         let left = x + sz + 3;
                         let w = 125 - sz;
+                        let ink = if g.raised { 0xffdd62 } else { LIGHT };
+                        let xp_ink = if g.raised { PALE } else { 0xa7b7c7 };
                         let level = format!("Lv. {}", g.unit.level);
                         let xp = format!("+{}", g.xp);
                         // At four rows the portrait leaves room for six-digit
@@ -193,13 +201,13 @@ impl Ui {
                             if h >= 56 {
                                 self.label(left, top + 15, 16., LIGHT, true, &g.unit.name, w);
                             }
-                            self.figures(left, top + h - 27, 18., LIGHT, &level, w);
-                            self.figures(left, top + h - 8, 21., AQUA, &xp, w);
+                            self.figures(left, top + h - 27, 18., ink, &level, w);
+                            self.figures(left, top + h - 8, 21., xp_ink, &xp, w);
                         } else {
                             let baseline = top + h / 2 + 3;
                             let size = (h - 5).min(18) as f32;
-                            self.figures(left, baseline, size, LIGHT, &level, 39);
-                            self.figures(left + 42, baseline, size, AQUA, &xp, w - 42);
+                            self.figures(left, baseline, size, ink, &level, 39);
+                            self.figures(left + 42, baseline, size, xp_ink, &xp, w - 42);
                         }
                         self.rect(left, top + h - 5, w, 3, RULE);
                         self.rect(left, top + h - 5, w * g.progress as i32 / 44, 3, AQUA);
@@ -249,62 +257,64 @@ impl Ui {
             return;
         }
         let (x, y, w, h) = crate::controls::geometry(game.view);
-        self.panel(x - 11, y - 121, w + 22, h * 5 + 136);
-        self.label(x + 7, y - 85, 24., AQUA, true, crate::i18n::REMAINING, 165);
+        self.panel(551, 279, 226, 51);
+        self.label(561, 312, 22., AQUA, true, crate::i18n::REMAINING, 114);
         self.center(
-            x + 172,
-            y - 85,
-            116,
+            677,
+            312,
+            92,
             24.,
             LIGHT,
             &format!("{} / {}", s.remaining, s.total),
         );
-        for (j, &(prev, cur)) in s.values.iter().enumerate() {
-            let idx = j as i32 - 2;
-            let top = y + if j < 2 { idx * 37 } else { idx * h };
-            let on = idx == i32::from(s.row);
-            let c = if j < 2 { AQUA } else { LIGHT };
-            if on {
+        // Keep HP, MP and resistance emblems on the original stat sheet.
+        // Replace only the five stat rows, leaving the level-up art on the right.
+        self.rect(0, y - 6, x + w + 14, h * 5 + 12, 0x060d15);
+        for (i, (&name, &(prev, cur))) in [
+            crate::i18n::ST,
+            crate::i18n::DX,
+            crate::i18n::MA,
+            crate::i18n::AG,
+            crate::i18n::LU,
+        ]
+        .iter()
+        .zip(&s.values[2..])
+        .enumerate()
+        {
+            let top = y + i as i32 * h;
+            if i == usize::from(s.row) {
                 self.cursor(x, top, w, h - 2)
             } else {
-                self.metal_row(x, top, w, h - 2);
+                self.metal_row(x, top, w, h - 2)
             }
-            if hover.is_some_and(|a| i32::from(a) == idx) {
-                self.rect(x + w - 4, top, 4, h - 2, LIGHT);
+            if hover == Some(i as u8) {
+                self.rect(x + w - 6, top, 4, h - 2, LIGHT)
             }
-            let b = top + 26;
-            self.label(
-                x + 43,
-                b,
-                24.,
-                c,
-                true,
-                [
-                    "HP",
-                    "MP",
-                    crate::i18n::ST,
-                    crate::i18n::DX,
-                    crate::i18n::MA,
-                    crate::i18n::AG,
-                    crate::i18n::LU,
-                ][j],
-                66,
+            self.label(x + 51, top + 31, 29., AQUA, true, name, 64);
+            self.center(x + 116, top + 31, 79, 27., LIGHT, &prev.to_string());
+            self.rect(x + 202, top + 15, 303, 16, 0x202b38);
+            let val = |v: u16| 303 * i32::from(v.min(400)) / 400;
+            self.rect(
+                x + 202,
+                top + 15,
+                val(cur),
+                16,
+                if cur > prev { 0xa6f759 } else { AQUA },
             );
-            self.center(x + 82, b, 77, 24., PALE, &prev.to_string());
-            self.center(x + 158, b, 41, 22., AQUA, ">");
+            self.rect(x + 202, top + 15, val(prev), 16, 0x397ca4);
+            self.center(x + 515, top + 31, 36, 24., AQUA, ">");
             self.center(
-                x + 197,
-                b,
-                91,
-                25.,
-                if cur > prev { 0xaafa52 } else { c },
+                x + 558,
+                top + 31,
+                95,
+                29.,
+                if cur > prev { 0xaafa52 } else { LIGHT },
                 &cur.to_string(),
             );
         }
         if s.ready {
-            self.panel(705, 579, 534, 48);
-            self.label(719, 610, 22., LIGHT, false, &s.help.join(" "), 501);
-            self.panel(858, 642, 384, 59);
+            self.panel(17, 0, 749, 34);
+            self.label(31, 25, 21., LIGHT, false, &s.help.join(" "), 716);
             self.hint(869, 679, 164, Pad::B, crate::i18n::RESET, true);
             self.hint(1055, 679, 173, Pad::A, crate::i18n::ALLOT, true);
         }

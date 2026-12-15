@@ -63,6 +63,9 @@ fn story_reply(view: View) -> bool {
 pub const CURRENT_BAR: (i32, i32, i32, i32) = (626, 105, 282, 98);
 pub const CURRENT_ARROW: i32 = 39;
 pub const GEAR_SLOTS: (i32, i32, i32, i32) = (565, 113, 622, 48);
+pub fn cathedral(view: View) -> bool {
+    view.page == Page::Camp && matches!(view.mode, 8 | 10 | 11)
+}
 pub fn geometry(view: View) -> (i32, i32, i32, i32) {
     if view.page == Page::List && view.mode == crate::results::REPLACE && view.choice.is_some() {
         (467, 354, 297, 58)
@@ -79,16 +82,12 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
     } else if view.speakers && view.page == Page::Hidden {
         // The actors and their own bubbles occupy the lower half of the room.
         (42, 90, 394, (232 / i32::from(view.count.max(1))).min(64))
-    } else if view.page == Page::Battle
-        && view.mode == 29
-        && view.choice.is_some()
-        && view.count == 3
-    {
-        // Keep the close-up above the three replies and the subtitle below.
-        (841, 370, 394, 50)
+    } else if view.page == Page::Battle && view.mode == 29 && view.choice.is_some() {
+        let gap = (400 / i32::from(view.count.max(1))).min(50);
+        (841, 487 - gap * i32::from(view.count), 394, gap)
     } else if story_reply(view) {
         let gap = if view.count == 3 { 50 } else { 64 };
-        (824, 502 - gap * i32::from(view.count), 394, gap)
+        (824, 489 - gap * i32::from(view.count), 394, gap)
     } else if view.choice.is_some() {
         let space = if view.page == Page::Hidden { 360 } else { 432 };
         let gap = (space / (view.count as i32).max(1)).min(64);
@@ -101,9 +100,9 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
         };
         (824, top, 394, gap)
     } else if view.page == Page::List && view.mode == crate::fusion::INHERIT {
-        (574, 502 - i32::from(view.count.min(8)) * 36, 294, 36)
+        (642, 494 - i32::from(view.count.min(8)) * 36, 276, 36)
     } else if view.page == Page::List && view.mode == crate::fusion::PARENTS {
-        (916, 188, 329, 38)
+        (954, 154, 286, 38)
     } else if view.page == Page::List && crate::fusion::search_page(view.mode) {
         (39, 106, 433, 39)
     } else if view.page == Page::List && view.mode == crate::inventory::MIKADO {
@@ -122,7 +121,7 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
                 (42, 633 - 36 * i32::from(view.count.min(4)), 363, 36)
             }
             crate::fusion::BOOK | crate::fusion::REGISTER | crate::fusion::PREVIOUS => {
-                (719, 161, 514, 37)
+                (40, 160, 542, 37)
             }
             crate::fusion::RECOMMENDED => (699, 490 - 94 * i32::from(view.count.min(3)), 527, 94),
             crate::database::ANALYZE => (659, 135, 201, 36),
@@ -146,7 +145,7 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
             (966, (376 - rows * step).min(245), 290, step)
         }
     } else if view.page == Page::Stats {
-        (747, 377, 310, 36)
+        (22, 337, 665, 47)
     } else if view.page == Page::Whisper {
         teach_geometry(view.mode != 4)
     } else if matches!(view.page, Page::Difficulty | Page::Audio) {
@@ -158,11 +157,19 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
         // Keep the animated model's face and the live stat comparison clear.
         let rows = i32::from(view.count.clamp(1, 10));
         let h = (345 / rows).min(44);
-        (721, 612 - h * rows, 515, h)
+        if view.sorting_stock {
+            (63, 184, 514, h)
+        } else {
+            (721, 612 - h * rows, 515, h)
+        }
+    } else if view.page == Page::List && crate::shop::stock(view.mode) {
+        (653, 177, 585, 34)
     } else if view.page == Page::List && crate::shop::fitting(view.mode) {
         (704, 172, 212, 50)
     } else if view.page == Page::List && (crate::shop::APPRAISE..=139).contains(&view.mode) {
         (653, 192, 585, 37)
+    } else if view.page == Page::List && view.mode == 2 {
+        (679, 135, 553, 35)
     } else if view.page == Page::List && view.mode == crate::camp::PARTNER {
         let cols = i32::from(view.count.clamp(1, 4));
         (
@@ -182,11 +189,16 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
     } else if view.page == Page::Camp {
         let count = (view.count as i32).max(1);
         let w = (1192 / count).min(174);
-        (640 - w * count / 2, 509, w, 111)
+        (
+            640 - w * count / 2,
+            if cathedral(view) { 350 } else { 509 },
+            w,
+            111,
+        )
     } else if view.page == Page::Battle {
         let h = 46.min(500 / (view.count as i32).max(1));
         if view.mode == 8 {
-            (855, 495 - 49 * i32::from(view.count.min(6)), 366, 49)
+            (39, 477 - 41 * i32::from(view.count.min(6)), 326, 41)
         } else if view.mode == 1 {
             let w = 92;
             // Leave the partner's HP and Assist card clear of the panel rim.
@@ -224,17 +236,24 @@ pub fn difficulty_buttons(view: View) -> [(i32, i32, Intent, Pad, &'static str);
 }
 pub fn prompt_keys(view: View) -> impl Iterator<Item = (i32, i32, Pad, &'static str)> {
     let (l, t, w, h) = geometry(view);
-    let keys = crate::actions::choice_buttons(view);
     let across = partner_prompt(view);
+    let keys = crate::actions::choice_buttons(view)
+        .filter(move |(k, _)| !across || view.reading_question() || *k == Pad::B);
     let below = t + h * i32::from(view.count) + 21;
     let (right, y) = if !across && view.page != Page::Hidden && below + 46 <= 540 {
         // Leave the character's face visible above transaction prompts.
         (l + w, below)
     } else if across {
-        // Keep the question above both answers and the Choose tag on the right clear.
-        (l - 22, t + (h - 46) / 2)
+        (
+            if view.reading_question() {
+                l - 22
+            } else {
+                l + 2 * w + 148
+            },
+            t + (h - 46) / 2,
+        )
     } else if !view.speakers && story_reply(view) {
-        (l - 22, 456)
+        (l + w, 501)
     } else {
         (l + w, t - 66)
     };
@@ -445,7 +464,7 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
             return None;
         }
         if view.choice.is_none() && (632.0..707.0).contains(&y) && (860.0..1250.0).contains(&x) {
-            if view.page == Page::Battle && matches!(view.mode, 6 | 19)
+            if view.page == Page::Battle && matches!(view.mode, 6 | 8 | 19)
                 || view.page == Page::Units && view.mode == crate::fusion::combat::PLACE
             {
                 return None;
@@ -749,6 +768,13 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
                 _ => None,
             };
         }
+        if cathedral(view) {
+            return match (x, y) {
+                (860.0..1050.0, 455.0..508.0) => Some(Intent::Back),
+                (1050.0..1250.0, 455.0..508.0) => Some(Intent::Confirm),
+                _ => None,
+            };
+        }
         if view.page == Page::Title {
             return None;
         }
@@ -760,7 +786,7 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
     }
     if view.choice.is_none()
         && view.page != Page::Difficulty
-        && !(view.page == Page::Battle && matches!(view.mode, 6 | 19))
+        && !(view.page == Page::Battle && matches!(view.mode, 6 | 8 | 19))
         && (632.0..707.0).contains(&y)
         && (860.0..1250.0).contains(&x)
     {
@@ -1171,8 +1197,13 @@ mod tests {
             assert!(v.prompt_controls());
             let (l, t, w, h) = geometry(v);
             let keys: Vec<_> = prompt_keys(v).collect();
-            assert_eq!(keys.len(), 3);
-            for ((x, y, key, _), expected) in keys.into_iter().zip([Pad::R, Pad::B, Pad::A]) {
+            let expected: &[Pad] = if partner_prompt(v) {
+                &[Pad::B]
+            } else {
+                &[Pad::R, Pad::B, Pad::A]
+            };
+            assert_eq!(keys.len(), expected.len());
+            for ((x, y, key, _), &expected) in keys.into_iter().zip(expected) {
                 assert_eq!(key, expected);
                 if partner_prompt(v) {
                     assert!(x >= 0 && (x + 130 < l || x > l + 2 * w) && x + 130 < 1120);
@@ -1195,6 +1226,12 @@ mod tests {
                     assert!(matches!(hit, Some(Intent::Row(r)) if i == i32::from(r)));
                 }
                 assert!(hit_test(v, (1160., 680.)).is_none());
+                let inline = hit_test(v, ((l + w - 50) as f32, (t + 20) as f32)).unwrap();
+                let mut nav = Navigation::default();
+                assert!(nav.command(&g, v, inline, 14));
+                let mut input = InputState::default();
+                nav.apply(&g, &mut input, 14);
+                assert_eq!(input.buttons, Pad::A);
             }
             g.view.shortcuts = 0;
             assert!(prompt_keys(g.view).next().is_none());
@@ -1419,8 +1456,12 @@ mod tests {
                 matches!(hit_test(v,(977.,376.+50.*i as f32)), Some(Intent::Row(row)) if row==i)
             );
         }
-        assert!(matches!(hit_test(v, (718., 470.)), Some(Intent::Confirm)));
-        assert!(hit_test(v, (983., 520.)).is_none());
+        assert!(hit_test(v, (718., 470.)).is_none());
+        assert!(matches!(hit_test(v, (1170., 520.)), Some(Intent::Confirm)));
+        assert!(matches!(
+            hit_test(v, (983., 520.)),
+            Some(Intent::Shortcut(Pad::R))
+        ));
     }
     #[test]
     fn priced_dialogue_keeps_clicks_clear_of_the_total() {
@@ -1761,18 +1802,18 @@ mod tests {
             shortcuts: 0x3c00,
             ..Default::default()
         };
-        assert!(matches!(hit_test(v, (1170., 30.)), Some(Intent::Confirm)));
+        assert!(matches!(hit_test(v, (1170., 670.)), Some(Intent::Confirm)));
         assert!(matches!(
-            hit_test(v, (710., 30.)),
+            hit_test(v, (710., 670.)),
             Some(Intent::Shortcut(Pad::L))
         ));
-        assert!(hit_test(v, (1170., 680.)).is_none());
+        assert!(hit_test(v, (1170., 30.)).is_none());
         v.choice = Some(0);
         v.count = 2;
         v.shortcuts = 1 << 11 | 1 << 9;
         assert!(hit_test(v, (710., 30.)).is_none());
         assert!(matches!(
-            hit_test(v, (1060., 30.)),
+            hit_test(v, (1060., 518.)),
             Some(Intent::Shortcut(Pad::R))
         ));
         assert!(matches!(hit_test(v, (1050., 460.)), Some(Intent::Row(1))));
@@ -2028,17 +2069,18 @@ mod tests {
         view.mode = 8;
         view.count = 6;
         view.shortcuts = 7;
+        assert!(hit_test(view, (205., 578.)).is_none());
         assert!(matches!(
-            hit_test(view, (205., 578.)),
+            hit_test(view, (1020., 612.)),
             Some(Intent::Shortcut(Pad::Y))
         ));
         view.shortcuts = 5;
         assert!(matches!(
-            hit_test(view, (205., 578.)),
+            hit_test(view, (1160., 612.)),
             Some(Intent::Shortcut(Pad::X))
         ));
         view.choice = Some(0);
-        assert!(hit_test(view, (205., 578.)).is_none());
+        assert!(hit_test(view, (1020., 612.)).is_none());
     }
     #[test]
     fn fusion_zoom_and_tab_actions_follow_the_visible_grid() {
@@ -2131,6 +2173,39 @@ mod tests {
         assert!(hit_test(v, (806., 595.)).is_none());
     }
     #[test]
+    fn shop_sort_preserves_a_read_only_price_list() {
+        let v = View {
+            page: Page::List,
+            mode: 106,
+            ready: true,
+            count: 5,
+            sorting_stock: true,
+            ..Default::default()
+        };
+        assert!(matches!(hit_test(v, (200., 193.)), Some(Intent::Row(0))));
+        assert!(matches!(hit_test(v, (200., 380.)), Some(Intent::Row(4))));
+        for p in [(890., 145.), (811., 204.), (890., 549.)] {
+            assert!(hit_test(v, p).is_none());
+        }
+    }
+    #[test]
+    fn field_skill_tabs_leave_both_help_and_back_clear() {
+        let v = View {
+            page: Page::List,
+            mode: 2,
+            ready: true,
+            count: 11,
+            shortcuts: 7,
+            ..Default::default()
+        };
+        for (x, k) in [(720., Pad::L), (849., Pad::R), (987., Pad::X)] {
+            assert!(matches!(hit_test(v,(x,39.)),Some(Intent::Shortcut(key)) if key==k));
+        }
+        assert!(matches!(hit_test(v, (970., 659.)), Some(Intent::Back)));
+        assert!(hit_test(v, (720., 604.)).is_none());
+        assert!(matches!(hit_test(v, (720., 501.)), Some(Intent::Row(10))));
+    }
+    #[test]
     fn vendor_receipt_takes_over_the_list_and_its_keys() {
         let mut v = View {
             page: Page::List,
@@ -2145,7 +2220,7 @@ mod tests {
             Some(Intent::Shortcut(Pad::R))
         ));
         assert!(matches!(
-            hit_test(v, (623., 87.)),
+            hit_test(v, (897., 146.)),
             Some(Intent::Shortcut(Pad::X))
         ));
         assert!(matches!(hit_test(v, (854., 232.)), Some(Intent::Row(1))));
@@ -2221,10 +2296,11 @@ mod tests {
             ..Default::default()
         };
         assert!(hit_test(v, (1160., 671.)).is_none());
-        assert!(matches!(hit_test(v, (677., 581.)), Some(Intent::Confirm)));
-        assert!(matches!(hit_test(v, (925., 260.)), Some(Intent::Row(0))));
+        assert!(matches!(hit_test(v, (1160., 611.)), Some(Intent::Confirm)));
+        assert!(matches!(hit_test(v, (125., 289.)), Some(Intent::Row(0))));
         v.partner_line = false;
-        assert!(matches!(hit_test(v, (1160., 671.)), Some(Intent::Confirm)));
+        assert!(hit_test(v, (1160., 671.)).is_none());
+        assert!(matches!(hit_test(v, (1160., 611.)), Some(Intent::Confirm)));
     }
 
     #[test]
@@ -2455,14 +2531,15 @@ mod tests {
             count: 4,
             ..Default::default()
         };
-        assert!(matches!(hit_test(v, (630., 450.)), Some(Intent::Row(2))));
-        assert!(hit_test(v, (1060., 230.)).is_none());
+        assert!(matches!(hit_test(v, (709., 450.)), Some(Intent::Row(2))));
+        assert!(hit_test(v, (1060., 210.)).is_none());
+        assert!(hit_test(v, (630., 450.)).is_none());
         v.mode = crate::fusion::PARENTS;
         v.count = 10;
-        assert!(matches!(hit_test(v, (1060., 230.)), Some(Intent::Row(1))));
-        assert!(hit_test(v, (630., 450.)).is_none());
+        assert!(matches!(hit_test(v, (1060., 210.)), Some(Intent::Row(1))));
+        assert!(hit_test(v, (709., 450.)).is_none());
         assert!(matches!(
-            hit_test(v, (1050., 596.)),
+            hit_test(v, (1100., 538.)),
             Some(Intent::Shortcut(Pad::X))
         ));
     }
@@ -2479,7 +2556,8 @@ mod tests {
         assert!(hit_test(v, (711., 270.)).is_none());
         v.mode = crate::fusion::BOOK;
         v.count = 10;
-        assert!(matches!(hit_test(v, (780., 515.)), Some(Intent::Row(9))));
+        assert!(hit_test(v, (780., 515.)).is_none());
+        assert!(matches!(hit_test(v, (230., 515.)), Some(Intent::Row(9))));
         assert!(hit_test(v, (780., 545.)).is_none());
         let left = crate::database::actions_left(v.mode) as f32;
         assert!(matches!(

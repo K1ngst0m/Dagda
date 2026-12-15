@@ -18,10 +18,6 @@ impl Ui {
                 &format!("×{n}  /  {max}"),
             );
             self.keycap(785 + dx, bar + 16, 51, 38, "+", key);
-        } else if shop::browsing(list.mode) {
-            for (x, y, w, key, label) in crate::actions::shop_keys(game.view) {
-                self.hint(x, y + 30, w - 2, key, label, game.view.ready);
-            }
         }
         if game.view.shop_current {
             self.current_gear_bar(
@@ -31,9 +27,16 @@ impl Ui {
         } else {
             self.market_rows(list, hover);
         }
+        if shop::browsing(list.mode) {
+            for (x, y, w, key, label) in crate::actions::shop_keys(game.view) {
+                self.hint(x, y + 30, w - 2, key, label, game.view.ready);
+            }
+        }
         if shop::fitting(list.mode) {
             self.panel(23, 652, 810, 66);
             self.label(43, 694, 23., LIGHT, false, &list.help.join("  "), 763);
+        } else if shop::stock(list.mode) {
+            self.floating_help(641, 539, 609, &list.help);
         } else {
             self.floating_help(46, 359, 538, &list.help);
         }
@@ -131,7 +134,7 @@ impl Ui {
             AQUA,
             true,
             &list.heading,
-            w - 73,
+            if shop::stock(list.mode) { 175 } else { w - 73 },
         );
         if !narrow {
             let value = if matches!(list.mode, shop::SELL | shop::SELL_NUMBER) {
@@ -277,7 +280,7 @@ impl Ui {
             if c.pairs.is_empty() {
                 return true;
             }
-            self.recommendations(c, 42, 160, 519, None, None);
+            self.recommendations(c, 42, 72, 487, None, None);
             true
         } else {
             false
@@ -382,6 +385,10 @@ impl Ui {
             return;
         }
         let (x, y, w, h) = crate::controls::geometry(game.view);
+        if let Some(stock) = game.sort_stock.as_ref().filter(|_| game.view.sorting_stock) {
+            self.market_rows(stock, None);
+            self.floating_help(641, 539, 609, &stock.help);
+        }
         if list.mode == crate::camp::PARTNER {
             if game.choices.is_some() {
                 return;
@@ -777,11 +784,20 @@ impl Ui {
             return;
         }
         if !search {
-            if matches!(list.mode, 3 | crate::camp::APP) {
+            if list.mode == 2 {
+                self.floating_help(x - 14, 539, w + 28, &list.help);
+            } else if matches!(list.mode, 3 | crate::camp::APP) {
                 // These lists retain the partner HUD and its Assist Gauge along the bottom.
                 self.floating_help(30, 549, 601, &list.help);
             } else if list.mode == 109 {
                 self.floating_help(30, 516, 592, &list.help);
+            } else if game.view.sorting_stock {
+                self.floating_help(
+                    x - 14,
+                    y + h * i32::from(game.view.count) + 20,
+                    w + 28,
+                    &list.help,
+                );
             } else if crate::inventory::gear_page(list.mode) || list.mode == 106 {
                 self.panel(26, 646, 785, 70);
                 for (i, line) in self.wrap(&list.help, 23., false, 747, 2).iter().enumerate() {

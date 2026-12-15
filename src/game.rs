@@ -83,6 +83,7 @@ pub struct View {
     pub price_visible: bool,
     pub shop_current: bool,
     pub item_scroll: bool,
+    pub sorting_stock: bool,
     pub skill_change: bool,
     pub ready: bool,
     pub shortcuts: u16,
@@ -139,9 +140,13 @@ pub struct Game {
     pub(crate) seen_camp: u64,
     pub view: View,
     pub slots: [Option<crate::data::Slot>; 5],
+    pub(crate) slot_faces: [[Option<u16>; 3]; 5],
     pub(crate) source: [Option<[u8; 128]>; 5],
     pub map_ptr: u32,
     pub(crate) sign_until: u64,
+    pub(crate) relic_until: u64,
+    pub(crate) banner_until: u64,
+    mido_offset: u8,
     pub command_ptr: u32,
     pub results_ptr: u32,
     seen_teach: u64,
@@ -157,6 +162,7 @@ pub struct Game {
     pub unit_source: Option<usize>,
     pub fusion_parents: [u16; 2],
     pub list: Option<crate::inventory::List>,
+    pub sort_stock: Option<crate::inventory::List>,
     pub help: Vec<String>,
     pub settings: Option<crate::menu::Settings>,
     pub camp: Option<crate::menu::Camp>,
@@ -306,6 +312,14 @@ impl Game {
                     self.slots[i] = raw
                         .as_ref()
                         .map(|bytes: &[u8; 128]| crate::data::Slot::read(mem, bytes));
+                    // The preview header describes that slot, even while another
+                    // party is live and the overwrite prompt owns the cursor.
+                    self.slot_faces[i] = std::array::from_fn(|j| {
+                        let id = crate::data::half(raw.as_ref()?, 0x5c + j * 2);
+                        (id != 0)
+                            .then(|| crate::battle::portrait_key(mem, id))
+                            .flatten()
+                    });
                     self.source[i] = raw;
                     changed = true;
                 }
@@ -821,6 +835,26 @@ impl Game {
         if changed || old != next {
             next.revision += 1
         }
+        let search = next.page == Page::List && next.mode == crate::fusion::COMPACT;
+        self.mido_offset = if search {
+            (self.mido_offset + 1).min(14)
+        } else {
+            self.mido_offset.saturating_sub(1)
+        };
+        let s = f32::from(self.mido_offset) / 14.;
+        let walking = next.page == Page::Field && self.map.as_ref().is_some_and(|m| m.free_look());
+        let world = next.page == Page::Field
+            && self
+                .map
+                .as_ref()
+                .is_some_and(|m| m.world.is_some() && !m.open);
+        let (relic, banner) = crate::projection::sync_hud(world, s * s * (3. - 2. * s));
+        if walking && relic {
+            self.relic_until = frame + 6;
+        }
+        if walking && banner {
+            self.banner_until = frame + 5;
+        }
         self.view = next;
         if let Some(out) = trace.as_mut() {
             let samples = PROBES
@@ -867,6 +901,19 @@ impl Game {
             if self.list.as_ref().map(|v| (v.start, &v.heading)) != Some((l.start, &l.heading)) {
                 next.epoch += 1;
             }
+        }
+        // Mode 106 is shared with equipment sorting. Keep only the stock
+        // from an immediately preceding buy/sell page, never its input map.
+        if next.mode == 106 && next.page == Page::List {
+            if !self.view.sorting_stock {
+                self.sort_stock = self
+                    .list
+                    .take()
+                    .filter(|prev| self.view.page == Page::List && crate::shop::stock(prev.mode));
+            }
+            next.sorting_stock = self.sort_stock.is_some();
+        } else {
+            self.sort_stock = None;
         }
         *changed |= self.list != list;
         self.list = list;

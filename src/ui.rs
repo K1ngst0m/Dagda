@@ -325,7 +325,7 @@ impl Ui {
         self.command_strip(back.then_some(crate::i18n::BACK), crate::i18n::OK, can);
     }
     fn command_strip(&mut self, back: Option<&str>, confirm: &str, can: bool) {
-        if !self.gamepad() {
+        if !self.gamepad() && !self.motion.inheriting() {
             self.art(
                 "panel",
                 [0, 10, 410, 108],
@@ -442,13 +442,38 @@ impl Ui {
     }
     fn slots(&mut self, game: &Game, hover: Option<u8>) {
         let view = game.view;
+        let current = view.row as usize;
+        let saved = game.slots[current].as_ref().filter(|s| s.valid);
+        let duration = |s: &crate::data::Slot| {
+            format!(
+                "{}:{:02}:{:02}",
+                s.seconds / 3600,
+                s.seconds / 60 % 60,
+                s.seconds % 60
+            )
+        };
         if game.choices.is_some() || matches!(view.mode, 10 | 11 | 21) {
+            if view.page == Page::Save && view.mode == 11 && game.choices.is_some() {
+                if let Some(s) = saved {
+                    self.edges = true;
+                    self.panel(708, 118, 520, 106);
+                    self.rect(708, 118, 520, 3, 0xffbc47);
+                    let question = format!(
+                        "{} {:02}  ·  Lv.{} ?",
+                        self.strings.get(crate::i18n::OVERWRITE_SLOT),
+                        current + 1,
+                        s.level
+                    );
+                    self.center(720, 159, 496, 30., LIGHT, &question);
+                    self.label(729, 202, 24., AQUA, true, s.description(), 335);
+                    self.center(1069, 202, 147, 25., LIGHT, &duration(s));
+                }
+            }
             return;
         }
         self.edges = true;
         let save = view.page == Page::Save;
         let (x, t, w, h) = list_geometry(view.page);
-        let current = view.row as usize;
         self.slot_background(t, h);
         self.label(
             31,
@@ -471,22 +496,33 @@ impl Ui {
             (_, None) => crate::i18n::THERE_IS_NO_SAVED_GAME_IN_THIS_SLOT,
             _ => crate::i18n::THIS_SAVE_FILE_IS_UNAVAILABLE,
         };
-        let details = if let Some(slot) = game.slots[current]
-            .as_ref()
-            .filter(|s| s.valid && status == s.description())
-        {
-            format!(
-                "{}     /     {}     /     {}:{:02}:{:02}",
-                slot.description(),
-                slot.difficulty,
-                slot.seconds / 3600,
-                slot.seconds / 60 % 60,
-                slot.seconds % 60
-            )
+        if let Some(s) = saved.filter(|s| status == s.description()) {
+            let anchor = x + w * current as i32 + w / 2;
+            // Leave the full Luck and Power/Gun readouts visible. The rail
+            // follows the selected slot even at the left edge of the sheet.
+            let left = 638;
+            self.panel(left, t - 100, 624, 89);
+            self.rect(left, t - 14, 624, 3, AQUA);
+            self.rect(anchor.min(left), t - 13, (left - anchor).max(0), 2, AQUA);
+            self.rect(anchor - 25, t - 14, 50, 15, AQUA);
+            self.label(left + 14, t - 63, 26., LIGHT, true, s.description(), 315);
+            self.label(left + 14, t - 26, 23., AQUA, true, &s.difficulty, 171);
+            self.center(left + 183, t - 26, 149, 24., LIGHT, &duration(s));
+            for (j, id) in std::iter::once(Some(0))
+                .chain(game.slot_faces[current])
+                .enumerate()
+            {
+                let l = left + 339 + 69 * j as i32;
+                self.metal_row(l, t - 88, 65, 65);
+                if let Some(id) = id {
+                    self.bust(id, 0, l + 2, t - 86, 61)
+                } else {
+                    self.center(l, t - 48, 65, 21., MUTED, "-");
+                }
+            }
         } else {
-            status.to_owned()
-        };
-        self.center(145, 31, 763, 25., LIGHT, &details);
+            self.center(145, 31, 763, 25., LIGHT, status);
+        }
         use zakuro_core::services::hid::PadState as Pad;
         if self.compact_actions() && game.can_confirm() {
             self.hints.hidden.push([930, 0, 314, 46]);
@@ -957,10 +993,12 @@ impl Ui {
             }
             return;
         }
+        let cathedral = crate::controls::cathedral(game.view);
+        let rail = t - 23;
         self.art(
             "panel",
             [0, 11, 410, 110],
-            [-38, 486, 1356, 174],
+            [-38, rail, 1356, 174],
             0xffffff,
             1.,
         );
@@ -1089,10 +1127,24 @@ impl Ui {
             // Animate the command rail independently from the party panel.
             let alpha = (255. * reveal) as u16;
             let row = |y: u32| (y * self.canvas.height() / H * self.canvas.width() * 4) as usize;
-            let range = row(486)..row(648);
+            let range = row(rail as u32)..row((rail + 162) as u32);
             for byte in &mut self.canvas.data_mut()[range] {
                 *byte = (*byte as u16 * alpha / 255) as u8;
             }
+        }
+        if cathedral {
+            if let Some(cmd) = c.entries.get(c.row as usize) {
+                self.panel(30, 458, 778, 49);
+                self.label(52, 491, 23., LIGHT, false, &cmd.help, 738);
+            }
+            if !self.compact_actions() {
+                use zakuro_core::services::hid::PadState as Pad;
+                self.hint(874, 489, 156, Pad::B, crate::i18n::BACK, true);
+                self.hint(1050, 489, 180, Pad::A, crate::i18n::OK, game.can_confirm());
+            } else {
+                self.hints.hidden.push([860, 455, 390, 53]);
+            }
+            return;
         }
         if let Some(cmd) = c.entries.get(c.row as usize) {
             self.panel(30, 648, 778, 49);
@@ -1171,6 +1223,9 @@ impl Ui {
     fn prompt(&mut self, game: &Game, hover: Option<u8>) {
         let c = game.choices.as_ref().unwrap();
         let (l, t, w, h) = crate::controls::geometry(game.view);
+        if crate::controls::partner_prompt(game.view) && !game.view.reading_question() {
+            self.rect(0, 642, 1280, 78, 0x070b12);
+        }
         if game.view.prompt_controls() {
             for (x, y, key, label) in crate::controls::prompt_keys(game.view) {
                 self.shade(x, y, 129, 46, BG, 230);
@@ -1206,6 +1261,13 @@ impl Ui {
             if hover == Some(i as u8) {
                 self.rect(l + w - 5, y + 2, 3, h - 8, LIGHT);
             }
+            let inline = across
+                && selected
+                && crate::actions::enabled(game.view, zakuro_core::services::hid::PadState::A);
+            if inline {
+                let a = self.binding(zakuro_core::services::hid::PadState::A);
+                self.keycap(l + w - 84, y + 9, 72, 32, &a, LIGHT);
+            }
             let bubble = c.speech.as_ref().filter(|s| s.rows & (1 << i) != 0);
             if bubble.is_some() {
                 let scale = ((h - 4) / 22).clamp(1, 2);
@@ -1236,7 +1298,7 @@ impl Ui {
                 if selected { AQUA } else { LIGHT },
                 true,
                 line,
-                w - 62 - if bubble.is_some() { 68 } else { 0 },
+                w - 62 - if bubble.is_some() || inline { 76 } else { 0 },
             );
         }
     }
@@ -1259,14 +1321,34 @@ impl Ui {
             keyboard.map(|(r, t)| format!("{}\0{}", r.hint, t)),
             self.motion.redraw(),
         );
-        if self.key.as_ref() == Some(&key) {
+        let v = game.view;
+        let timed = self.compact_actions()
+            && v.choice.is_none()
+            && !v.confirming
+            && keyboard.is_none()
+            && matches!(
+                v.page,
+                Page::Camp
+                    | Page::Battle
+                    | Page::List
+                    | Page::Units
+                    | Page::Dialogue
+                    | Page::Level
+                    | Page::Stats
+            )
+            && !crate::actions::speaking(v);
+        let alpha = timed.then(|| self.motion.hint_alpha());
+        let stable = self.hints.alpha == alpha;
+        self.hints.alpha = alpha;
+        if stable && self.key.as_ref() == Some(&key) {
             return self.active;
         }
         let same = self
             .key
             .as_ref()
             .is_some_and(|old| old.0 == key.0 && old.1 == key.1 && old.2.is_none());
-        let paint = self.start_paint(game, same, keyboard.is_some());
+        // A fade invalidates the cached static part of a toolbar too.
+        let paint = self.start_paint(game, stable && same, keyboard.is_some());
         self.key = Some(key);
         self.generation = self.generation.wrapping_add(1);
         if !paint {

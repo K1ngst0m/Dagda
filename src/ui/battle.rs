@@ -286,6 +286,60 @@ impl Ui {
         let left = (1280 - 125 * members) / 2;
         self.compact_party(b, left, 666);
     }
+    fn skill_party(&mut self, b: &crate::battle::Battle) {
+        let focus = b.party_focus();
+        for (row, (i, u)) in b
+            .party
+            .iter()
+            .chain(std::iter::once(&b.partner))
+            .enumerate()
+            .filter_map(|(i, slot)| slot.as_ref().map(|u| (i, u)))
+            .enumerate()
+        {
+            let y = 8 + 42 * row as i32;
+            let partner = i == b.party.len();
+            let active = focus == Some(i);
+            self.party_frame(22, y, 345, 41, active);
+            if partner {
+                self.partner_face(u.id, 24, y + 1, 39);
+            } else {
+                self.battle_portrait(u, 24, y + 1, 39);
+                if u.hp != 0 {
+                    self.condition_tile(u, 46, y + 22, 18);
+                    if let Some(rank) = b.order[i] {
+                        self.turn_badge(21, y, rank);
+                    }
+                }
+            }
+            self.label(
+                71,
+                y + 27,
+                22.,
+                if active { AQUA } else { LIGHT },
+                true,
+                &u.name,
+                120,
+            );
+            self.gauge(196, y + 1, 159, u, 0, 20);
+            if partner {
+                for j in 0..8 {
+                    self.rect(
+                        199 + j * 19,
+                        y + 26,
+                        16,
+                        9,
+                        if j < i32::from(b.assist) {
+                            AQUA
+                        } else {
+                            0x4e5262
+                        },
+                    );
+                }
+            } else {
+                self.gauge(196, y + 21, 159, u, 1, 20)
+            }
+        }
+    }
     fn compact_party(&mut self, b: &crate::battle::Battle, left: i32, top: i32) {
         for (i, (u, partner)) in b
             .party
@@ -295,6 +349,9 @@ impl Ui {
             .chain(b.partner.iter().map(|u| (u, true)))
             .enumerate()
         {
+            if b.mode == 29 && !self.motion.recent_change(u.id) {
+                continue;
+            }
             let x = left + 125 * i as i32;
             self.shade(x, top, 123, 52, BG, 215);
             if partner {
@@ -679,7 +736,9 @@ impl Ui {
             }
             return;
         }
-        if game.view.horizontal_party {
+        if b.mode == 8 && active {
+            self.skill_party(b);
+        } else if game.view.horizontal_party && b.mode != 19 {
             self.target_party(b);
         } else if b.mode != 6 {
             let mut y = 26;
@@ -753,11 +812,12 @@ impl Ui {
         let (x, t, w, h) = crate::controls::geometry(game.view);
         if b.mode == 8 || b.mode == 1 {
             if b.mode == 8 {
-                let count = b.commands.len() as i32;
-                // Keep the last tile and its panel rim in the viewport.
-                let left = (1050 - count * 34).min(1254 - count * 68);
-                self.commands(b, left, 519, 68, None);
+                let width = (342 / b.commands.len().max(1) as i32).min(61);
+                self.commands(b, 32, 496, width, None);
                 self.ability_picker(b, hover, (x, t, w, h));
+                // Leave the guest's transient preemptive message its own lane.
+                self.floating_help(18, 578, 604, &game.help);
+                return;
             } else {
                 self.commands(b, x, t, w, hover);
             }
@@ -875,7 +935,7 @@ impl Ui {
                     self.rect(left, t + h - 2, w - 2, 2, LIGHT);
                 }
             }
-            self.floating_help(666, 521, 585, &game.help);
+            self.floating_help(x - 5, t + h + 10, span + 10, &game.help);
             return;
         }
         let heading = match b.mode {

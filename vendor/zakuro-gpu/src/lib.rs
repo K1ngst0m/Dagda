@@ -175,9 +175,12 @@ pub struct DisplayParams<'a> {
     pub gain: f32,
     pub sharpness: f32,
 }
+/// One draw-scoped projection row replacement, applied to both presentation passes.
+pub type ProjectionRow = fn(&[u32], &shader::ShaderUnit) -> Option<(usize, shader::Vec4)>;
 pub type ImmediateTransform = fn(f32, &[u32], &shader::ShaderUnit, &mut [[shader::Vec4; 16]]);
 pub struct Gpu {
     /// Optional presentation transform, applied to transient attributes only.
+    pub projection_row: Option<ProjectionRow>,
     pub immediate_transform: Option<(f32, ImmediateTransform)>,
     /// external registers, 0x1EF00000 up, indexed by word
     pub external: Box<[u32]>,
@@ -243,6 +246,7 @@ impl Gpu {
             fixed_attribute_staging: [0; 3],
             fixed_attribute_words: 0,
             immediate: Immediate::default(),
+            projection_row: None,
             immediate_transform: None,
             pending_jump: None,
             framebuffers: [FramebufferConfig::default(); 2],
@@ -1247,6 +1251,9 @@ impl Gpu {
             registers: &self.internal,
         });
         self.prepare_shaders();
+        let restore = self.projection_row
+            .and_then(|f| f(&self.internal, &self.vertex_shader))
+            .and_then(|(i, v)| self.vertex_shader.float_uniforms.get_mut(i).map(|r| (i, std::mem::replace(r, v))));
         let handed = self.ahead.pop_front().flatten();
         // frame interpolation draws it again in between, where it moved
         let geometry = self.internal[REG_GEOSTAGE_CONFIG] & 0x3 == 2;
@@ -1285,6 +1292,9 @@ impl Gpu {
             }
         }
         self.resources.set_pass(raster::Pass::Real);
+        if let Some((i, row)) = restore {
+            self.vertex_shader.float_uniforms[i] = row;
+        }
         self.vertices_drawn += vertices as u64;
     }
 

@@ -712,6 +712,10 @@ fn play(
                     .buttons
                     .contains(zakuro_core::services::hid::PadState::Y),
             );
+            // Observe vertical deflection only. Exploration keeps its own
+            // camera controls and no guest button or axis is consumed.
+            ui.motion
+                .request_hints(observer.view.page != game::Page::Field && input.c_stick_y > 0.68);
             ui.motion.tick(&observer, frame, confirm);
             // A fade reuses the last visible canvas. Sparse captures need
             // the same pre-exit image as a window that redraws every tick.

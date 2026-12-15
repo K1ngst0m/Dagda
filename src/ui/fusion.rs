@@ -145,14 +145,11 @@ impl Ui {
                 );
             }
         }
-        self.panel(
-            487,
-            525,
-            397,
-            if active.learnable.len() > 7 { 75 } else { 50 },
-        );
-        self.learnable(493, 525, 380, &active.learnable);
-        self.help(&active.help);
+        // Eight learnable skills still fit in one row, leaving both help
+        // lines above the keyboard actions.
+        self.panel(630, 513, 422, 50);
+        self.learnable(636, 513, 414, &active.learnable);
+        self.floating_help(630, 568, 622, &active.help);
         self.camp_keys(game.view);
         self.footer(true, game.view.ready);
     }
@@ -268,7 +265,7 @@ impl Ui {
         if recipe {
             self.floating_help(664, 478, 586, &list.help);
         } else if compact || game.view.count <= 2 {
-            self.floating_help(707, 385, 544, &list.help);
+            self.floating_help(707, 414, 544, &list.help);
         } else {
             self.floating_help(30, 452, 770, &list.help);
         }

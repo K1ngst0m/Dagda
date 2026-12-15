@@ -493,7 +493,7 @@ impl Damage {
     }
 }
 
-fn pixels([l, t, r, b]: [u32; 4], width: u32, height: u32) -> [u32; 4] {
+pub(super) fn pixels([l, t, r, b]: [u32; 4], width: u32, height: u32) -> [u32; 4] {
     [
         l * width / W,
         t * height / H,

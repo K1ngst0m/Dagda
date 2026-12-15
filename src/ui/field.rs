@@ -400,9 +400,10 @@ impl Ui {
         } else {
             82
         };
-        self.panel(l - 5, t - 45, w + 10, h + border);
-        self.rect(l - 5, t - 45, w + 10, 2, RULE);
-        self.rect(l - 5, t - 45, 49, 3, AQUA);
+        let inset = if !big && self.motion.banner { 40 } else { 0 };
+        self.panel(l - 5, t - 45 + inset, w + 10, h + border - inset);
+        self.rect(l - 5, t - 45 + inset, w + 10, 2, RULE);
+        self.rect(l - 5, t - 45 + inset, 49, 3, AQUA);
         if big && map.unknown_goal {
             self.art(
                 "mapper",
@@ -427,21 +428,23 @@ impl Ui {
             self.mapper_bar(map, view);
             return;
         }
-        self.label(
-            l + 7,
-            t - 16,
-            if big { 26. } else { 18. },
-            LIGHT,
-            true,
-            &game.area,
-            if !big {
-                w - 14
-            } else if map.world.is_some() {
-                w - 372
-            } else {
-                w - 202
-            },
-        );
+        if big || !self.motion.banner {
+            self.label(
+                l + 7,
+                t - 16,
+                if big { 26. } else { 18. },
+                LIGHT,
+                true,
+                &game.area,
+                if !big {
+                    w - 14
+                } else if map.world.is_some() {
+                    w - 372
+                } else {
+                    w - 202
+                },
+            );
+        }
         self.shade(l, t, w, h, 0x09101e, 155);
         let origin = view.screen(0, 0);
         let step = (view.zoom * 24.).round().max(16.) as i32;

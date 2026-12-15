@@ -3,6 +3,8 @@ use crate::preferences::{Menu, Page as Tab};
 impl Ui {
     pub fn options(&mut self, m: &Menu, memory: &zakuro_core::memory::Memory) {
         self.input_source(m);
+        self.hints.alpha = None;
+        self.hints.hidden.clear();
         let key = (m.revision, None, Some("host-options".to_owned()), 0);
         if self.key.as_ref() == Some(&key) {
             return;

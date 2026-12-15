@@ -96,7 +96,7 @@ pub fn demon_model(m: &Memory, id: u16) -> Option<u16> {
     Some(m.plain_read32(demon_record(m, id)? + 0x9c)? as u16)
 }
 // Portrait key zero is reserved for the player. Enemy texture numbers start at zero.
-fn portrait_key(m: &Memory, id: u16) -> Option<u16> {
+pub(crate) fn portrait_key(m: &Memory, id: u16) -> Option<u16> {
     demon_model(m, id)?.checked_add(1)
 }
 pub fn demon_record(m: &Memory, id: u16) -> Option<u32> {

@@ -24,6 +24,12 @@ fn party_glow(key: &str, crop: [i32; 4]) -> bool {
 
 impl Ui {
     pub fn prepare(&mut self, game: &Game, title: &zakuro_fs::Title) {
+        if matches!(game.view.page, Page::Load | Page::Save) {
+            self.art.portrait(title, 0);
+            for id in game.slot_faces.iter().flatten().flatten() {
+                self.art.portrait(title, *id);
+            }
+        }
         if let Some(m) = game.map.as_ref().filter(|m| m.world.is_some()) {
             self.art.world(title, m.id);
         }

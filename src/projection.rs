@@ -66,10 +66,52 @@ mod tests {
 // Immediate draws run on the emulation thread. Pass only the overlap to
 // the host; the renderer still receives the original four vertices.
 std::thread_local! {
+    static RELIC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static FIELD_BANNER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static WORLD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    // The dark strip precedes its individual glyph draws. Carry the
+    // measured run width across vblanks, resetting on exit from the map.
+    static SIGN_WIDTH: std::cell::Cell<f32> = const { std::cell::Cell::new(126.) };
+    static GLYPH_END: std::cell::Cell<f32> = const { std::cell::Cell::new(0.) };
+    static TOKYO_SIGN: std::cell::Cell<Option<(f32,f32)>> = const { std::cell::Cell::new(None) };
+    static SHIFT: std::cell::Cell<f32> = const { std::cell::Cell::new(0.) };
     static SIGN_OVER_MAP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 pub fn take_field_sign() -> bool {
     SIGN_OVER_MAP.replace(false)
+}
+
+pub fn sync_hud(world: bool, shift: f32) -> (bool, bool) {
+    let end = GLYPH_END.replace(0.);
+    if !world {
+        SIGN_WIDTH.set(126.);
+    } else if end > 69. {
+        SIGN_WIDTH.set(end - 69.);
+    }
+    TOKYO_SIGN.set(None);
+    WORLD.set(world);
+    SHIFT.set(shift);
+    (RELIC.replace(false), FIELD_BANNER.replace(false))
+}
+
+// The voxel head and glasses share the 128x64 material. The blue chamber
+// uses separate meshes, so moving the camera would move the room as well.
+pub fn mido(regs: &[u32], vs: &zakuro_gpu::shader::ShaderUnit) -> Option<(usize, [f32; 4])> {
+    use zakuro_gpu::registers::{REG_TEXTURE0_DIMENSIONS, REG_VERTEX_COUNT};
+    let weight = SHIFT.get();
+    if weight <= 0.
+        || regs[REG_TEXTURE0_DIMENSIONS] != 0x0080_0040
+        || !matches!(regs[REG_VERTEX_COUNT], 8838 | 108)
+    {
+        return None;
+    }
+    let m = &vs.float_uniforms;
+    if m[89] != [0., 0., -1., 0.] || m[87][0] >= 0. {
+        return None;
+    }
+    let mut horizontal = m[87];
+    horizontal[2] += 0.23 * weight * horizontal[0].abs();
+    Some((87, horizontal))
 }
 
 fn covers_map(
@@ -127,11 +169,28 @@ pub fn overlay(
     vs: &zakuro_gpu::shader::ShaderUnit,
     vertices: &mut [[zakuro_gpu::shader::Vec4; 16]],
 ) {
-    use zakuro_gpu::registers::REG_TEXTURE_CONFIG;
+    use zakuro_gpu::registers::{REG_TEXTURE0_DIMENSIONS, REG_TEXTURE_CONFIG};
     if vertices.len() != 4 {
         return;
     }
     if vs.float_uniforms[1] != [-0.005, 0., 0., 1.] {
+        if WORLD.get()
+            && regs[REG_TEXTURE0_DIMENSIONS] == 0x0080_0020
+            && regs[REG_TEXTURE_CONFIG] & 1 != 0
+        {
+            let [x, y, z, _] = vertices[0][0];
+            let end = vertices[3][0];
+            let m = &vs.float_uniforms;
+            let dot = |v: [f32; 4], x: f32| v[0] * x + v[1] * y + v[2] * z + v[3];
+            let w = dot(m[3], x);
+            if w > 0. && y - end[1] > 100. && ((end[0] - x) - 4. * (y - end[1])).abs() < 1. {
+                let cx = 200. - 200. * dot(m[1], x + 0.37 * (end[0] - x)) / w;
+                let top = 120. - 120. * dot(m[0], x) / w;
+                if (21.0..180.0).contains(&top) {
+                    TOKYO_SIGN.set(Some((cx, top)));
+                }
+            }
+        }
         if regs[REG_TEXTURE_CONFIG] & 1 != 0
             && covers_map(
                 inverse,
@@ -144,9 +203,7 @@ pub fn overlay(
         }
         return;
     }
-    if inverse == 1. {
-        return;
-    }
+
     let (mut min_x, mut max_x, mut min_y, mut max_y) = (
         f32::INFINITY,
         f32::NEG_INFINITY,
@@ -160,6 +217,56 @@ pub fn overlay(
         max_y = max_y.max(v[0][1]);
     }
     let solid = regs[REG_TEXTURE_CONFIG] & 1 == 0;
+    // The field's upper banner uses a split black plate and a two-pixel rule.
+    if solid && min_y == 0. && max_y == 22. && max_x == 150. {
+        FIELD_BANNER.set(true);
+    }
+    // The relic count box slides in from the right. Include the slide, not just
+    // its resting x. The total underneath is updated while the plate stays up.
+    if solid && min_y == 39. && max_y == 51. && min_x >= 259. && (max_x - min_x - 128.).abs() < 1. {
+        RELIC.set(true);
+    }
+    if let Some((cx, top)) = TOKYO_SIGN.get() {
+        // Only relocate the destination strip, its "next" tab, and the
+        // actual guest text. Other HUD sprites can share the bottom band.
+        let plate = solid && min_y == 219. && max_y == 236. && min_x <= 0. && max_x >= 400.;
+        let badge = !solid
+            && min_y >= 219.
+            && max_y == 236.
+            && max_x <= 64.
+            && regs[REG_TEXTURE0_DIMENSIONS] == 0x0200_0080;
+        let glyph = !solid && min_y == 219. && max_y == 235. && min_x >= 69.;
+        if badge || plate || glyph {
+            if glyph {
+                GLYPH_END.set(GLYPH_END.get().max(max_x));
+            }
+            let run = SIGN_WIDTH.get();
+            let width = run.min(224.) + 14.;
+            let sx = inverse.min(1.);
+            let sy = 1. / inverse.max(1.);
+            let half = width * 0.5 * sx;
+            let center = cx.clamp(half + 2., 398. - half);
+            for v in vertices {
+                let pos = &mut v[0];
+                pos[0] = if badge {
+                    0.
+                } else if plate {
+                    if pos[0] < 0. {
+                        center - half
+                    } else {
+                        center + half
+                    }
+                } else {
+                    center - half + (7. + (pos[0] - 69.) * (224. / run).min(1.)) * sx
+                };
+                pos[1] = top + (pos[1] - 239.) * sy;
+            }
+            return;
+        }
+    }
+    if inverse == 1. {
+        return;
+    }
     if inverse > 1. {
         // A 16:10 display is narrower than the original 5:3. Fit the
         // height of sprites instead of pushing the left/right HUD offscreen.
@@ -236,6 +343,29 @@ mod planes {
         assert!(!take_field_sign());
     }
 
+    #[test]
+    fn field_events_are_consumed_once_and_only_on_the_top_screen() {
+        let mut vs = ShaderUnit::default();
+        let regs = [0; 1024];
+        let mut quad = [[[0.; 4]; 16]; 4];
+        quad[0][0] = [259., 39., 0., 1.];
+        quad[1][0] = [387., 51., 0., 1.];
+        quad[2] = quad[1];
+        quad[3] = quad[0];
+        sync_hud(false, 0.);
+        overlay(1., &regs, &vs, &mut quad);
+        assert_eq!(sync_hud(false, 0.), (false, false));
+        vs.float_uniforms[1] = [-0.005, 0., 0., 1.];
+        overlay(1., &regs, &vs, &mut quad);
+        assert_eq!(sync_hud(false, 0.), (true, false));
+        quad[0][0] = [0., 0., 0., 1.];
+        quad[1][0] = [150., 22., 0., 1.];
+        quad[2] = quad[1];
+        quad[3] = quad[0];
+        overlay(BASE / WIDE, &regs, &vs, &mut quad);
+        assert_eq!(sync_hud(false, 0.), (false, true));
+        assert_eq!(sync_hud(false, 0.), (false, false));
+    }
     #[test]
     fn compensate_glyphs_but_keep_scene_and_other_projections() {
         let mut vs = ShaderUnit::default();
