@@ -12,9 +12,9 @@ pub struct Motion {
     born: u64,
     moved: u64,
     phase_started: u64,
+    effects_until: u64,
     hint_start: u64,
     hint_requested: bool,
-    recalled: bool,
     pressed: Option<u64>,
     held: bool,
     before: u8,
@@ -116,11 +116,11 @@ impl Motion {
                 crate::fusion::INHERIT | crate::fusion::PARENTS
             )
     }
+    pub fn closing_effects(&self) -> bool {
+        self.now < self.effects_until
+    }
     pub fn inspecting(&self) -> bool {
         self.hint_requested
-    }
-    pub fn recalled(&self) -> bool {
-        self.recalled && self.hint_alpha() != 0
     }
     pub fn hint_alpha(&self) -> u8 {
         let age = self.now.saturating_sub(self.hint_start);
@@ -152,9 +152,19 @@ impl Motion {
             || v.ready && !self.last.ready
         {
             self.hint_start = now;
-            self.recalled = self.hint_requested;
         }
         if v.page != self.last.page || v.mode != self.last.mode {
+            // The original Effects table slides out for twelve display
+            // ticks after command input has already resumed.
+            self.effects_until = if self.last.page == Page::Battle
+                && self.last.mode == 2
+                && v.page == Page::Battle
+                && v.mode == 1
+            {
+                now.saturating_add(12)
+            } else {
+                0
+            };
             self.phase_started = now;
         }
         // Like the room actors, the hit sprites are submitted before
@@ -459,6 +469,28 @@ mod tests {
         assert_eq!(sign_fade(12, false, true), 0);
     }
     #[test]
+    fn leaving_effects_waits_for_the_last_visible_row_only() {
+        let mut m = Motion::default();
+        let mut game = Game::default();
+        game.view.page = Page::Battle;
+        game.view.mode = 2;
+        m.tick(&game, 10, false);
+        game.view.mode = 1;
+        for t in 11..23 {
+            m.tick(&game, t, false);
+            assert!(m.closing_effects());
+        }
+        m.tick(&game, 23, false);
+        assert!(!m.closing_effects());
+        game.view.mode = 2;
+        m.tick(&game, 31, false);
+        game.view.mode = 1;
+        m.tick(&game, 32, false);
+        game.view.mode = 8;
+        m.tick(&game, 33, false);
+        assert!(!m.closing_effects());
+    }
+    #[test]
     fn both_team_changes_fade_the_party_without_dismissing_the_controls() {
         let mut game = Game::default();
         game.view.page = Page::Battle;
@@ -616,10 +648,9 @@ mod tests {
         assert_eq!(m.hint_alpha(), 255);
         m.request_hints(false);
         m.tick(&game, 276, false);
-        assert!(m.recalled() && !m.inspecting());
+        assert!(!m.inspecting());
         assert!((120..=135).contains(&m.hint_alpha()));
         m.tick(&game, 300, false);
-        assert!(!m.recalled());
         assert_eq!(m.hint_alpha(), 0);
         game.view.shortcuts = 5;
         m.tick(&game, 301, false);

@@ -299,14 +299,20 @@ impl Ui {
             }
         }
         let actions = crate::database::actions(view.mode);
-        let left = actions_left(view.mode);
+        let (left, top) = action_origin(view);
+        if view.swap_sheet && self.gamepad() && !self.motion.inspecting() {
+            self.hints
+                .hidden
+                .push([left, top, actions.len() as i32 * 155, 50]);
+            return;
+        }
         if !self.gamepad() {
-            self.panel(left - 5, 666, actions.len() as i32 * 155 + 10, 50);
+            self.panel(left - 5, top, actions.len() as i32 * 155 + 10, 50);
         }
         for (i, &(btn, name)) in actions.iter().enumerate() {
             self.hint(
                 left + i as i32 * 155,
-                699,
+                top + 33,
                 151,
                 btn,
                 name,

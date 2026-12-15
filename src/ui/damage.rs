@@ -522,6 +522,7 @@ impl Ui {
             || game.choices.is_some()
             || game.skill_change.is_some()
             || game.partner_offer.is_some()
+            || self.motion.closing_effects()
             || !self.motion.steady()
         {
             return false;

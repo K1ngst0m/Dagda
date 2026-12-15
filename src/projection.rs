@@ -75,6 +75,8 @@ std::thread_local! {
     static GLYPH_END: std::cell::Cell<f32> = const { std::cell::Cell::new(0.) };
     static TOKYO_SIGN: std::cell::Cell<Option<(f32,f32)>> = const { std::cell::Cell::new(None) };
     static RESULT_SCALE: std::cell::Cell<f32> = const { std::cell::Cell::new(1.) };
+    static SWAP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static SWAP_SLIDE: std::cell::Cell<Option<f32>> = const { std::cell::Cell::new(None) };
     static BOOK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static CATHEDRAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static NOTICE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -92,6 +94,12 @@ pub fn cathedral_dialogue(active: bool) {
     CATHEDRAL.set(active);
     NOTICE.set(false);
 }
+pub fn swap_sheet(active: bool) {
+    if active != SWAP.replace(active) {
+        SWAP_SLIDE.set(None);
+    }
+}
+
 pub fn compendium(active: bool) {
     BOOK.set(active);
 }
@@ -309,6 +317,51 @@ pub fn overlay(
         }
         return;
     }
+    // Swap retains the guest's header and tab strip. Fold the stat rows
+    // under the illustration so the roster has its own half of the screen.
+    if SWAP.get() {
+        let depth = vertices[0][0][2];
+        // The first portrait tile carries the entrance offset. Mirror that
+        // slide from the left, sharing it across the entire sprite. Wings
+        // and tails can be separate tiles with unrelated left edges.
+        if depth == 127. / 256. {
+            SWAP_SLIDE.set(None);
+        }
+        let portrait = depth == 125. / 256. && regs[REG_TEXTURE0_DIMENSIONS] == 0x0100_0100;
+        let sheet = min_y >= 35. && max_y <= 219. && max_x <= 215. && depth <= 40. / 256.;
+        let ailment = depth == 45. / 256. && min_x >= 300. && min_y >= 200. && max_y <= 219.;
+        if portrait || sheet || ailment {
+            let slide = if portrait {
+                SWAP_SLIDE.get().unwrap_or_else(|| {
+                    let shift = ((min_x + max_x) * 0.5 - 310.).max(0.);
+                    SWAP_SLIDE.set(Some(shift));
+                    shift
+                })
+            } else {
+                0.
+            };
+            for v in vertices {
+                let p = &mut v[0];
+                let (x, y) = if portrait {
+                    (
+                        86. + (p[0] - 278. - 2. * slide) * 0.412,
+                        96. + (p[1] - 125.) * 0.412,
+                    )
+                } else if ailment {
+                    (56. + (p[0] - 348.) * 0.91, 208. + (p[1] - 210.) * 0.91)
+                } else if (112.0..192.0).contains(&min_y) {
+                    (92. + p[0].max(0.) * 0.51, 164. + (p[1] - 112.) * 0.54)
+                } else if min_y >= 192. {
+                    (-8. + p[0] * 0.51, 199. + (p[1] - 192.) * 0.51)
+                } else {
+                    (-8. + p[0] * 0.51, 160. + (p[1] - 38.) * 0.51)
+                };
+                p[0] = 200. + (x - 200.) * fit;
+                p[1] = 120. + (y - 120.) * (fit / inverse);
+            }
+            return;
+        }
+    }
     // Compendium art can span several quads (Senri's foot, for example).
     // Apply one transform per layer, keeping the heading and wallet fixed.
     if BOOK.get() {
@@ -514,6 +567,39 @@ mod planes {
         result_cards(1.);
         assert!(moved[1][0] < card[0][0]);
         assert_eq!(draw(40., 147.), card);
+    }
+    #[test]
+    fn swap_keeps_portrait_tiles_together_and_outside_stock() {
+        let mut vs = ShaderUnit::default();
+        vs.float_uniforms[1] = [-0.005, 0., 0., 1.];
+        let mut regs = [0; 1024];
+        regs[zakuro_gpu::registers::REG_TEXTURE0_DIMENSIONS] = 0x0100_0100;
+        regs[REG_TEXTURE_CONFIG] = 1;
+        for aspect in [TALL, BASE, WIDE, ULTRA] {
+            let inv = BASE / aspect;
+            let fit = inv.min(BASE / WIDE);
+            let draw = |left: f32, right: f32, y: f32, depth: f32| {
+                let mut q = [[[0.; 4]; 16]; 4];
+                for (i, p) in q.iter_mut().enumerate() {
+                    p[0] = [if i < 2 { left } else { right }, y, depth / 256., 1.];
+                }
+                overlay(inv, &regs, &vs, &mut q);
+                q.map(|v| v[0])
+            };
+            swap_sheet(true);
+            for dx in [245., 0.] {
+                draw(-22., 422., 11., 127.);
+                let body = draw(151. + dx, 377. + dx, -16., 125.);
+                let wing = draw(377. + dx, 407. + dx, -16., 125.);
+                assert_eq!(body[3], wing[0]);
+                assert!(wing[3][0] < 200. - 13. * fit);
+                assert!(body[0][1] > 120. - 85. * fit / inv);
+            }
+            let badge = draw(348., 380., 210., 45.);
+            assert!(badge[3][0] < 200. - 100. * fit);
+            swap_sheet(false);
+            assert!(draw(348., 380., 210., 45.)[0][0] > 200.);
+        }
     }
     #[test]
     fn compendium_keeps_split_portraits_connected_and_wallet_fixed() {

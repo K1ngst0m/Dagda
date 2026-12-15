@@ -8,6 +8,7 @@ pub(super) struct Hints {
     stamp: Option<(u64, bool)>,
     labels: [String; ACTIONS.len()],
     standard: bool,
+    pub(super) inspecting: bool,
     pub(super) alpha: Option<u8>,
     scratch: Vec<u8>,
     // A touch can be the first mouse event since the player used the pad.
@@ -28,23 +29,88 @@ impl Ui {
     }
 
     pub(super) fn action_footer(&mut self, game: &Game) {
+        let v = game.view;
+        if v.page == Page::Units && v.swap_sheet {
+            if self.gamepad() {
+                self.hints.hidden.push([860, 615, 390, 42]);
+            } else {
+                if crate::actions::enabled(v, Pad::B) {
+                    self.hint(877, 645, 155, Pad::B, crate::i18n::BACK, true);
+                }
+                self.hint(
+                    1050,
+                    645,
+                    180,
+                    Pad::A,
+                    crate::i18n::OK,
+                    crate::actions::enabled(v, Pad::A),
+                );
+            }
+            return;
+        }
+        if self.gamepad() && v.page == Page::Battle && v.mode == 1 {
+            self.hints.hidden.push([860, 632, 390, 75]);
+            return;
+        }
         self.footer(
             crate::actions::enabled(game.view, Pad::B),
             crate::actions::enabled(game.view, Pad::A),
         );
     }
+    // While the stick is held on the command menu, use the existing help
+    // space for the live bindings. It has no independent pointer targets.
+    pub(super) fn command_legend(&mut self, v: crate::game::View) -> bool {
+        if !self.gamepad() || !self.motion.inspecting() || !v.ready || v.count == 0 {
+            return false;
+        }
+        let actions = || {
+            crate::actions::actions(v).filter(|(_, _, _, label)| {
+                matches!(
+                    *label,
+                    crate::i18n::AUTO | crate::i18n::ANALYZE_LABEL | crate::i18n::EFFECTS
+                )
+            })
+        };
+        let n = actions().count() as i32;
+        if n == 0 {
+            return false;
+        }
+        self.panel(27, 619, 782, 81);
+        let step = 756 / n;
+        for (i, (_, _, key, label)) in actions().enumerate() {
+            let x = 54 + i as i32 * step;
+            let key = self.binding(key);
+            let width = (self.pixels(&key, 23.) + 18).clamp(36, 94);
+            self.keycap(x, 641, width, 36, &key, 0xe4faff);
+            self.label(
+                x + width + 12,
+                668,
+                25.,
+                LIGHT,
+                true,
+                label,
+                step - width - 30,
+            );
+        }
+        true
+    }
     pub(super) fn action_bar(&mut self, game: &Game) {
         for (x, y, key, label) in crate::actions::actions(game.view) {
             let v = game.view;
-            // On entry and in the handoff to a skill or negotiation, the
-            // old action slots can outlive the command menu by several ticks.
-            if v.page == Page::Battle
-                && self.compact_actions()
-                && !self.motion.recalled()
-                && ((v.mode == 29 && crate::actions::speaking(v))
-                    || matches!(v.mode, 8 | 19)
-                    || crate::actions::transitioning(v))
-            {
+            // Reading the party during aim must never summon the shortcut
+            // bar. Only a deliberate hold on its owning menu reveals it.
+            let swap = v.page == Page::Units && v.swap_sheet;
+            let battle = v.page == Page::Battle
+                && (crate::actions::transitioning(v)
+                    || matches!(
+                        label,
+                        crate::i18n::AUTO | crate::i18n::ANALYZE_LABEL | crate::i18n::EFFECTS
+                    )
+                    || (!crate::actions::speaking(v)
+                        && v.choice.is_none()
+                        && label != crate::i18n::STOP_AUTO
+                        && matches!(v.mode, 1 | 2 | 8 | 19)));
+            if self.gamepad() && (battle || (swap && !self.motion.inspecting())) {
                 self.hints
                     .hidden
                     .push([x, y, crate::actions::KEY_WIDTH, 47]);
@@ -392,7 +458,7 @@ fn compact_hints_do_not_leave_buttons_under_the_first_touch() -> crate::Result<(
     ui.hints.hidden.clear();
     ui.motion.request_hints(true);
     ui.battle(&game, None);
-    assert!(ui.pointer_allowed(target));
+    assert!(!ui.pointer_allowed(target));
     ui.motion.request_hints(false);
     game.battle.as_mut().unwrap().rows[1] = "Left".into();
     ui.hints.hidden.clear();
@@ -414,6 +480,33 @@ fn compact_hints_do_not_leave_buttons_under_the_first_touch() -> crate::Result<(
     menu.touch();
     ui.input_source(&menu);
     assert!(!ui.compact_actions());
+    game.view.mode = 1;
+    game.view.shortcuts = 0x207;
+    game.view.count = 4;
+    ui.hints.hidden.clear();
+    ui.action_bar(&game);
+    for x in [60., 210., 360.] {
+        assert!(!ui.pointer_allowed((x, 575.)));
+    }
+    assert!(!ui.command_legend(game.view));
+    ui.motion.request_hints(true);
+    assert!(ui.command_legend(game.view));
+    ui.motion.request_hints(false);
+    assert!(!ui.command_legend(game.view));
+    game.view.page = Page::Units;
+    game.view.mode = 26;
+    game.view.swap_sheet = true;
+    game.view.shortcuts = 0x3b8;
+    ui.hints.hidden.clear();
+    ui.action_bar(&game);
+    ui.action_footer(&game);
+    assert!(!ui.pointer_allowed((651., 591.)));
+    assert!(!ui.pointer_allowed((1140., 640.)));
+    ui.motion.request_hints(true);
+    ui.hints.hidden.clear();
+    ui.action_bar(&game);
+    assert!(ui.pointer_allowed((651., 591.)));
+    ui.motion.request_hints(false);
     ui.hints.hidden.clear();
     ui.footer(true, true);
     assert!(ui.pointer_allowed((1150., 672.)));

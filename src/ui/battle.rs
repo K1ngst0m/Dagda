@@ -646,6 +646,11 @@ impl Ui {
             return;
         }
         let active = !b.rows.is_empty();
+        if self.motion.closing_effects() {
+            self.hints.hidden.push([0, 0, 1280, 720]);
+            self.active = false;
+            return;
+        }
         if !b.visible() {
             self.active = false;
             return;
@@ -653,9 +658,9 @@ impl Ui {
         // While the guest acquires a target, keep only the current
         // action. For distinct single targets the game already draws a
         // marker, a line and a nameplate. Keep the full grid for ambiguous
-        // groups, mouse selection and manual inspection.
+        // groups and mouse selection, including while inspecting the party.
         let simple_target = b.mode == 19
-            && self.compact_actions()
+            && self.gamepad()
             && (1..=3).contains(&b.rows.len())
             && b.enemy_targets.count_ones() == 1
             && game.view.group_targets == 0
@@ -693,6 +698,9 @@ impl Ui {
                         .hidden
                         .push([x, y, w * i32::from(game.view.count), h]);
                     self.action_bar(game);
+                }
+                if self.motion.inspecting() {
+                    self.target_party(b, 78);
                 }
                 return;
             }
@@ -735,7 +743,7 @@ impl Ui {
         }
         if matches!(b.mode, 8 | 19) && active {
             if self.motion.inspecting() {
-                self.target_party(b, if b.mode == 8 { 502 } else { 205 });
+                self.target_party(b, 532);
             }
         } else if game.view.horizontal_party && b.mode != 19 {
             self.target_party(b, 432);
@@ -842,7 +850,9 @@ impl Ui {
             if game.view.partner_line {
                 self.floating_help(327, 15, 564, &game.help);
             } else {
-                self.help(&game.help);
+                if !self.command_legend(game.view) {
+                    self.help(&game.help);
+                }
                 self.action_footer(game);
             }
             return;

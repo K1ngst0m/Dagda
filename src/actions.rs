@@ -122,11 +122,12 @@ pub fn party_confirm(view: View, source: Option<usize>, empty: bool) -> bool {
 // Recarm can leave the entire stock toolbar in the help controller
 // until the next actor. None of its buttons is live during the cast.
 pub fn combat_shortcuts(view: View, mask: u16) -> u16 {
+    const SWAP: u16 = 0x3b8; // Profile, Skill, Back, Zoom, Sort, OK
     const STOCK: u16 = 0x3f0; // Skill, Back, Equip, Zoom, Sort, OK
     if view.page == Page::Battle
-        && matches!(view.mode, 20 | 28..=32)
         && view.count == 0
-        && mask == STOCK
+        && ((mask == STOCK && matches!(view.mode, 20 | 28..=32))
+            || (mask == SWAP && matches!(view.mode, 16 | 17 | 26 | 28 | 29)))
     {
         return 0;
     }
@@ -557,9 +558,14 @@ mod tests {
             ready: true,
             ..Default::default()
         };
+        assert_eq!(combat_shortcuts(v, 0x3b8), 0x3b8);
         assert_eq!(combat_shortcuts(v, 0x3f0), 0x3f0);
         v.page = Page::Battle;
         v.count = 0;
+        for mode in [16, 17, 26, 28, 29] {
+            v.mode = mode;
+            assert_eq!(combat_shortcuts(v, 0x3b8), 0);
+        }
         for mode in [20, 28, 29, 30, 31, 32] {
             v.mode = mode;
             v.shortcuts = combat_shortcuts(v, 0x3f0);

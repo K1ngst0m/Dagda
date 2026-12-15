@@ -80,6 +80,7 @@ pub struct View {
     pub group_targets: u32,
     pub stock: Option<(u8, u8)>,
     pub unit_zoom: bool,
+    pub swap_sheet: bool,
     pub price_visible: bool,
     pub mido_line: bool,
     pub shop_current: bool,
@@ -499,6 +500,15 @@ impl Game {
         }
         changed |= self.fusion_parents != parents;
         self.fusion_parents = parents;
+        // The swap sheet stays underneath L/R tabs and the short
+        // input handoff between selecting a demon and seeing its art.
+        next.swap_sheet = match next.page {
+            Page::Units => matches!(next.mode, 4 | 26),
+            Page::Battle => next.mode == 26,
+            Page::Hidden => old.swap_sheet,
+            _ => false,
+        };
+        crate::projection::swap_sheet(next.swap_sheet);
         // L/R temporarily routes input to Status without closing the unit grid.
         if next.page == Page::Units
             && mem

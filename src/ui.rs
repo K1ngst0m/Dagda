@@ -1394,7 +1394,9 @@ impl Ui {
             )
             && !crate::actions::speaking(v);
         let alpha = timed.then(|| self.motion.hint_alpha());
-        let stable = self.hints.alpha == alpha;
+        let inspecting = self.motion.inspecting();
+        let stable = self.hints.alpha == alpha && self.hints.inspecting == inspecting;
+        self.hints.inspecting = inspecting;
         self.hints.alpha = alpha;
         if stable && self.key.as_ref() == Some(&key) {
             return self.active;

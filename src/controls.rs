@@ -137,6 +137,7 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
             mode if crate::database::skill_page(mode) => {
                 (675, (488 - i32::from(view.count) * 35).min(322), 421, 35)
             }
+            crate::database::PROFILE if view.swap_sheet => (624, 170, 609, 36),
             mode if crate::database::biography(mode) => (60, 170, 621, 36),
             crate::database::LOG => (640, 161, 551, 78),
             crate::database::INBOX => (626, 190, 579, 107),
@@ -471,7 +472,12 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
         if view.partner_line {
             return None;
         }
-        if view.choice.is_none() && (632.0..707.0).contains(&y) && (860.0..1250.0).contains(&x) {
+        let footer = if view.page == Page::Units && view.swap_sheet {
+            615.0..657.0
+        } else {
+            632.0..707.0
+        };
+        if view.choice.is_none() && footer.contains(&y) && (860.0..1250.0).contains(&x) {
             if view.page == Page::Battle && matches!(view.mode, 6 | 8 | 19)
                 || view.page == Page::Units && view.mode == crate::fusion::combat::PLACE
             {
@@ -617,8 +623,9 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
     }
     if view.choice.is_none() && view.page == Page::List && crate::database::is_page(view.mode) {
         let actions = crate::database::actions(view.mode);
-        let left = crate::database::actions_left(view.mode) as f32;
-        if (666.0..716.).contains(&y) && (left..1250.).contains(&x) {
+        let (left, top) = crate::database::action_origin(view);
+        let (left, top) = (left as f32, top as f32);
+        if (top..top + 50.).contains(&y) && (left..1250.).contains(&x) {
             return actions
                 .get(((x - left) / 155.) as usize)
                 .map(|&(key, _)| match key {

@@ -553,6 +553,14 @@ pub fn actions(mode: u8) -> &'static [(Pad, &'static str)] {
     }
 }
 
+pub fn action_origin(view: crate::game::View) -> (i32, i32) {
+    if view.swap_sheet {
+        (1240 - actions(view.mode).len() as i32 * 155, 602)
+    } else {
+        (actions_left(view.mode), 666)
+    }
+}
+
 pub fn actions_left(mode: u8) -> i32 {
     let width = actions(mode).len() as i32 * 155;
     if skill_page(mode)
