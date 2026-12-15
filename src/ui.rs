@@ -112,6 +112,7 @@ fn color(value: u32) -> tiny_skia::Color {
 }
 pub struct Ui {
     pub edges: bool,
+    pub fit: layout::Fit,
     sheet_scale: f32,
     pub canvas: Pixmap,
     fonts: [FontArc; 2],
@@ -168,6 +169,7 @@ impl Ui {
         }
         Ok(Self {
             edges: false,
+            fit: Default::default(),
             sheet_scale: 1.,
             plates: Default::default(),
             cache: Default::default(),
@@ -194,7 +196,7 @@ impl Ui {
             self.sheet_scale = sheet;
             self.invalidate();
         }
-        let k = layout::Layout::new(out, aspect, false).scale;
+        let k = self.fit.layout(out, aspect, false).scale;
         let (w, h) = ((W as f32 * k).round() as u32, (H as f32 * k).round() as u32);
         if (w, h) == (self.canvas.width(), self.canvas.height()) || w == 0 || h == 0 {
             return;
@@ -218,7 +220,7 @@ impl Ui {
                 ),
             );
         }
-        hit_test(view, (x, y))
+        hit_test(view, self.fit.pointer(view, (x, y)))
     }
     fn density(&self) -> (f32, f32) {
         (
@@ -671,10 +673,27 @@ impl Ui {
     }
     fn unit_overview(&mut self, game: &Game) {
         let top = crate::controls::compact_slot(game.view, 0).1 - 42;
-        self.metal_row(604, top, 645, 38);
-        self.label(618, top + 28, 25., LIGHT, true, crate::i18n::PARTY, 95);
-        self.label(719, top + 27, 20., PALE, true, crate::i18n::STOCK, 64);
-        self.stock_counter(game, 785, top + 5);
+        let left = crate::controls::unit_left(game.view);
+        self.metal_row(left, top, 645, 38);
+        self.label(
+            left + 14,
+            top + 28,
+            25.,
+            LIGHT,
+            true,
+            crate::i18n::PARTY,
+            95,
+        );
+        self.label(
+            left + 115,
+            top + 27,
+            20.,
+            PALE,
+            true,
+            crate::i18n::STOCK,
+            64,
+        );
+        self.stock_counter(game, left + 181, top + 5);
         if let Some(u) = game
             .unit_source
             .and_then(|i| game.roster.get(i))
@@ -687,8 +706,8 @@ impl Ui {
             } else {
                 crate::i18n::SUMMON
             };
-            self.label(888, top + 28, 22., PALE, true, label, 102);
-            self.label(996, top + 28, 23., AQUA, true, &u.name, 236);
+            self.label(left + 284, top + 28, 22., PALE, true, label, 102);
+            self.label(left + 392, top + 28, 23., AQUA, true, &u.name, 236);
         }
         for i in 0..game.view.overview_slots() as usize {
             let (x, y, w, h) = crate::controls::compact_slot(game.view, i);
@@ -783,10 +802,9 @@ impl Ui {
             let col = i as i32 % 4;
             let row = i as i32 / 4;
             if targeting {
-                let left = 604 + 162 * col;
-                let top = if row == 0 { 279 } else { 314 + row * 85 };
+                let (left, top) = crate::controls::roster_slot(game.view, i);
                 if i == 0 || i == 4 {
-                    self.panel(603, top - 37, 649, 35);
+                    self.panel(left - 1, top - 37, 649, 35);
                     if game.unit_source.is_some_and(|slot| (i == 0) == (slot < 4)) {
                         if let Some(u) = game
                             .unit_source
@@ -794,7 +812,7 @@ impl Ui {
                             .and_then(Option::as_ref)
                         {
                             self.label(
-                                912,
+                                left + 308,
                                 top - 11,
                                 19.,
                                 PALE,
@@ -808,11 +826,11 @@ impl Ui {
                                 },
                                 105,
                             );
-                            self.label(1025, top - 11, 20., AQUA, true, &u.name, 208);
+                            self.label(left + 421, top - 11, 20., AQUA, true, &u.name, 208);
                         }
                     }
                     self.label(
-                        620,
+                        left + 16,
                         top - 11,
                         21.,
                         AQUA,
@@ -831,7 +849,7 @@ impl Ui {
                         165,
                     );
                     if i == 4 {
-                        self.stock_counter(game, 790, top - 34);
+                        self.stock_counter(game, left + 186, top - 34);
                     }
                 }
                 let group = game.view.group_targets;
@@ -992,6 +1010,11 @@ impl Ui {
         }
         if targeting {
             self.action_bar(game);
+            if game.view.swap_sheet {
+                self.floating_help(19, 632, 649, &game.help);
+                self.action_footer(game);
+                return;
+            }
             // The character sheet uses the lower left for skill affinities
             // and page controls. Keep the description with the target grid.
             let help_y = if game.view.unit_zoom {
@@ -1538,7 +1561,7 @@ impl Ui {
         };
         out.draw_pixmap(0, 0, src, &paint, transform, None);
         if self.active {
-            let layout = layout::Layout::new((output_w, output_h), aspect, self.edges);
+            let layout = self.fit.layout((output_w, output_h), aspect, self.edges);
             let k = layout.scale;
             let (opacity, dy) = self.presentation();
             for (start, rows, top) in layout.bands() {

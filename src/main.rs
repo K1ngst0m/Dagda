@@ -580,6 +580,7 @@ fn play(
                 host.pause_audio()?;
                 look = look::Look::default();
                 let ui = ui.as_mut().unwrap();
+                ui.fit = Default::default();
                 ui.resize(host.canvas.output_size()?, 16. / 9.);
                 ui.options(&host.menu, &system.memory);
                 host.present(
@@ -705,6 +706,18 @@ fn play(
             session.tick(&system.memory, &observer);
         }
         if let Some(ui) = ui.as_mut() {
+            let percent = desktop
+                .as_ref()
+                .map_or(options.prefs.ui_scale, |h| h.menu.prefs.ui_scale);
+            let fit = ui::layout::Fit::for_game(&observer, percent);
+            if ui.fit != fit && observer.view.page != game::Page::Hidden {
+                ui.fit = fit;
+                ui.invalidate();
+                if options.headless {
+                    ui.resize(dump_size, options.aspect);
+                }
+            }
+            crate::projection::interface_size(percent);
             ui.pan_map(
                 &observer,
                 drag,

@@ -555,7 +555,7 @@ pub fn actions(mode: u8) -> &'static [(Pad, &'static str)] {
 
 pub fn action_origin(view: crate::game::View) -> (i32, i32) {
     if view.swap_sheet {
-        (1240 - actions(view.mode).len() as i32 * 155, 602)
+        (1252 - actions(view.mode).len() as i32 * 155, 654)
     } else {
         (actions_left(view.mode), 666)
     }

@@ -845,7 +845,7 @@ impl Ui {
                 }
                 return;
             } else {
-                self.commands(b, x, t, w, hover);
+                self.commands(b, x + self.fit.command_offset(game.view), t, w, hover);
             }
             if game.view.partner_line {
                 self.floating_help(327, 15, 564, &game.help);

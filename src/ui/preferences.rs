@@ -257,7 +257,7 @@ impl Ui {
             let controls: &[(sdl3::gamepad::Button, &str)] = match m.page {
                 _ if m.listening => &[(LeftStick, crate::i18n::CANCEL)],
                 Tab::Main if m.row == 2 => &[(South, crate::i18n::MUTE), (East, crate::i18n::BACK)],
-                Tab::Main if (3..=5).contains(&m.row) => &[],
+                Tab::Main if matches!(m.row, 3..=5 | 13) => &[],
                 Tab::Main | Tab::Keys | Tab::Buttons | Tab::Custom | Tab::Gain | Tab::Style => &[
                     (South, crate::i18n::SELECT),
                     (East, crate::i18n::BACK),
@@ -296,7 +296,7 @@ impl Ui {
                     (crate::i18n::LEFT_RIGHT, crate::i18n::ADJUST),
                     (crate::i18n::ENTER, crate::i18n::MUTE),
                 ],
-                Tab::Main if (3..=5).contains(&m.row) => &[],
+                Tab::Main if matches!(m.row, 3..=5 | 13) => &[],
                 Tab::Main | Tab::Keys | Tab::Buttons | Tab::Custom | Tab::Gain | Tab::Style => &[
                     (crate::i18n::ENTER, crate::i18n::SELECT),
                     ("Esc", crate::i18n::BACK),
@@ -345,6 +345,8 @@ impl Ui {
             crate::i18n::PRESS_A_KEY_OR_BUTTON_ESC_CANCELS
         } else if m.page == Tab::Main && (3..=5).contains(&m.row) {
             crate::i18n::RESTART_GAME_TO_APPLY
+        } else if m.page == Tab::Main && m.row == 13 {
+            crate::i18n::UI_SCALE_HINT
         } else if m.page == Tab::Main && m.row == 2 {
             crate::i18n::LEFT_RIGHT_ADJUST_ENTER_MUTE
         } else if m.page == Tab::ModFailure {

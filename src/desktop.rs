@@ -199,6 +199,7 @@ pub struct Desktop {
     overlay_revision: u64,
     overlay_aspect: f32,
     overlay_edges: bool,
+    overlay_fit: crate::ui::layout::Fit,
     pub field_keys: crate::map::FieldKeys,
     compact_field: bool,
     _sdl: sdl3::Sdl,
@@ -306,6 +307,7 @@ impl Desktop {
             overlay_revision: 0,
             overlay_aspect: 16. / 9.,
             overlay_edges: false,
+            overlay_fit: Default::default(),
             field_keys: crate::map::FieldKeys::Walking,
             compact_field: false,
             _sdl: sdl,
@@ -907,12 +909,14 @@ impl Desktop {
                         ..
                     } => {
                         let last = self.pointer;
-                        self.pointer = crate::ui::layout::Layout::new(
-                            self.canvas.window().size(),
-                            self.overlay_aspect,
-                            self.overlay_edges,
-                        )
-                        .point(x, y);
+                        self.pointer = self
+                            .overlay_fit
+                            .layout(
+                                self.canvas.window().size(),
+                                self.overlay_aspect,
+                                self.overlay_edges,
+                            )
+                            .point(x, y);
                         if matches!(event, Event::MouseButtonDown { .. }) {
                             self.clicked = true;
                             self.turning = self.pointer.is_some_and(|(x, y)| {
@@ -1137,7 +1141,8 @@ impl Desktop {
         let out = self.canvas.output_size()?;
         self.overlay_aspect = if self.menu.open { 16. / 9. } else { aspect };
         self.overlay_edges = ui.edges;
-        let layout = crate::ui::layout::Layout::new(out, self.overlay_aspect, ui.edges);
+        self.overlay_fit = ui.fit;
+        let layout = ui.fit.layout(out, self.overlay_aspect, ui.edges);
         if let Some(t) = surface.as_ref().map(|frame| &frame.texture) {
             let size = t.query();
             let main = viewport(out, aspect);
@@ -1311,9 +1316,12 @@ fn desktop_options_round_trip() -> crate::Result<()> {
         let mut m = Menu::new(prefs.clone(), data.path().to_owned());
         let root = std::path::Path::new(&out);
         m.toggle();
-        m.action(Up);
-        m.action(Up);
-        m.action(Up);
+        for _ in 0..4 {
+            m.action(Up);
+        }
+        ui.options(&m, &memory);
+        ui.canvas.save_png(root.join("ui-scale.png"))?;
+        m.action(Down);
         m.action(Right);
         assert_eq!(m.prefs.filter, crate::preferences::Filter::Lcd);
         m.action(Right);
@@ -1336,6 +1344,7 @@ fn desktop_options_round_trip() -> crate::Result<()> {
         }
         ui.resize((1280, 720), 16. / 9.);
         m.action(Back);
+        m.action(Up);
         m.action(Up);
         m.action(Up);
         m.action(Accept);

@@ -27,6 +27,7 @@ pub struct Preferences {
     /// Display RGB gain in tenths (10 through 13).
     pub filter_gain: u8,
     pub sharpness: u8,
+    pub ui_scale: u8,
     pub filter_scene: bool,
     pub filter_actors: bool,
     pub filter_ui: bool,
@@ -56,6 +57,7 @@ impl Default for Preferences {
             filter: Filter::Off,
             filter_gain: 10,
             sharpness: 0,
+            ui_scale: 90,
             filter_scene: true,
             filter_actors: true,
             filter_ui: false,
@@ -176,6 +178,7 @@ impl Preferences {
         }
         v.filter_gain = v.filter_gain.clamp(10, 13);
         v.sharpness = v.sharpness.min(100);
+        v.ui_scale = v.ui_scale.clamp(70, 100);
         v.volume = v.volume.min(100);
         if !SPEEDS.contains(&v.speed_tenths) {
             v.speed_tenths = Self::default().speed_tenths;
@@ -252,7 +255,9 @@ impl Rows {
         let columns = if page == Page::Keys { 2 } else { 1 };
         let per_column = count.div_ceil(columns);
         let w = if columns == 2 { 505 } else { 668 };
-        let h = if per_column > 15 {
+        let h = if per_column > 16 {
+            30
+        } else if per_column > 15 {
             32
         } else if per_column > 13 {
             34
@@ -549,6 +554,7 @@ impl Menu {
                     crate::i18n::LANGUAGES.into(),
                     crate::i18n::language(&p.ui_locale),
                 ),
+                (crate::i18n::UI_SCALE.into(), format!("{}%", p.ui_scale)),
                 (crate::i18n::DISPLAY_PRESET.into(), p.preset_label().into()),
                 (crate::i18n::CUSTOM_FILTER.into(), ">".into()),
                 (crate::i18n::GAME_SPEED.into(), speed()),
@@ -805,8 +811,8 @@ impl Menu {
                     self.row = self.selected - self.offset + 1;
                 } else {
                     self.row = match self.page {
-                        Page::Speed => 15,
-                        Page::Custom => 14,
+                        Page::Speed => 16,
+                        Page::Custom => 15,
                         Page::Languages => 12,
                         Page::Keys => 6,
                         Page::Buttons => 7,
@@ -844,15 +850,23 @@ impl Menu {
                                 .into();
                         }
                         5 => p.interpolation = !p.interpolation,
-                        13 => {
+                        14 => {
                             p.preset(Filter::ALL[(p.filter as i32 + delta).rem_euclid(3) as usize]);
                             self.dirty = true;
                         }
-                        15 if d == Accept => {
+                        13 => {
+                            p.ui_scale = if d == Accept && p.ui_scale == 100 {
+                                70
+                            } else {
+                                (p.ui_scale as i32 + delta * 5).clamp(70, 100) as u8
+                            };
+                            self.dirty = true;
+                        }
+                        16 if d == Accept => {
                             self.page = Page::Speed;
                             self.row = 0;
                         }
-                        14 if d == Accept => {
+                        15 if d == Accept => {
                             self.page = Page::Custom;
                             self.row = 0;
                         }
@@ -1401,6 +1415,29 @@ fn languages_are_staged_and_require_idle_restart() {
 }
 
 #[test]
+fn menu_ui_scale_round_trips_independently_of_render_resolution() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut m = Menu::new(Preferences::load(dir.path())?, dir.path().to_owned());
+    m.toggle();
+    for _ in 0..4 {
+        m.action(Direction::Up);
+    }
+    assert_eq!(m.rows()[m.row].1, "90%");
+    m.action(Direction::Left);
+    m.action(Direction::Left);
+    m.flush();
+    let saved = Preferences::load(dir.path())?;
+    assert_eq!(saved.ui_scale, 80);
+    assert_eq!(saved.resolution, 2);
+    for _ in 0..6 {
+        m.action(Direction::Right);
+    }
+    assert_eq!(m.prefs.ui_scale, 100);
+    m.action(Direction::Accept);
+    assert_eq!(m.prefs.ui_scale, 70);
+    Ok(())
+}
+#[test]
 fn independent_display_layers_and_legacy_settings() -> Result<()> {
     let old: Preferences = toml::from_str("volume=85")?;
     assert_eq!(old.filter, Filter::Off);
@@ -1408,7 +1445,7 @@ fn independent_display_layers_and_legacy_settings() -> Result<()> {
     fs::write(dir.path().join("settings.toml"), "filter='crt'")?;
     assert_eq!(Preferences::load(dir.path())?.filter_gain, 11);
     let mut m = Menu::new(old, dir.path().to_owned());
-    assert_eq!(m.rows().len(), 16);
+    assert_eq!(m.rows().len(), 17);
     for style in Filter::ALL {
         m.prefs.preset(style);
         assert_eq!(m.prefs.layers(), 3);

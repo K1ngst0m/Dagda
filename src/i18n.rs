@@ -249,6 +249,8 @@ catalog! {
     FILTER_STYLE => "Filter", "フィルター", "滤镜";
     LCD_STYLE => "LCD3x", "LCD3x", "LCD3x";
     CRT_STYLE => "CRT-Hyllian", "CRT-Hyllian", "CRT-Hyllian";
+    UI_SCALE_HINT => "Left / Right   Adjust size     Resume to see changes", "左右でサイズ調整   ゲーム再開時に適用", "左右调节大小，返回游戏后生效";
+    UI_SCALE => "Single-screen UI size", "シングル画面のUIサイズ", "单屏 UI 大小";
     SHARPNESS => "Sharpness", "シャープネス", "锐化强度";
     FILTER_GAIN => "Brightness compensation", "明るさ補正", "亮度补偿";
     SCENE_LAYER => "Scene and background", "シーンと背景", "场景与背景";

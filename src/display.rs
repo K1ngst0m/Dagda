@@ -85,7 +85,7 @@ pub fn render<'a>(
     sharpness: u8,
     target: Option<zakuro_gpu::PresentImage<'_>>,
 ) -> crate::Result<Option<&'a [u8]>> {
-    let layout = crate::ui::layout::Layout::new(size, aspect, ui.edges);
+    let layout = ui.fit.layout(size, aspect, ui.edges);
     let (opacity, dy) = ui.presentation();
     let (cw, ch) = (ui.canvas.width(), ui.canvas.height());
     let damage = ui.damage();

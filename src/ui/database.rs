@@ -132,16 +132,17 @@ impl Ui {
             }
             self.shade(0, 652, 1280, 68, BG, 244);
         } else if list.entries.is_empty() && matches!(view.mode, SKILLS | PROFILE) {
-            self.panel(693, 458, 464, 124);
-            self.rect(693, 458, 464, 2, AQUA);
-            self.label(711, 491, 23., AQUA, true, &list.heading, 422);
+            let shift = if view.swap_sheet { 623 } else { 0 };
+            self.panel(693 - shift, 458, 464, 124);
+            self.rect(693 - shift, 458, 464, 2, AQUA);
+            self.label(711 - shift, 491, 23., AQUA, true, &list.heading, 422);
             if let Some(label) = list.secondary.first() {
-                self.center(980, 491, 155, 22., LIGHT, label);
+                self.center(980 - shift, 491, 155, 22., LIGHT, label);
             }
-            self.metal_row(704, 504, 442, 62);
+            self.metal_row(704 - shift, 504, 442, 62);
             if view.mode == SKILLS {
                 self.center(
-                    711,
+                    711 - shift,
                     543,
                     428,
                     25.,
@@ -149,7 +150,7 @@ impl Ui {
                     crate::i18n::ITS_SKILLS_ARE_UNKNOWN,
                 );
             } else {
-                self.center(711, 549, 428, 42., PALE, "?");
+                self.center(711 - shift, 549, 428, 42., PALE, "?");
             }
         } else if !reading {
             let height = h * list.entries.len() as i32;
@@ -293,7 +294,11 @@ impl Ui {
                     self.learnable(x, top, w, &list.learnable);
                     top += 51;
                 }
-                self.floating_help(x - 15, top, w + 30, &list.help);
+                if view.swap_sheet {
+                    self.floating_help(19, 632, 649, &list.help)
+                } else {
+                    self.floating_help(x - 15, top, w + 30, &list.help);
+                }
             } else if matches!(view.mode, ANALYZE | EQUIPMENT) {
                 self.floating_help(603, y + height + 19, 406, &list.help);
             }

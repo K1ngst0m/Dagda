@@ -32,14 +32,14 @@ impl Ui {
         let v = game.view;
         if v.page == Page::Units && v.swap_sheet {
             if self.gamepad() {
-                self.hints.hidden.push([860, 615, 390, 42]);
+                self.hints.hidden.push([860, 677, 390, 42]);
             } else {
                 if crate::actions::enabled(v, Pad::B) {
-                    self.hint(877, 645, 155, Pad::B, crate::i18n::BACK, true);
+                    self.hint(877, 707, 155, Pad::B, crate::i18n::BACK, true);
                 }
                 self.hint(
                     1050,
-                    645,
+                    707,
                     180,
                     Pad::A,
                     crate::i18n::OK,
@@ -500,12 +500,12 @@ fn compact_hints_do_not_leave_buttons_under_the_first_touch() -> crate::Result<(
     ui.hints.hidden.clear();
     ui.action_bar(&game);
     ui.action_footer(&game);
-    assert!(!ui.pointer_allowed((651., 591.)));
-    assert!(!ui.pointer_allowed((1140., 640.)));
+    assert!(!ui.pointer_allowed((710., 645.)));
+    assert!(!ui.pointer_allowed((1140., 690.)));
     ui.motion.request_hints(true);
     ui.hints.hidden.clear();
     ui.action_bar(&game);
-    assert!(ui.pointer_allowed((651., 591.)));
+    assert!(ui.pointer_allowed((710., 645.)));
     ui.motion.request_hints(false);
     ui.hints.hidden.clear();
     ui.footer(true, true);

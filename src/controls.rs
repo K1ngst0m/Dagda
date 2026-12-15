@@ -25,8 +25,35 @@ pub const fn list_geometry(page: Page) -> (i32, i32, i32, i32) {
         _ => (10, 642, 252, 70),
     }
 }
+pub fn unit_left(view: View) -> i32 {
+    if view.swap_sheet {
+        20
+    } else {
+        604
+    }
+}
+
+pub fn roster_slot(view: View, index: usize) -> (i32, i32) {
+    let row = index as i32 / 4;
+    let y = if row == 0 { 279 } else { 314 + row * 85 };
+    (
+        unit_left(view) + index as i32 % 4 * 162,
+        y + if view.swap_sheet { 52 } else { 0 },
+    )
+}
+
 pub fn compact_slot(view: View, index: usize) -> (i32, i32, i32, i32) {
     let row = index as i32 / 4;
+    if view.swap_sheet {
+        let count = i32::from(view.overview_slots().div_ceil(4)).max(1);
+        let step = (272 / count).min(47);
+        return (
+            unit_left(view) + index as i32 % 4 * 162,
+            340 + row * step + if row == 0 { 0 } else { 13 },
+            159,
+            step - 3,
+        );
+    }
     // Keep the upper portrait visible for short summon and swap grids.
     let offset = if matches!(view.mode, 4 | 26) || crate::fusion::combat::picking(view.mode) {
         47 * (5 - i32::from(view.overview_slots().div_ceil(4))).max(0)
@@ -132,12 +159,17 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
             }
             crate::fusion::RECOMMENDED => (699, 490 - 94 * i32::from(view.count.min(3)), 527, 94),
             crate::database::ANALYZE => (659, 135, 201, 36),
+            crate::database::PROFILE if view.swap_sheet => (39, 345, 605, 26),
+            mode if view.swap_sheet
+                && (crate::database::skill_page(mode) || mode == crate::status::EQUIPMENT) =>
+            {
+                (39, 350, 602, 34)
+            }
             crate::status::EQUIPMENT => (654, 135, 519, 46),
             crate::status::ORDER => (675, (510 - 35 * i32::from(view.count)).min(322), 421, 35),
             mode if crate::database::skill_page(mode) => {
                 (675, (488 - i32::from(view.count) * 35).min(322), 421, 35)
             }
-            crate::database::PROFILE if view.swap_sheet => (624, 170, 609, 36),
             mode if crate::database::biography(mode) => (60, 170, 621, 36),
             crate::database::LOG => (640, 161, 551, 78),
             crate::database::INBOX => (626, 190, 579, 107),
@@ -473,7 +505,7 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
             return None;
         }
         let footer = if view.page == Page::Units && view.swap_sheet {
-            615.0..657.0
+            677.0..719.0
         } else {
             632.0..707.0
         };
@@ -741,22 +773,26 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
                     return (view.group_targets & (1 << i) != 0).then_some(Intent::Confirm);
                 }
             }
-        } else if (604.0..1252.0).contains(&x) {
-            let col = ((x - 604.) / 162.) as u8;
+        } else {
             let offset = view.row.saturating_sub(4) / 8 * 8;
-            let index = match y {
-                279.0..359.0 => Some(col),
-                399.0..479.0 => Some(4 + col + offset),
-                484.0..564.0 => Some(8 + col + offset),
-                _ => None,
-            };
-            if let Some(i) = index.filter(|i| *i < view.count) {
-                if view.group_targets != 0 {
-                    return (view.group_targets & (1 << i) != 0 && (x - 604.) % 162. < 159.)
-                        .then_some(Intent::Confirm);
+            for i in 0..12 {
+                let (l, t) = roster_slot(view, i);
+                if (l as f32..(l + 159) as f32).contains(&x)
+                    && (t as f32..(t + 80) as f32).contains(&y)
+                {
+                    let index = i as u8 + if i < 4 { 0 } else { offset };
+                    if index >= view.count {
+                        return None;
+                    }
+                    if view.group_targets != 0 {
+                        return (view.group_targets & (1 << index) != 0).then_some(Intent::Confirm);
+                    }
+                    return Some(Intent::Row(index));
                 }
-                return Some(Intent::Row(i));
             }
+        }
+        if view.swap_sheet {
+            return None;
         }
         return match (x, y) {
             (875.0..1050.0, 635.0..705.0) => Some(Intent::Back),

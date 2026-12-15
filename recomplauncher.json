@@ -60,6 +60,7 @@
         "filter_actors": "true",
         "filter_ui": "false",
         "resolution": "2",
+        "ui_scale": "90",
         "interpolation": "true",
         "fullscreen": "false",
         "aspect": "\"16:9\"",
@@ -158,6 +159,22 @@
         {"label":"4x","set":{"resolution":"4"}}
       ],
       "defaults": {"resolution":"2"},
+      "group": "Display"
+    },
+    {
+      "id": "ui_scale",
+      "label": "Single-screen UI size",
+      "help": "Adjust the size of in-game menus and HUD. Character artwork fits the available space.",
+      "choices": [
+        {"label":"70%","set":{"ui_scale":"70"}},
+        {"label":"75%","set":{"ui_scale":"75"}},
+        {"label":"80%","set":{"ui_scale":"80"}},
+        {"label":"85%","set":{"ui_scale":"85"}},
+        {"label":"90%","set":{"ui_scale":"90"}},
+        {"label":"95%","set":{"ui_scale":"95"}},
+        {"label":"100%","set":{"ui_scale":"100"}}
+      ],
+      "defaults": {"ui_scale":"90"},
       "group": "Display"
     },
     {
