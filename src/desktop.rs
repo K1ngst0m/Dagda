@@ -200,6 +200,7 @@ pub struct Desktop {
     overlay_aspect: f32,
     overlay_edges: bool,
     pub field_keys: crate::map::FieldKeys,
+    compact_field: bool,
     _sdl: sdl3::Sdl,
 }
 impl Desktop {
@@ -306,6 +307,7 @@ impl Desktop {
             overlay_aspect: 16. / 9.,
             overlay_edges: false,
             field_keys: crate::map::FieldKeys::Walking,
+            compact_field: false,
             _sdl: sdl,
         };
         desktop.reconnect();
@@ -354,7 +356,7 @@ impl Desktop {
         });
         // The launcher reports Xbox even when no pad is attached.
         self.menu.pad_prompts = std::env::var("RECOMPLAUNCHER_MODE").as_deref() == Ok("bigpicture")
-            || (self.pad.is_some() && crate::pad::Legends::launcher().is_some());
+            || self.pad.is_some();
         self.refresh_legends();
     }
     fn refresh_legends(&mut self) {
@@ -396,7 +398,7 @@ impl Desktop {
             return false;
         };
         if !map.open {
-            if let Some(key) = map.keys.hit(x, y) {
+            if let Some(key) = map.keys.visible_hit(x, y, self.compact_field) {
                 if key == Pad::ZL {
                     return true;
                 }
@@ -661,6 +663,9 @@ impl Desktop {
         Ok(path)
     }
     pub fn poll(&mut self, request: Option<&Request>) -> Result<bool> {
+        // A click can itself change the active input device. Hit-test the
+        // HUD the player saw before that event, including camera drags.
+        self.compact_field = self.menu.pad_prompts;
         self.menu.poll_textures();
         if let Some(r) = request {
             if self.text.is_none() {
@@ -705,6 +710,11 @@ impl Desktop {
                     Event::GamepadButtonDown { .. } => self.menu.pad_prompts = true,
                     Event::GamepadAxisMotion { value, .. } if value.unsigned_abs() > 8192 => {
                         self.menu.pad_prompts = true
+                    }
+                    Event::MouseMotion { xrel, yrel, .. }
+                        if !self.menu.open && xrel.abs() + yrel.abs() > 2. =>
+                    {
+                        self.menu.pad_prompts = false
                     }
                     Event::KeyDown { .. } | Event::MouseButtonDown { .. } => {
                         self.menu.pad_prompts = false
@@ -905,9 +915,11 @@ impl Desktop {
                         .point(x, y);
                         if matches!(event, Event::MouseButtonDown { .. }) {
                             self.clicked = true;
-                            self.turning = self
-                                .pointer
-                                .is_some_and(|(x, y)| self.field_keys.hit(x, y).is_none());
+                            self.turning = self.pointer.is_some_and(|(x, y)| {
+                                self.field_keys
+                                    .visible_hit(x, y, self.compact_field)
+                                    .is_none()
+                            });
                             self.dragging = self.pointer.is_some_and(|(x, y)| {
                                 (192.0..1088.0).contains(&x) && (110.0..588.0).contains(&y)
                             });
@@ -1546,6 +1558,20 @@ fn desktop_options_round_trip() -> crate::Result<()> {
             &mut ui,
             &memory,
         )?;
+        if let Some(out) = crate::developer_env("TEST_CAPTURES") {
+            use crate::preferences::Direction::*;
+            menu.page = crate::preferences::Page::Speed;
+            menu.row = 2;
+            menu.touch();
+            ui.resize((1280, 720), 16. / 9.);
+            for name in ["trigger-off", "trigger-hold", "trigger-toggle"] {
+                ui.options(&menu, &memory);
+                ui.canvas
+                    .save_png(std::path::Path::new(&out).join(format!("{name}.png")))?;
+                menu.action(Accept);
+                menu.action(Up);
+            }
+        }
         virtual_pad_round_trip(&mut host)?;
     }
     host.menu.busy = true;

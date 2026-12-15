@@ -21,6 +21,7 @@ pub struct Motion {
     defeated: Option<u64>,
     scan_exit: Option<(u64, u8)>,
     trapped: bool,
+    sign_fade: u8,
     dots: [[u8; 3]; 4],
     hits: [crate::battle::Callouts; 4],
     bars: HashMap<u16, Bar>,
@@ -43,6 +44,16 @@ impl Bar {
             + (self.target[idx] - self.source[idx]) * eased(tick.saturating_sub(self.start), 15)
     }
 }
+fn sign_fade(previous: u8, walking: bool, covered: bool) -> u8 {
+    if !walking {
+        0
+    } else if covered {
+        (previous + 4).min(12)
+    } else {
+        previous.saturating_sub(1)
+    }
+}
+
 impl Motion {
     const EXIT_TICKS: u64 = 6;
     pub fn exit_window(&self) -> std::ops::RangeInclusive<u64> {
@@ -86,6 +97,13 @@ impl Motion {
     pub fn tick(&mut self, game: &Game, now: u64, down: bool) {
         self.now = now;
         let v = game.view;
+        // Blend the chart in place. Keep the full map, traps and modal
+        // controls at normal contrast even while a field sign is fading.
+        let walking = v.page == Page::Field
+            && v.choice.is_none()
+            && game.map.as_ref().is_some_and(|m| m.free_look());
+        self.sign_fade = sign_fade(self.sign_fade, walking, game.sign_until > now);
+
         if v.page != self.last.page || v.mode != self.last.mode {
             self.phase_started = now;
         }
@@ -340,6 +358,9 @@ impl Motion {
             let p = eased(self.now - t + 1, Self::EXIT_TICKS);
             return (1. - p, p * 15.);
         }
+        if self.last.page == Page::Field && self.last.choice.is_none() && self.sign_fade > 0 {
+            return (1. - 0.78 * eased(self.sign_fade.into(), 12), 0.);
+        }
         if self.switching
             || (self.last.page == Page::Field && self.last.mode == 0 && self.last.choice.is_none())
         {
@@ -360,6 +381,23 @@ impl Motion {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_sign_only_changes_opacity_and_never_dims_mapper() {
+        let mut m = Motion::default();
+        m.last.page = Page::Field;
+        for tick in 1..=40 {
+            m.sign_fade = sign_fade(m.sign_fade, true, tick <= 24);
+            let (alpha, dy) = m.transform();
+            assert_eq!(dy, 0.);
+            if tick >= 3 && tick <= 24 {
+                assert!(alpha < 0.25 && alpha > 0.2);
+            }
+            if tick >= 36 {
+                assert_eq!(alpha, 1.);
+            }
+        }
+        assert_eq!(sign_fade(12, false, true), 0);
+    }
     #[test]
     fn both_team_changes_fade_the_party_without_dismissing_the_controls() {
         let mut game = Game::default();

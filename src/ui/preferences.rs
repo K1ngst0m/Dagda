@@ -2,6 +2,7 @@ use super::*;
 use crate::preferences::{Menu, Page as Tab};
 impl Ui {
     pub fn options(&mut self, m: &Menu, memory: &zakuro_core::memory::Memory) {
+        self.input_source(m);
         let key = (m.revision, None, Some("host-options".to_owned()), 0);
         if self.key.as_ref() == Some(&key) {
             return;
@@ -355,11 +356,7 @@ impl Ui {
         } else if m.page == Tab::ApplyMods {
             crate::i18n::RESTARTING_DISCARDS_UNSAVED_PROGRESS
         } else if m.page == Tab::Speed {
-            if m.row == 2 {
-                crate::i18n::TRIGGER_HINT
-            } else {
-                crate::i18n::SPEED_HINT
-            }
+            m.speed_hint()
         } else if m.page == Tab::Sources {
             source = m.source_hint();
             &source

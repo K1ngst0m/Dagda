@@ -180,6 +180,26 @@ mod tests {
     }
 
     #[test]
+    fn controller_explains_the_live_binding_and_activation() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut menu = Menu::new(Default::default(), dir.path().into());
+        menu.toggle();
+        menu.action(Up);
+        menu.action(Accept);
+        assert_eq!(menu.rows()[1].0, crate::i18n::SPEED_MODE);
+        assert_eq!(menu.speed_hint(), crate::i18n::SPEED_HINT);
+        menu.pad_prompts = true;
+        assert_eq!(menu.speed_hint(), crate::i18n::TRIGGER_OFF);
+        menu.action(Up);
+        menu.action(Right);
+        assert_eq!(menu.speed_hint(), crate::i18n::TRIGGER_HOLD);
+        menu.action(Up);
+        menu.action(Accept);
+        assert_eq!(menu.speed_hint(), crate::i18n::TRIGGER_TOGGLE);
+        Ok(())
+    }
+
+    #[test]
     fn menu_persists_controls_but_never_an_active_boost() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let mut m = Menu::new(Default::default(), dir.path().into());

@@ -318,16 +318,22 @@ impl Ui {
         }
     }
     fn footer(&mut self, back: bool, can: bool) {
+        if self.compact_actions() && back && can {
+            self.hints.hidden.push([860, 632, 390, 75]);
+            return;
+        }
         self.command_strip(back.then_some(crate::i18n::BACK), crate::i18n::OK, can);
     }
     fn command_strip(&mut self, back: Option<&str>, confirm: &str, can: bool) {
-        self.art(
-            "panel",
-            [0, 10, 410, 108],
-            [840, 627, 422, 93],
-            0xffffff,
-            0.95,
-        );
+        if !self.gamepad() {
+            self.art(
+                "panel",
+                [0, 10, 410, 108],
+                [840, 627, 422, 93],
+                0xffffff,
+                0.95,
+            );
+        }
         use zakuro_core::services::hid::PadState as Pad;
         if let Some(label) = back {
             self.hint(877, 682, 155, Pad::B, label, true);
@@ -482,8 +488,12 @@ impl Ui {
         };
         self.center(145, 31, 763, 25., LIGHT, &details);
         use zakuro_core::services::hid::PadState as Pad;
-        self.hint(932, 31, 133, Pad::B, crate::i18n::BACK, true);
-        self.hint(1089, 31, 154, Pad::A, crate::i18n::OK, game.can_confirm());
+        if self.compact_actions() && game.can_confirm() {
+            self.hints.hidden.push([930, 0, 314, 46]);
+        } else {
+            self.hint(932, 31, 133, Pad::B, crate::i18n::BACK, true);
+            self.hint(1089, 31, 154, Pad::A, crate::i18n::OK, game.can_confirm());
+        }
         for (i, slot) in game.slots.iter().enumerate() {
             let selected = i == current;
             let l = x + i as i32 * w;
@@ -1262,6 +1272,7 @@ impl Ui {
         if !paint {
             return self.active;
         }
+        self.hints.hidden.clear();
         self.active = true;
         self.edges = false;
         if game.view.field_prompt {

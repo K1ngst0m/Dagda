@@ -349,6 +349,22 @@ impl Ui {
             return;
         };
         let big = map.open;
+        // Relic totals and the crawl camera take over the chart area.
+        // Keep only the modal controls in their own safe positions.
+        if !big
+            && !game.view.field_prompt
+            && map.scanning.is_none()
+            && matches!(
+                map.keys,
+                crate::map::FieldKeys::Confirm | crate::map::FieldKeys::Crawl
+            )
+        {
+            self.field_keys(map.keys, 0);
+            return;
+        }
+        let show_keys = !game.view.field_prompt
+            && (!self.gamepad() || !map.keys.exploration())
+            && map.keys != crate::map::FieldKeys::Off;
         let view = if big {
             let (cx, cy) = self.camera.position();
             Plane {
@@ -359,10 +375,8 @@ impl Ui {
         } else {
             let (l, t) = if map.scanning.is_some() {
                 (SCAN_LEFT, SCAN_TOP)
-            } else if game.view.field_prompt {
-                (34, 62)
             } else {
-                map.keys.corner()
+                crate::map::FieldKeys::CHART
             };
             Plane {
                 l,
@@ -381,7 +395,7 @@ impl Ui {
         let Plane { l, t, w, h, .. } = view;
         let border = if big {
             105
-        } else if game.view.field_prompt {
+        } else if !show_keys && map.scanning.is_none() {
             50
         } else {
             82
@@ -704,7 +718,7 @@ impl Ui {
             self.mapper_bar(map, view);
             return;
         }
-        if map.scanning.is_none() && !game.view.field_prompt {
+        if map.scanning.is_none() && show_keys {
             self.field_keys(map.keys, t + h);
         }
         if let Some((phase, shift)) = self.motion.scan_band(map.scanning, w) {

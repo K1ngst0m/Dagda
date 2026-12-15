@@ -489,6 +489,19 @@ impl Menu {
         self.offset = 0;
         self.row = 0;
     }
+    pub fn speed_hint(&self) -> &'static str {
+        match (
+            self.pad_prompts,
+            self.prefs.speed_trigger,
+            self.prefs.speed_toggle,
+        ) {
+            (true, false, _) => crate::i18n::TRIGGER_OFF,
+            (true, true, false) => crate::i18n::TRIGGER_HOLD,
+            (true, true, true) => crate::i18n::TRIGGER_TOGGLE,
+            (false, _, _) if self.row == 2 => crate::i18n::TRIGGER_HINT,
+            _ => crate::i18n::SPEED_HINT,
+        }
+    }
     pub fn rows(&self) -> Vec<(String, String)> {
         let p = &self.prefs;
         fn on(b: bool) -> String {
@@ -543,7 +556,7 @@ impl Menu {
             Page::Speed => vec![
                 (crate::i18n::MULTIPLIER.into(), speed()),
                 (
-                    crate::i18n::KEY_LSHIFT.into(),
+                    crate::i18n::SPEED_MODE.into(),
                     if p.speed_toggle {
                         crate::i18n::SPEED_TOGGLE
                     } else {

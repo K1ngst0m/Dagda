@@ -485,6 +485,12 @@ fn play(
     if options.headless {
         if let Some(ui) = ui.as_mut() {
             ui.resize(dump_size, options.aspect);
+            #[cfg(debug_assertions)]
+            if developer_env("TEST_GAMEPAD").as_deref() == Some(std::ffi::OsStr::new("1")) {
+                let mut menu = preferences::Menu::new(options.prefs.clone(), options.data.clone());
+                menu.pad_prompts = true;
+                ui.input_source(&menu);
+            }
         }
     }
     let mut preparing_title = true;
@@ -627,6 +633,7 @@ fn play(
             {
                 if let Some(intent) = host
                     .pointer
+                    .filter(|&p| ui.as_ref().is_none_or(|ui| ui.pointer_allowed(p)))
                     .and_then(|p| controls::hit_test(observer.view, p))
                 {
                     nav.command(&observer, observer.view, intent, frame);

@@ -258,8 +258,12 @@ catalog! {
     SPEED_HOLD => "Hold", "押している間", "按住";
     SPEED_TOGGLE => "Toggle", "押すたびに切替", "按一次切换";
     RIGHT_TRIGGER => "Right trigger (RT / R2)", "右トリガー (RT / R2)", "右扳机 (RT / R2)";
-    SPEED_HINT => "Opening settings returns the game to normal speed.", "設定を開くと通常の速度に戻ります", "打开设置会恢复正常速度";
-    TRIGGER_HINT => "Use the trigger for ZR or fast-forward with the same mode.", "ZR または左 Shift と同じ早送りに切替", "可选 ZR 或加速，加速模式与左 Shift 相同";
+    SPEED_MODE => "Activation", "操作方法", "触发方式";
+    SPEED_HINT => "Left Shift activates fast-forward. Settings restore normal speed.", "左 Shift で早送り。設定を開くと通常の速度に戻ります", "左 Shift 可加速，打开设置会恢复正常速度";
+    TRIGGER_HINT => "Assign fast-forward to the right trigger in place of ZR.", "右トリガーを ZR から早送りに変更できます", "右扳机可从 ZR 改为加速";
+    TRIGGER_OFF => "To enable fast-forward, change RT / R2 from ZR to Fast-forward.", "RT / R2 を ZR から早送りに変更すると使えます", "将右扳机 RT / R2 从 ZR 改为加速即可使用";
+    TRIGGER_HOLD => "Hold RT / R2 to fast-forward. Release to return to normal.", "RT / R2 を押している間だけ早送りします", "按住 RT / R2 加速，松开恢复正常速度";
+    TRIGGER_TOGGLE => "Press RT / R2 to fast-forward. Press again to stop.", "RT / R2 を押すたびに早送りを切り替えます", "按下 RT / R2 加速，再按一次恢复正常速度";
     FRAME_INTERPOLATION => "Frame interpolation", "フレーム補間", "补帧";
     FULLSCREEN => "Fullscreen", "フルスクリーン", "全屏";
     FUNDRAISE => "Fundraise", "ファンド", "筹款";

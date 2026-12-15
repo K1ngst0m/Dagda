@@ -7,8 +7,24 @@ use zakuro_core::services::hid::PadState as Pad;
 pub(super) struct Hints {
     stamp: Option<(u64, bool)>,
     labels: [String; ACTIONS.len()],
+    standard: bool,
+    // A touch can be the first mouse event since the player used the pad.
+    // It must not activate an invisible control on the previous picture.
+    pub(super) hidden: Vec<[i32; 4]>,
 }
 impl Ui {
+    pub fn pointer_allowed(&self, (x, y): (f32, f32)) -> bool {
+        !self.hints.hidden.iter().any(|&[l, t, w, h]| {
+            (l as f32..(l + w) as f32).contains(&x) && (t as f32..(t + h) as f32).contains(&y)
+        })
+    }
+    pub(super) fn gamepad(&self) -> bool {
+        self.hints.stamp.is_some_and(|s| s.1)
+    }
+    pub(super) fn compact_actions(&self) -> bool {
+        self.gamepad() && self.hints.standard
+    }
+
     pub(super) fn action_footer(&mut self, game: &Game) {
         self.footer(
             crate::actions::enabled(game.view, Pad::B),
@@ -17,6 +33,16 @@ impl Ui {
     }
     pub(super) fn action_bar(&mut self, game: &Game) {
         for (x, y, key, label) in crate::actions::actions(game.view) {
+            if self.compact_actions()
+                && (label == crate::i18n::BACK || label == crate::i18n::OK)
+                && crate::actions::enabled(game.view, Pad::A)
+                && crate::actions::enabled(game.view, Pad::B)
+            {
+                self.hints
+                    .hidden
+                    .push([x, y, crate::actions::KEY_WIDTH, 47]);
+                continue;
+            }
             let w = crate::actions::KEY_WIDTH;
             self.hint(x, y + 32, w - 2, key, label, true);
         }
@@ -40,6 +66,7 @@ impl Ui {
             return;
         }
         self.hints.stamp = stamp;
+        self.hints.standard = ACTIONS.iter().zip(menu.buttons).all(|(a, b)| a.3 == b);
         self.hints.labels = std::array::from_fn(|i| {
             if pad {
                 menu.legends.name(menu.buttons[i])
@@ -63,6 +90,27 @@ impl Ui {
     }
     pub(super) fn key_hint(&mut self, x: i32, y: i32, w: i32, key: &str, s: &str, active: bool) {
         if w < 36 {
+            return;
+        }
+        if self.gamepad() && w >= 68 {
+            // Fit the legend to its text instead of stretching a separate
+            // metal panel behind each key. Leave touch geometry unchanged.
+            let cap = (self.pixels(key, 20.) + 12).clamp(27, (w * 5 / 11).max(27));
+            let width = (self.pixels(s, 21.) + cap + 26).min(w);
+            let x = x + (w - width) / 2;
+            let top = y - 26;
+            self.shade(x, top, width, 34, 0x040912, 218);
+            self.shade(x, top + 33, width, 1, 0x8fc2d4, 129);
+            let ink = if active { 0xe4faff } else { 0x828791 };
+            self.keycap(x + 4, top + 4, cap, 26, key, ink);
+            self.center(
+                x + cap + 8,
+                y - 2,
+                width - cap - 14,
+                21.,
+                if active { LIGHT } else { MUTED },
+                s,
+            );
             return;
         }
         let width = (self.pixels(key, 21.) + 14).clamp(31, (w * 5 / 11).max(31));
@@ -121,8 +169,7 @@ impl Ui {
         self.center(left, y - 1, x + w - left - 4, 23., LIGHT, label);
     }
     pub(super) fn keycap(&mut self, x: i32, y: i32, w: i32, h: i32, key: &str, color: u32) {
-        let gamepad = self.hints.stamp.is_some_and(|s| s.1);
-        if gamepad && key.chars().count() == 1 && w <= 36 {
+        if self.gamepad() && key.chars().count() == 1 && w <= 36 {
             self.art(
                 "help",
                 [205, 0, 12, 12],
@@ -154,16 +201,26 @@ impl Ui {
         let (origin, y) = origin(view);
         let width = width(mode);
 
-        self.panel(origin - 9, y, actions(mode).count() as i32 * width + 16, 49);
+        // The ordinary four-button dialogue rail has two auxiliary
+        // playback commands. Keep fast-forward and Next visible;
+        // tutorial, service, info and single-action messages stay explicit.
+        let short = self.compact_actions() && matches!(mode, 14 | 15);
+        if !self.gamepad() {
+            self.panel(origin - 9, y, actions(mode).count() as i32 * width + 16, 49);
+        }
         for (i, (key, name)) in actions(mode).enumerate() {
             let x = origin + i as i32 * width;
-            if i != 0 {
+            if short && (key == Pad::L || key == Pad::R) {
+                self.hints.hidden.push([x, y, width, 49]);
+                continue;
+            }
+            if i != 0 && !self.gamepad() {
                 self.rect(x, y + 10, 1, 26, RULE);
             }
             if hover == Some(i as u8) {
                 self.shade(x + 3, y + 5, width - 6, 37, 0x216890, 145);
             }
-            if key == Pad::A {
+            if key == Pad::A && !self.gamepad() {
                 self.damage
                     .track(&mut self.canvas, [x + 7, y + 41, width - 17, 2], false);
                 self.shade(
@@ -189,4 +246,43 @@ fn key_name(k: Key) -> &'static str {
         Key::Escape => "Esc",
         _ => crate::i18n::binding(k.name()),
     }
+}
+
+#[test]
+fn compact_hints_do_not_leave_buttons_under_the_first_touch() -> crate::Result<()> {
+    let Some(path) = crate::developer_env("TEST_GAME") else {
+        return Ok(());
+    };
+    let data = tempfile::tempdir()?;
+    let title = zakuro_fs::Title::load(std::path::Path::new(&path))?;
+    let mut ui = Ui::new(
+        data.path(),
+        &title,
+        &Default::default(),
+        false,
+        &Default::default(),
+        "en",
+    )?;
+    let mut menu = Menu::new(Default::default(), data.path().into());
+    menu.pad_prompts = true;
+    ui.input_source(&menu);
+    ui.footer(true, true);
+    assert!(!ui.pointer_allowed((890., 672.)));
+    assert!(!ui.pointer_allowed((1150., 672.)));
+    assert!(ui.pointer_allowed((840., 672.)));
+    let mut v = crate::game::View::default();
+    v.page = crate::game::Page::Dialogue;
+    v.mode = 15;
+    let (x, y) = crate::dialogue::origin(v);
+    ui.dialogue(v, None);
+    assert!(!ui.pointer_allowed((x as f32 + 10., y as f32 + 9.)));
+    assert!(ui.pointer_allowed((1240., y as f32 + 9.)));
+    menu.buttons.swap(0, 1);
+    menu.touch();
+    ui.input_source(&menu);
+    assert!(!ui.compact_actions());
+    ui.hints.hidden.clear();
+    ui.footer(true, true);
+    assert!(ui.pointer_allowed((1150., 672.)));
+    Ok(())
 }

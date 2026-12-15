@@ -115,7 +115,7 @@ fn covers_map(
         t = t.min(y);
         bottom = bottom.max(y);
     }
-    crate::map::FieldKeys::Walking.overlaps(l, t, r, bottom)
+    crate::map::FieldKeys::overlaps_chart(l, t, r, bottom)
 }
 
 /// The game's orthographic top matrix is pivoted. Its second row maps
