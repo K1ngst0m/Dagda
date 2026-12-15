@@ -76,11 +76,21 @@ std::thread_local! {
     static TOKYO_SIGN: std::cell::Cell<Option<(f32,f32)>> = const { std::cell::Cell::new(None) };
     static RESULT_SCALE: std::cell::Cell<f32> = const { std::cell::Cell::new(1.) };
     static BOOK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static CATHEDRAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static NOTICE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static SHIFT: std::cell::Cell<f32> = const { std::cell::Cell::new(0.) };
     static SIGN_OVER_MAP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 pub fn result_cards(scale: f32) {
     RESULT_SCALE.set(scale);
+}
+// The notice uses a full-screen black wash followed by its frame, text
+// and advance mark. The guest removes the wash completely between lines.
+// Scope the transform to one submission so the following caption keeps
+// its normal size even if the dialogue controller has not changed yet.
+pub fn cathedral_dialogue(active: bool) {
+    CATHEDRAL.set(active);
+    NOTICE.set(false);
 }
 pub fn compendium(active: bool) {
     BOOK.set(active);
@@ -104,7 +114,7 @@ pub fn sync_hud(world: bool, shift: f32) -> (bool, bool) {
 
 // The voxel head and glasses share the 128x64 material. The blue chamber
 // uses separate meshes, so moving the camera would move the room as well.
-pub fn mido(regs: &[u32], vs: &zakuro_gpu::shader::ShaderUnit) -> Option<(usize, [f32; 4])> {
+pub fn mido(regs: &[u32], vs: &zakuro_gpu::shader::ShaderUnit) -> Option<[(usize, [f32; 4]); 2]> {
     use zakuro_gpu::registers::{REG_TEXTURE0_DIMENSIONS, REG_VERTEX_COUNT};
     let weight = SHIFT.get();
     if weight <= 0.
@@ -119,7 +129,13 @@ pub fn mido(regs: &[u32], vs: &zakuro_gpu::shader::ShaderUnit) -> Option<(usize,
     }
     let mut horizontal = m[87];
     horizontal[2] += 0.23 * weight * horizontal[0].abs();
-    Some((87, horizontal))
+    // The second half of the material is the wireframe variant. A long
+    // unlock sequence can toggle it repeatedly as the lines advance.
+    let mut texture = m[11];
+    if CATHEDRAL.get() && texture == [1., 0., 0., -0.5] {
+        texture[3] = 0.;
+    }
+    Some([(87, horizontal), (11, texture)])
 }
 
 fn covers_map(
@@ -168,6 +184,48 @@ fn covers_map(
     crate::map::FieldKeys::overlaps_chart(l, t, r, bottom)
 }
 
+// The frame grows and shrinks around its own pivot. Transform in projected
+// coordinates on those draws too, before the fixed 400x240 sprite path.
+fn notice_quad(inverse: f32, solid: bool, m: &[[f32; 4]], vertices: &mut [[[f32; 4]; 16]]) -> bool {
+    let depth = vertices[0][0][2] * 256.;
+    let color = vertices[0][1];
+    if solid
+        && depth == 250.
+        && vertices[0][0][..2] == [-22., -8.]
+        && vertices[3][0][..2] == [422., 248.]
+        && color[..3] == [0.; 3]
+        && color[3] <= 0.502
+        && m[1] == [-0.005, 0., 0., 1.]
+    {
+        NOTICE.set(true);
+        for v in vertices {
+            v[1][3] = 0.;
+        }
+        return true;
+    }
+    if !NOTICE.get() || !matches!(depth, 245. | 237. | 235. | 205.) || m[3] != [0., 0., 0., 1.] {
+        return false;
+    }
+    let [a, _, _, tx] = m[1];
+    let [_, b, _, ty] = m[0];
+    if a >= 0. || b >= 0. {
+        return false;
+    }
+    let fit = inverse.min(BASE / WIDE);
+    // Keep the artwork within the left half even on its widest bounce.
+    // Use the inset inside its border for slightly larger localized text.
+    let scale = if depth == 205. { 0.57 } else { 0.52 };
+    for v in vertices {
+        let p = &mut v[0];
+        p[0] = ((a * p[0] + tx) * scale * fit + 0.50 * fit - tx) / a;
+        p[1] = ((b * p[1] + ty) * scale * (fit / inverse) - ty) / b;
+        if depth == 245. {
+            v[1][3] *= 1.14;
+        }
+    }
+    true
+}
+
 /// The game's orthographic top matrix is pivoted. Its second row maps
 /// horizontal pixel positions to 1 - x/200. Screen captures, scene resolves
 /// and fades need the whole viewport. Text and sprites use a centred plane.
@@ -179,6 +237,16 @@ pub fn overlay(
 ) {
     use zakuro_gpu::registers::{REG_TEXTURE0_DIMENSIONS, REG_TEXTURE_CONFIG};
     if vertices.len() != 4 {
+        return;
+    }
+    if CATHEDRAL.get()
+        && notice_quad(
+            inverse,
+            regs[REG_TEXTURE_CONFIG] & 1 == 0,
+            &vs.float_uniforms[..],
+            vertices,
+        )
+    {
         return;
     }
     if vs.float_uniforms[1] != [-0.005, 0., 0., 1.] {
@@ -364,6 +432,64 @@ pub fn overlay(
 mod planes {
     use super::*;
     use zakuro_gpu::{registers::REG_TEXTURE_CONFIG, shader::ShaderUnit};
+    #[test]
+    fn cathedral_notice_tracks_the_animated_plate_and_expires_before_the_next_caption() {
+        let mut vs = ShaderUnit::default();
+        vs.float_uniforms[0] = [0., -1. / 120., 0., 1.];
+        vs.float_uniforms[1] = [-0.005, 0., 0., 1.];
+        vs.float_uniforms[3] = [0., 0., 0., 1.];
+        let regs = [0; 1024];
+        let mut wash = [[[0.; 4]; 16]; 4];
+        wash[0][0] = [-22., -8., 250. / 256., 1.];
+        wash[3][0] = [422., 248., 250. / 256., 1.];
+        wash[0][1][3] = 0.5;
+        cathedral_dialogue(false);
+        overlay(BASE / WIDE, &regs, &vs, &mut wash);
+        assert_eq!(wash[0][1][3], 0.5);
+        cathedral_dialogue(true);
+        overlay(BASE / WIDE, &regs, &vs, &mut wash);
+        assert_eq!(wash[0][1][3], 0.);
+        for bounce in [1.05, 1.0000001, 0.975, 1.] {
+            vs.float_uniforms[1] = [-0.005 * bounce, 0., 0., bounce];
+            let mut frame = [[[0.; 4]; 16]; 4];
+            frame[0][0] = [200., 120., 245. / 256., 1.];
+            overlay(BASE / WIDE, &regs, &vs, &mut frame);
+            let projected = bounce * (1. - frame[0][0][0] / 200.);
+            assert!((projected - 0.5 * BASE / WIDE).abs() < 1e-5);
+        }
+        cathedral_dialogue(true);
+        let mut glyph = [[[0.; 4]; 16]; 4];
+        glyph[0][0] = [200., 120., 205. / 256., 1.];
+        overlay(BASE / WIDE, &regs, &vs, &mut glyph);
+        assert_eq!(glyph[0][0][0], 200.);
+        cathedral_dialogue(false);
+    }
+
+    #[test]
+    fn cathedral_keeps_head_and_glasses_solid_during_the_message_chain() {
+        use zakuro_gpu::registers::{REG_TEXTURE0_DIMENSIONS, REG_VERTEX_COUNT};
+        let mut vs = ShaderUnit::default();
+        vs.float_uniforms[89] = [0., 0., -1., 0.];
+        vs.float_uniforms[87] = [-1.82, 0., 0., 0.];
+        vs.float_uniforms[11] = [1., 0., 0., -0.5];
+        let mut regs = [0; 1024];
+        regs[REG_TEXTURE0_DIMENSIONS] = 0x0080_0040;
+        sync_hud(false, 1.);
+        for count in [8838, 108] {
+            regs[REG_VERTEX_COUNT] = count;
+            cathedral_dialogue(true);
+            let [(87, projection), (11, material)] = mido(&regs, &vs).unwrap() else {
+                panic!()
+            };
+            assert!(projection[2] > 0.);
+            assert_eq!(material[3], 0.);
+            cathedral_dialogue(false);
+            assert_eq!(mido(&regs, &vs).unwrap()[1].1[3], -0.5);
+        }
+        sync_hud(false, 0.);
+        assert!(mido(&regs, &vs).is_none());
+    }
+
     #[test]
     fn reserve_cards_leave_both_payout_bands_untouched() {
         let mut vs = ShaderUnit::default();

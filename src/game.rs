@@ -851,13 +851,15 @@ impl Game {
         }
         // Move Mido while the notices own the screen. Waiting for the
         // command grid makes its first few frames clip his glasses.
+        let mido_speaking = cathedral_line
+            && next.page == Page::Dialogue
+            && self
+                .camp
+                .as_ref()
+                .is_some_and(|c| matches!(c.group, 8 | 10 | 11));
+        crate::projection::cathedral_dialogue(mido_speaking);
         let search = crate::controls::cathedral(next)
-            || (cathedral_line
-                && next.page == Page::Dialogue
-                && self
-                    .camp
-                    .as_ref()
-                    .is_some_and(|c| matches!(c.group, 8 | 10 | 11)))
+            || mido_speaking
             || (next.page == Page::List
                 && matches!(next.mode, crate::fusion::COMPACT | crate::fusion::SEARCH));
         crate::projection::compendium(

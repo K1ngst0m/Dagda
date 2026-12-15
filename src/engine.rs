@@ -127,7 +127,7 @@ pub fn boot(
     }
     system.memory.text_codec = active.codec.encoding();
     if !options.console {
-        system.gpu.projection_row = Some(crate::projection::mido);
+        system.gpu.draw_uniforms = Some(crate::projection::mido);
         system.gpu.immediate_transform = Some((
             crate::projection::BASE / options.aspect,
             crate::projection::overlay,
