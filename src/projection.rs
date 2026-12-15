@@ -75,6 +75,8 @@ std::thread_local! {
     static GLYPH_END: std::cell::Cell<f32> = const { std::cell::Cell::new(0.) };
     static TOKYO_SIGN: std::cell::Cell<Option<(f32,f32)>> = const { std::cell::Cell::new(None) };
     static RESULT_SCALE: std::cell::Cell<f32> = const { std::cell::Cell::new(1.) };
+    static TURN_SHEET: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+    static FACE_SLOTS: std::cell::Cell<[Option<[u8;2]>;4]> = const { std::cell::Cell::new([None;4]) };
     static SWAP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static INTERFACE: std::cell::Cell<f32> = const { std::cell::Cell::new(1.) };
     static BOOK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -110,6 +112,7 @@ pub fn take_field_sign() -> bool {
 }
 
 pub fn sync_hud(world: bool, shift: f32) -> (bool, bool) {
+    TURN_SHEET.set(None);
     let end = GLYPH_END.replace(0.);
     if !world {
         SIGN_WIDTH.set(126.);
@@ -328,6 +331,92 @@ fn swap_quad(
     true
 }
 
+// Observe the lower HUD's own portrait UVs before its render target is
+// discarded. Horizontal entrances move the four frames, so only accept
+// settled slots. A new leader starts the group (there may be empty slots).
+pub fn take_faces() -> [Option<[u8; 2]>; 4] {
+    FACE_SLOTS.take()
+}
+fn party_face(vertices: &[[zakuro_gpu::shader::Vec4; 16]]) {
+    let [x, y, z, _] = vertices[0][0];
+    let [r, b, _, _] = vertices[3][0];
+    if z != 235. / 256. || y != 32. || b != 177. || r - x != 91. {
+        return;
+    }
+    let Some(slot) = [-4., 75., 154., 233.].iter().position(|&l| l == x) else {
+        return;
+    };
+    let [u, v, _, _] = vertices[0][2];
+    if vertices[3][2][0] - u != 91. / 256. || vertices[3][2][1] - v != 145. / 256. {
+        return;
+    }
+    let mut group = if slot == 0 {
+        [None; 4]
+    } else {
+        FACE_SLOTS.get()
+    };
+    group[slot] = Some([(256. * u) as u8, (256. * v) as u8]);
+    FACE_SLOTS.set(group);
+}
+
+// Press Turn uses absolute vertices for paint and type, but translated
+// local coordinates for each diamond, its glyph and the animated flare.
+// Transform all three about the viewport corner, preserving their motion.
+fn turn_quad(
+    inverse: f32,
+    addr: u32,
+    dimensions: u32,
+    m: &[[f32; 4]],
+    vertices: &mut [[zakuro_gpu::shader::Vec4; 16]],
+) -> bool {
+    let [x, y, z, _] = vertices[0][0];
+    let [r, b, _, _] = vertices[3][0];
+    let depth = z * 256.;
+    let paint = depth == 255.
+        && y == 0.
+        && b == 57.
+        && vertices[0][2][1] == 199. / 256.
+        && vertices[3][2][1] == 1.;
+    let label = depth == 245. && x == 343. && y == 10. && r - x == 64. && b - y == 64.;
+    let base = dimensions == 0x0100_0100;
+    if base && ((paint && m[1] == [-0.005, 0., 0., 1.]) || label) {
+        TURN_SHEET.set(Some(addr));
+    }
+    let icon = depth == 254. && x == -r && y == -b && (-48. ..0.).contains(&x);
+    // The expanding ring and burst live on a second 128px effects
+    // sheet. Only use them with a turn marker in this submission.
+    let [u, v, _, _] = vertices[0][2];
+    let effect = dimensions == 0x0080_0080
+        && icon
+        && y == x
+        && u == 0.
+        && ((x == -21. && v == 86. / 128.) || (x == -32. && v == 0.));
+    let Some(sheet) = TURN_SHEET.get() else {
+        return false;
+    };
+    if !(effect || (base && addr == sheet && (paint || label || icon))) {
+        return false;
+    }
+    // The flare rotates about a translated origin. Apply corner scaling
+    // in screen space and map back through the full 2x2 sprite basis.
+    let [a, b, _, tx] = m[1];
+    let [c, d, _, ty] = m[0];
+    let det = a * d - b * c;
+    if det.abs() < 1e-12 {
+        return false;
+    }
+    let kx = 0.76 * INTERFACE.get() * inverse.min(1.);
+    let ky = kx / inverse;
+    for v in vertices {
+        let [u, w, _, _] = v[0];
+        let dx = (a * u + b * w + tx + 1.) * (kx - 1.);
+        let dy = (c * u + d * w + ty - 1.) * (ky - 1.);
+        v[0][0] += (d * dx - b * dy) / det;
+        v[0][1] += (a * dy - c * dx) / det;
+    }
+    true
+}
+
 /// The game's orthographic top matrix is pivoted. Its second row maps
 /// horizontal pixel positions to 1 - x/200. Screen captures, scene resolves
 /// and fades need the whole viewport. Text and sprites use a centred plane.
@@ -340,6 +429,23 @@ pub fn overlay(
     use zakuro_gpu::registers::{REG_TEXTURE0_DIMENSIONS, REG_TEXTURE_CONFIG};
     if vertices.len() != 4 {
         return;
+    }
+    let dimensions = regs[REG_TEXTURE0_DIMENSIONS];
+    if matches!(dimensions, 0x0100_0100 | 0x0080_0080) && regs[REG_TEXTURE_CONFIG] & 1 != 0 {
+        let m = &vs.float_uniforms[..];
+        if m[1] == [-0.00625, 0., 0., 1.] {
+            if dimensions == 0x0100_0100 {
+                party_face(vertices);
+            }
+        } else if turn_quad(
+            inverse,
+            regs[zakuro_gpu::registers::REG_TEXTURE0_ADDRESS],
+            dimensions,
+            m,
+            vertices,
+        ) {
+            return;
+        }
     }
     if CATHEDRAL.get()
         && notice_quad(
@@ -544,6 +650,60 @@ pub fn overlay(
 mod planes {
     use super::*;
     use zakuro_gpu::{registers::REG_TEXTURE_CONFIG, shader::ShaderUnit};
+    #[test]
+    fn turn_effects_share_the_icon_center_across_aspects_and_expire() {
+        for inverse in [BASE / TALL, 1., BASE / WIDE, BASE / ULTRA] {
+            for percent in [70, 90, 100] {
+                interface_size(percent);
+                let mut m = [[0., -1. / 120., 0., 1.], [-1. / 200., 0., 0., 1.]];
+                let mut q = [[[0.; 4]; 16]; 4];
+                q[0][0] = [343., 10., 245. / 256., 1.];
+                q[3][0] = [407., 74., 245. / 256., 1.];
+                assert!(turn_quad(inverse, 11, 0x01000100, &m, &mut q));
+                let mut center = None;
+                for (size, addr, dims, angle) in [
+                    (8., 11, 0x01000100, 0f32),
+                    (16., 11, 0x01000100, 1.8),
+                    (21., 12, 0x00800080, 0.),
+                ] {
+                    let (s, c) = angle.sin_cos();
+                    m = [
+                        [s / 120., -c / 120., 0., 1. - 16. / 120.],
+                        [-c / 200., -s / 200., 0., 1. - 336. / 200.],
+                    ];
+                    q[0][0] = [-size, -size, 254. / 256., 1.];
+                    q[3][0] = [size, size, 254. / 256., 1.];
+                    q[0][2][1] = 86. / 128.;
+                    assert!(turn_quad(inverse, addr, dims, &m, &mut q));
+                    let x = (q[0][0][0] + q[3][0][0]) * 0.5;
+                    let y = (q[0][0][1] + q[3][0][1]) * 0.5;
+                    let pos = m.map(|r| r[0] * x + r[1] * y + r[3]);
+                    let previous = center.get_or_insert(pos);
+                    assert!(
+                        (pos[0] - previous[0]).abs() < 1e-5 && (pos[1] - previous[1]).abs() < 1e-5
+                    );
+                }
+                sync_hud(false, 0.);
+                q[0][0] = [-21., -21., 254. / 256., 1.];
+                q[3][0] = [21., 21., 254. / 256., 1.];
+                assert!(!turn_quad(inverse, 12, 0x00800080, &m, &mut q));
+            }
+        }
+        interface_size(100);
+    }
+    #[test]
+    fn party_portraits_skip_empty_and_moving_slots() {
+        let mut q = [[[0.; 4]; 16]; 4];
+        for x in [-4., 74., 233.] {
+            q[0][0] = [x, 32., 235. / 256., 1.];
+            q[3][0] = [x + 91., 177., 235. / 256., 1.];
+            q[0][2] = [111. / 256., 24. / 256., 0., 1.];
+            q[3][2] = [202. / 256., 169. / 256., 0., 1.];
+            party_face(&q);
+        }
+        assert_eq!(take_faces(), [Some([111, 24]), None, None, Some([111, 24])]);
+        assert_eq!(take_faces(), [None; 4]);
+    }
     #[test]
     fn cathedral_notice_tracks_the_animated_plate_and_expires_before_the_next_caption() {
         let mut vs = ShaderUnit::default();

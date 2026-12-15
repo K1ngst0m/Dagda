@@ -1,6 +1,8 @@
 use super::*;
 use crate::battle::Unit;
 const CYAN: u32 = 0x41ddff;
+const CARD_WIDTH: i32 = 252;
+use crate::actions::{CARD_HEIGHT, PARTNER_HEIGHT, PARTY_TOP};
 impl Ui {
     pub(super) fn condition(&mut self, unit: &Unit, x: i32, y: i32) {
         self.condition_tile(unit, x, y, 24);
@@ -117,7 +119,7 @@ impl Ui {
         }
     }
     fn battle_portrait(&mut self, unit: &Unit, x: i32, y: i32, size: i32) {
-        self.bust(unit.portrait, unit.ailments, x, y, size);
+        self.combat_face(unit.portrait, unit.ailments, x, y, size);
         if unit.ailments & 0x10 == 0 {
             return;
         }
@@ -140,51 +142,42 @@ impl Ui {
         }
     }
     fn vitals(&mut self, x: i32, y: i32, unit: &Unit, active: bool) {
-        self.party_frame(x, y, 286, 94, active);
-        self.battle_portrait(unit, x + 2, y + 2, 90);
-        self.label(x + 100, y + 23, 23., LIGHT, true, &unit.name, 118);
+        self.party_frame(x, y, CARD_WIDTH, CARD_HEIGHT, active);
+        self.battle_portrait(unit, x + 2, y + 2, CARD_HEIGHT - 4);
+        self.label(x + 91, y + 23, 22., LIGHT, true, &unit.name, 103);
         self.center(
-            x + 220,
+            x + 194,
             y + 23,
-            63,
-            19.,
+            56,
+            18.5,
             PALE,
             &format!("Lv.{}", unit.level),
         );
-        self.gauges(x + 99, y + 33, 180, unit);
+        for i in 0..2 {
+            self.gauge(x + 91, y + 32 + i as i32 * 25, 156, unit, i, 25);
+        }
     }
     fn partner_vitals(&mut self, u: &Unit, y: i32, assist: u8) {
         let x = 23;
-        self.party_frame(x, y, 286, 94, false);
-        self.partner_face(u.id, x + 2, y + 2, 90);
-        if self.strings.use_english_art(crate::i18n::PARTNER) {
-            self.art(
-                "selection",
-                [451, 48, 41, 11],
-                [x + 99, y + 6, 79, 21],
-                0xd9f6ff,
-                1.,
-            );
-        } else {
-            self.center(x + 99, y + 23, 79, 21., 0xd9f6ff, crate::i18n::PARTNER);
-        }
-        self.center(x + 179, y + 23, 103, 22., LIGHT, &u.name);
-        self.gauge(x + 99, y + 33, 180, u, 0, 28);
-        self.label(x + 99, y + 84, 18., LIGHT, true, crate::i18n::ASSIST, 53);
+        self.party_frame(x, y, CARD_WIDTH, PARTNER_HEIGHT, false);
+        self.partner_face(u.id, x + 2, y + 2, PARTNER_HEIGHT - 4);
+        self.label(x + 62, y + 22, 21., LIGHT, true, &u.name, 84);
+        self.gauge(x + 149, y + 3, 99, u, 0, 23);
+        self.label(x + 62, y + 50, 18., LIGHT, true, crate::i18n::ASSIST, 55);
         if assist == 8 {
             self.damage
-                .track(&mut self.canvas, [x + 154, y + 67, 126, 19], false);
+                .track(&mut self.canvas, [x + 119, y + 33, 126, 19], false);
         }
         let pulse = self.motion.pulse();
         for n in 0..8 {
             let on = n < assist;
-            let l = x + 155 + i32::from(n) * 15;
+            let l = x + 120 + i32::from(n) * 15;
             for j in 0..19 {
                 let left = l + (18 - j) / 3;
-                self.rect(left - 1, y + 67 + j, 15, 1, 0x020305);
+                self.rect(left - 1, y + 33 + j, 15, 1, 0x020305);
                 self.shade(
                     left,
-                    y + 67 + j,
+                    y + 33 + j,
                     12,
                     1,
                     if on {
@@ -205,7 +198,7 @@ impl Ui {
             }
         }
         if assist == 8 {
-            self.center(x + 175, y + 84, 85, 20., LIGHT, crate::i18n::MAX);
+            self.center(x + 140, y + 50, 85, 20., LIGHT, crate::i18n::MAX);
         }
     }
     fn hit_label(&mut self, mark: crate::battle::Callout, cy: i32) {
@@ -249,16 +242,28 @@ impl Ui {
         if let Some(mark) = weak {
             self.hit_label(mark, y + if primary.is_some() { 40 } else { 23 });
         }
+        let height = if slot == 4 {
+            PARTNER_HEIGHT
+        } else {
+            CARD_HEIGHT
+        };
         if u.hp == 0 && u.max_mp > 0 {
-            self.shade(23, y, 81, 81, BG, 171);
-            self.center(23, y + 48, 81, 26., 0xff564f, crate::i18n::KO);
+            self.shade(25, y + 2, height - 4, height - 4, BG, 171);
+            self.center(
+                23,
+                y + height / 2 + 8,
+                height,
+                26.,
+                0xff564f,
+                crate::i18n::KO,
+            );
         }
         if value == 0 {
             return;
         }
         let t = self.motion.hit_progress(u.id);
         let color = if value > 0 { 0x65fda6 } else { 0xff1829 };
-        self.shade(23, y, 286, 94, color, ((1. - t) * 132.) as u8);
+        self.shade(23, y, CARD_WIDTH, height, color, ((1. - t) * 132.) as u8);
         // Keep the amount on one trajectory when its label arrives later.
         let top = y + 54 - (t * 9.) as i32;
         if !self.art.sheets.contains_key("hit_digits") {
@@ -372,27 +377,65 @@ impl Ui {
             self.outline(x, y, size, size, 1, 0xf7edda);
         }
     }
-    fn commands(&mut self, b: &crate::battle::Battle, x: i32, t: i32, w: i32, hover: Option<u8>) {
+    fn commands(
+        &mut self,
+        b: &crate::battle::Battle,
+        (x, t, w, h): (i32, i32, i32, i32),
+        hover: Option<u8>,
+        help: &[String],
+    ) {
         let count = b.commands.len() as i32;
         if count == 0 {
             return;
         }
         let active = b.row;
         let edge = w - 10;
+        let span = w * count;
+        let cx = x + span / 2;
+        let width = span.max(392).min(2 * (1254 - cx));
+        // Reflow the lower screen's hard wraps under the same brush as the tiles.
+        let mut text = String::new();
+        for s in help {
+            let line = self.strings.get(s);
+            let part = line.trim();
+            if !text.is_empty()
+                && (text.ends_with(|c: char| c.is_ascii())
+                    || part.starts_with(|c: char| c.is_ascii()))
+            {
+                text.push(' ')
+            }
+            text.push_str(part);
+        }
+        let caption = self.wrap(&[text], 22., true, width, 2);
         self.art(
             "panel",
             [0, 10, 410, 108],
-            [x - 26, t - 18, count * w + 52, edge + 66],
+            [
+                cx - width / 2 - 26,
+                t - 13,
+                width + 52,
+                h + 28 + caption.len() as i32 * 25,
+            ],
             0xffffff,
             1.,
         );
+        for (i, line) in caption.iter().enumerate() {
+            self.center(
+                cx - width / 2,
+                t + h + 29 + i as i32 * 25,
+                width,
+                22.,
+                LIGHT,
+                line,
+            );
+        }
         use crate::battle::Command;
         for (i, &command) in b.commands.iter().enumerate() {
             let current = active == i as u8;
             let i = i as i32;
             let left = x + i * w + 5;
             let up = self.motion.lift(i as u8, current);
-            let top = t + 9 - (up * 14.) as i32;
+            let top = t + 14 - (up * 14.) as i32;
             self.command_tile(left, top, edge, current);
             let (atlas, rect) = match command {
                 Command::Skill => ("commands", [0, 0, 24, 24]),
@@ -748,7 +791,7 @@ impl Ui {
         } else if game.view.horizontal_party && b.mode != 19 {
             self.target_party(b, 432);
         } else if b.mode != 6 {
-            let mut y = 26;
+            let mut y = PARTY_TOP;
             let focus = b.party_focus();
             for (i, unit) in b.party.iter().enumerate() {
                 if let Some(u) = unit {
@@ -758,8 +801,8 @@ impl Ui {
                         self.shade(
                             25,
                             y + 2,
-                            282,
-                            90,
+                            CARD_WIDTH - 4,
+                            CARD_HEIGHT - 4,
                             0x29dfff,
                             (28. + self.motion.pulse() * 53.) as u8,
                         );
@@ -768,13 +811,13 @@ impl Ui {
                         if let Some(rank) = b.order[i] {
                             self.turn_badge(25, y + 2, rank);
                         }
-                        self.condition(u, 80, y + 2);
+                        self.condition(u, 25 + CARD_HEIGHT - 4 - 24, y + 2);
                     }
                     if b.spent_mp > 0 && i == usize::from(b.actor) {
-                        self.cast_flash(u, 25, y + 2, 90);
+                        self.cast_flash(u, 25, y + 2, CARD_HEIGHT - 4);
                     }
                     self.impact(u, y, b.impacts[i], i);
-                    y += 98;
+                    y += CARD_HEIGHT + 4;
                 }
             }
             if let Some(u) = &b.partner {
@@ -845,15 +888,18 @@ impl Ui {
                 }
                 return;
             } else {
-                self.commands(b, x + self.fit.command_offset(game.view), t, w, hover);
+                let left = x + self.fit.command_offset(game.view);
+                let help = if game.view.partner_line {
+                    &[][..]
+                } else {
+                    game.help.as_slice()
+                };
+                self.commands(b, (left, t, w, h), hover, help);
             }
             if game.view.partner_line {
                 self.floating_help(327, 15, 564, &game.help);
             } else {
-                if !self.command_legend(game.view) {
-                    self.help(&game.help);
-                }
-                self.action_footer(game);
+                self.command_legend(game.view);
             }
             return;
         }

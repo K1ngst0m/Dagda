@@ -48,24 +48,23 @@ impl Ui {
             }
             return;
         }
-        if self.gamepad() && v.page == Page::Battle && v.mode == 1 {
-            self.hints.hidden.push([860, 632, 390, 75]);
-            return;
-        }
         self.footer(
             crate::actions::enabled(game.view, Pad::B),
             crate::actions::enabled(game.view, Pad::A),
         );
     }
-    // While the stick is held on the command menu, use the existing help
-    // space for the live bindings. It has no independent pointer targets.
+    // Keep the active command visible while inspecting optional controls.
     pub(super) fn command_legend(&mut self, v: crate::game::View) -> bool {
-        if !self.gamepad() || !self.motion.inspecting() || !v.ready || v.count == 0 {
+        if (self.gamepad() && !self.motion.inspecting())
+            || !v.ready
+            || !crate::actions::command_menu(v)
+        {
             return false;
         }
+        let pad = self.gamepad();
         let actions = || {
             crate::actions::actions(v).filter(|(_, _, _, label)| {
-                matches!(
+                !pad || matches!(
                     *label,
                     crate::i18n::AUTO | crate::i18n::ANALYZE_LABEL | crate::i18n::EFFECTS
                 )
@@ -75,26 +74,49 @@ impl Ui {
         if n == 0 {
             return false;
         }
-        self.panel(27, 619, 782, 81);
-        let step = 756 / n;
+        let step = if pad {
+            112
+        } else {
+            crate::actions::key_width(v)
+        };
+        let y = crate::actions::command_keys_y(v);
+        self.art(
+            "panel",
+            [0, 10, 410, 108],
+            [9, y - 8, step * n + 32, 58],
+            0xffffff,
+            1.,
+        );
         for (i, (_, _, key, label)) in actions().enumerate() {
-            let x = 54 + i as i32 * step;
+            let x = 28 + i as i32 * step;
             let key = self.binding(key);
-            let width = (self.pixels(&key, 23.) + 18).clamp(36, 94);
-            self.keycap(x, 641, width, 36, &key, 0xe4faff);
+            let width = (self.pixels(&key, 19.) + 12).clamp(28, 53);
+            self.keycap(x, y + 7, width, 28, &key, 0xe4faff);
             self.label(
-                x + width + 12,
-                668,
-                25.,
+                x + width + 6,
+                y + 28,
+                20.,
                 LIGHT,
                 true,
                 label,
-                step - width - 30,
+                step - width - 12,
             );
         }
         true
     }
     pub(super) fn action_bar(&mut self, game: &Game) {
+        if crate::actions::command_menu(game.view) {
+            // These are drawn together after the party. The controller
+            // legend is informational and has no separate pointer targets.
+            if self.gamepad() || !game.view.ready {
+                for (x, y, _, _) in crate::actions::actions(game.view) {
+                    self.hints
+                        .hidden
+                        .push([x, y, crate::actions::key_width(game.view), 47]);
+                }
+            }
+            return;
+        }
         for (x, y, key, label) in crate::actions::actions(game.view) {
             let v = game.view;
             // Reading the party during aim must never summon the shortcut
@@ -486,7 +508,7 @@ fn compact_hints_do_not_leave_buttons_under_the_first_touch() -> crate::Result<(
     ui.hints.hidden.clear();
     ui.action_bar(&game);
     for x in [60., 210., 360.] {
-        assert!(!ui.pointer_allowed((x, 575.)));
+        assert!(!ui.pointer_allowed((x, crate::actions::command_keys_y(game.view) as f32 + 16.)));
     }
     assert!(!ui.command_legend(game.view));
     ui.motion.request_hints(true);

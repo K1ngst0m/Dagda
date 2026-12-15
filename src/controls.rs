@@ -242,9 +242,8 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
             (38, 65, 363, if view.count >= 5 { 32 } else { 37 })
         } else if view.mode == 1 {
             let w = 92;
-            // Leave the partner's HP and Assist card clear of the panel rim.
-            let left = (640 - w * i32::from(view.count) / 2).max(350);
-            (left, 445, w, 101)
+            // The command tiles rise by 14 pixels within this band.
+            (640 - w * i32::from(view.count) / 2, 526, w, 117)
         } else if view.mode == 6 {
             // Keep the enemy portrait and the stat table visible above
             // the selector. The description ends above the tab buttons.
@@ -442,11 +441,13 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
         && (view.choice.is_none() || crate::actions::speaking(view))
     {
         for (l, t, key, _) in crate::actions::actions(view) {
-            if (l as f32..(l + crate::actions::KEY_WIDTH) as f32).contains(&x)
+            if (l as f32..(l + crate::actions::key_width(view)) as f32).contains(&x)
                 && (t as f32..(t + 47) as f32).contains(&y)
             {
                 return Some(if key == Pad::A {
                     Intent::Confirm
+                } else if key == Pad::B && crate::actions::command_menu(view) {
+                    Intent::Back
                 } else {
                     Intent::Shortcut(key)
                 });
@@ -506,6 +507,8 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
         }
         let footer = if view.page == Page::Units && view.swap_sheet {
             677.0..719.0
+        } else if crate::actions::command_menu(view) {
+            return None;
         } else {
             632.0..707.0
         };
@@ -1853,7 +1856,8 @@ mod tests {
                 ..Default::default()
             };
             let (x, y, w, h) = geometry(view);
-            assert!(x - 26 >= 23 + 286 && x + w * i32::from(count) + 26 <= 1280);
+            assert!(x - 26 >= 0 && x + w * i32::from(count) + 26 <= 1280);
+            assert!(y - 13 > crate::actions::command_keys_y(view) + 47);
             assert!(!matches!(
                 hit_test(view, (294., 468.)),
                 Some(Intent::Row(_))
@@ -1864,10 +1868,13 @@ mod tests {
                 );
             }
             assert!(hit_test(view, ((x + 7) as f32, (y + h + 10) as f32)).is_none());
+            assert!(hit_test(view, (1155., 673.)).is_none());
+            assert!(hit_test(view, (727., 475.)).is_none());
             assert!(matches!(
-                hit_test(view, (1155., 673.)),
+                hit_test(view, (555., 480.)),
                 Some(Intent::Confirm)
             ));
+            assert!(matches!(hit_test(view, (435., 480.)), Some(Intent::Back)));
             for edge in [x - 1, x + w * i32::from(count)] {
                 assert!(!matches!(
                     hit_test(view, (edge as f32, (y + 8) as f32)),

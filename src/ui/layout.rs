@@ -147,7 +147,7 @@ impl Layout {
 mod tests {
     use super::*;
     #[test]
-    fn command_hits_follow_the_rail_without_moving_the_footer() {
+    fn command_hits_follow_raised_tiles_and_shortcuts_clear_the_last_member() {
         use crate::{
             controls::{geometry, hit_test, Intent},
             game::{Page, View},
@@ -157,6 +157,7 @@ mod tests {
                 page: Page::Battle,
                 mode: 1,
                 count,
+                shortcuts: 0x227,
                 ready: true,
                 ..Default::default()
             };
@@ -164,14 +165,31 @@ mod tests {
             for percent in (70..=100).step_by(5) {
                 let fit = Fit::for_view(view, percent);
                 let left = x + fit.command_offset(view);
-                assert!(left >= 350 && left + i32::from(count) * w <= 1254);
+                assert!(left >= 26 && left + i32::from(count) * w <= 1254);
                 for i in 0..count {
                     let p = ((left + w * i32::from(i) + w / 2) as f32, (y + 40) as f32);
                     assert!(
                         matches!(hit_test(view,fit.pointer(view,p)),Some(Intent::Row(n)) if n==i)
                     );
                 }
-                assert_eq!(fit.pointer(view, (971., 675.)), (971., 675.));
+                assert!(hit_test(view, fit.pointer(view, (1150., 675.))).is_none());
+                assert!(hit_test(view, fit.pointer(view, (60., 580.))).is_none());
+                for roster in [(2, false), (3, true), (4, true)] {
+                    let v = View {
+                        battle_party: Some(roster),
+                        ..view
+                    };
+                    for (x, top, key, _) in crate::actions::actions(v) {
+                        use zakuro_core::services::hid::PadState as Pad;
+                        assert!(top + 47 < y);
+                        let hit = hit_test(v, fit.pointer(v, ((x + 12) as f32, (top + 16) as f32)));
+                        match key {
+                            Pad::A => assert!(matches!(hit, Some(Intent::Confirm))),
+                            Pad::B => assert!(matches!(hit, Some(Intent::Back))),
+                            _ => assert!(matches!(hit,Some(Intent::Shortcut(k)) if k==key)),
+                        }
+                    }
+                }
             }
         }
     }

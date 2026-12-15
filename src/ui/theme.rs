@@ -24,6 +24,7 @@ fn party_glow(key: &str, crop: [i32; 4]) -> bool {
 
 impl Ui {
     pub fn prepare(&mut self, game: &Game, title: &zakuro_fs::Title) {
+        let faces = crate::projection::take_faces();
         if matches!(game.view.page, Page::Load | Page::Save) {
             self.art.portrait(title, 0);
             for id in game.slot_faces.iter().flatten().flatten() {
@@ -86,8 +87,14 @@ impl Ui {
                 for id in b.targets.iter().flatten() {
                     self.art.portrait(title, *id);
                 }
-                for unit in b.party.iter().flatten() {
+                for (i, slot) in b.party.iter().enumerate() {
+                    let Some(unit) = slot else { continue };
                     self.art.portrait(title, unit.portrait);
+                    if faces[0].is_some() && !matches!(b.mode, 46..=48) {
+                        if let Some(uv) = faces[i] {
+                            self.art.faces.insert(unit.portrait, uv);
+                        }
+                    }
                 }
             }
         }
@@ -294,7 +301,7 @@ impl Ui {
         );
     }
     pub(super) fn face(&mut self, id: u16, x: i32, y: i32, sz: i32) {
-        self.crop_face(id, x, y, sz, 100, 0xffffff);
+        self.crop_face(id, x, y, sz, Some(100), 0xffffff);
     }
     pub(super) fn bust(&mut self, id: u16, ailments: u16, x: i32, y: i32, sz: i32) {
         self.crop_face(
@@ -302,35 +309,62 @@ impl Ui {
             x,
             y,
             sz,
-            if id == 0 { 53 } else { 89 },
+            Some(if id == 0 { 53 } else { 89 }),
             portrait_tint(ailments),
         );
     }
-    fn crop_face(&mut self, id: u16, x: i32, y: i32, sz: i32, percent: u32, tint: u32) {
-        if !matches!(self.art.portraits.get(&id), Some(Some(_))) {
+    pub(super) fn combat_face(&mut self, id: u16, ailments: u16, x: i32, y: i32, sz: i32) {
+        self.crop_face(id, x, y, sz, None, portrait_tint(ailments))
+    }
+    fn crop_face(&mut self, id: u16, x: i32, y: i32, sz: i32, percent: Option<u32>, tint: u32) {
+        let Some(Some((pic, bounds))) = self.art.portraits.get(&id) else {
             return;
-        }
-        self.cached(Layer::Portrait(id, percent, tint), [x, y, sz, sz], |ui| {
-            let Some(Some(pic)) = ui.art.portraits.get(&id) else {
+        };
+        let (rect, key) =
+            if let Some(&[l, t]) = self.art.faces.get(&id).filter(|_| percent.is_none()) {
+                // Square inside the guest's 91x145 portrait, scaled with the
+                // source sheet so that a replacement can use a higher resolution.
+                let w = pic.width();
+                let h = pic.height();
+                let x = (u32::from(l) + 5) * w / 256;
+                let y = (u32::from(t) + 8) * h / 256;
+                let size = (w.min(h) * 81 / 256).max(1);
+                (
+                    IntRect::from_xywh(x.min(w - size) as i32, y.min(h - size) as i32, size, size),
+                    0x10000 + u32::from(l) * 256 + u32::from(t),
+                )
+            } else {
+                let percent = percent.unwrap_or(if id == 0 { 53 } else { 89 });
+                let size = (bounds.width().min(bounds.height()) * percent / 100).max(1);
+                (
+                    IntRect::from_xywh(
+                        bounds.left() + ((bounds.width() - size) / 2) as i32,
+                        bounds.top(),
+                        size,
+                        size,
+                    ),
+                    percent,
+                )
+            };
+        let Some(crop_rect) = rect else {
+            return;
+        };
+        let layer = Layer::Portrait(id, key, tint);
+        self.cached(layer, [x, y, sz, sz], |ui| {
+            let Some(Some((pic, _))) = ui.art.portraits.get(&id) else {
                 return;
             };
-            let size = (pic.width().min(pic.height()) * percent / 100).max(1);
-            let Some(mut crop) = pic.as_ref().clone_rect(
-                IntRect::from_xywh(((pic.width() - size) / 2) as i32, 0, size, size).unwrap(),
-            ) else {
+            let Some(mut crop) = pic.as_ref().clone_rect(crop_rect) else {
                 return;
             };
             Self::tint(&mut crop, tint);
             let dest = [x, y, sz, sz];
             let clip = ui.damage.clip(&ui.canvas);
-            if !ui.cache.scaled.paint(
-                &mut ui.canvas,
-                &crop,
-                Some(Layer::Portrait(id, percent, tint)),
-                dest,
-                1.,
-                clip,
-            ) {
+            if !ui
+                .cache
+                .scaled
+                .paint(&mut ui.canvas, &crop, Some(layer), dest, 1., clip)
+            {
                 Self::blit(&mut ui.canvas, crop.as_ref(), dest, 1.);
             }
         });

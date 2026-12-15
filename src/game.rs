@@ -76,6 +76,7 @@ pub struct View {
     pub partner_level: bool,
     pub partner_line: bool,
     pub horizontal_party: bool,
+    pub battle_party: Option<(u8, bool)>,
     pub full_assist: bool,
     pub group_targets: u32,
     pub stock: Option<(u8, u8)>,
@@ -356,6 +357,8 @@ impl Game {
                 next.row = b.row;
                 next.skill_start = b.skill_start;
                 next.partner_line = b.partner_line;
+                next.battle_party =
+                    Some((b.party.iter().flatten().count() as u8, b.partner.is_some()));
                 next.horizontal_party = matches!(b.mode, 19 | 28 | 29) && b.enemy_targets != 0;
                 next.full_assist = b.mode == 32 && b.assist == 8;
                 next.count = b.rows.len() as u8;

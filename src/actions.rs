@@ -364,6 +364,31 @@ pub fn camp_keys(v: View) -> impl Iterator<Item = (i32, i32, i32, Pad, &'static 
     })
 }
 pub const KEY_WIDTH: i32 = 150;
+pub const CARD_HEIGHT: i32 = 86;
+pub const PARTNER_HEIGHT: i32 = 58;
+pub const PARTY_TOP: i32 = 26;
+pub fn command_keys_y(v: View) -> i32 {
+    let (members, partner) = v.battle_party.unwrap_or((4, true));
+    PARTY_TOP
+        + i32::from(members) * (CARD_HEIGHT + 4)
+        + if partner { PARTNER_HEIGHT } else { 0 }
+        + 17
+}
+pub fn command_menu(v: View) -> bool {
+    v.page == Page::Battle
+        && v.mode == 1
+        && v.choice.is_none()
+        && !v.partner_line
+        && v.count != 0
+        && !assist_strip(v)
+}
+pub fn key_width(v: View) -> i32 {
+    if command_menu(v) {
+        124
+    } else {
+        KEY_WIDTH
+    }
+}
 pub fn enabled(v: View, key: Pad) -> bool {
     COMMANDS
         .iter()
@@ -468,9 +493,11 @@ pub fn actions(v: View) -> impl Iterator<Item = (i32, i32, Pad, &'static str)> {
         // Ally effects keep the vertical portraits on the left.
         653
     } else if v.count == 0 {
-        // The partner occupies the fifth slot through y=512 even before
+        // Leave space for the partner and hit feedback before
         // the first command. Keep the lower strip clear for battle text.
         524
+    } else if command_menu(v) {
+        command_keys_y(v)
     } else {
         559
     };
@@ -484,7 +511,8 @@ pub fn actions(v: View) -> impl Iterator<Item = (i32, i32, Pad, &'static str)> {
             } else {
                 label
             };
-            let inline = skills
+            let inline = command_menu(v)
+                || skills
                 || placing
                 || talking
                 || v.page == Page::Battle && (v.mode == 19 || v.count == 0 || v.partner_line)
@@ -492,7 +520,7 @@ pub fn actions(v: View) -> impl Iterator<Item = (i32, i32, Pad, &'static str)> {
             (v.shortcuts & (1 << i) != 0 && inline).then_some((key, label))
         })
         .enumerate()
-        .map(move |(i, (k, label))| (base + i as i32 * KEY_WIDTH, y, k, label))
+        .map(move |(i, (k, label))| (base + i as i32 * key_width(v), y, k, label))
 }
 
 #[cfg(test)]

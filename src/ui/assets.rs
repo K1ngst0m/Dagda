@@ -95,7 +95,8 @@ pub(super) struct Art {
     pub font: Option<BitmapFont>,
     pub difficulty: [String; 5],
     pub sheets: HashMap<&'static str, Pixmap>,
-    pub portraits: HashMap<u16, Option<Pixmap>>,
+    pub portraits: HashMap<u16, Option<(Pixmap, tiny_skia::IntRect)>>,
+    pub faces: HashMap<u16, [u8; 2]>,
     pub places: HashMap<u16, Option<Pixmap>>,
 }
 impl Art {
@@ -163,6 +164,7 @@ impl Art {
             difficulty,
             sheets,
             portraits: HashMap::new(),
+            faces: HashMap::new(),
             places: HashMap::new(),
         }
     }
@@ -213,12 +215,10 @@ impl Art {
                     right = right.max(a + 1);
                     bottom = bottom.max(b + 1);
                 }
-                img.clone_rect(tiny_skia::IntRect::from_ltrb(
-                    x as i32,
-                    y as i32,
-                    right as i32,
-                    bottom as i32,
-                )?)
+                Some((
+                    img,
+                    tiny_skia::IntRect::from_ltrb(x as i32, y as i32, right as i32, bottom as i32)?,
+                ))
             });
         self.portraits.insert(id, pic);
     }
