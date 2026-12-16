@@ -57,6 +57,16 @@ const COMMANDS: [(usize, u32, Pad, &str); 16] = [
     (4, 0x2c0002, Pad::B, crate::i18n::CANCEL),
     (4, 0x460002, Pad::B, crate::i18n::EXIT),
 ];
+/// These bindings still drive the guest. Never paint their keycaps, even
+/// on a remapped device or when recalling optional shortcuts. Compare the
+/// action tokens before translation, not the button or its displayed text.
+pub fn implicit_hint(label: &str) -> bool {
+    matches!(
+        label,
+        crate::i18n::HIDE_TEXT | crate::i18n::OK | crate::i18n::BACK
+    )
+}
+
 pub const CONFIRM: u16 = 1 << 9;
 pub const NEXT: u16 = 1 << 13;
 
@@ -276,6 +286,11 @@ fn three_shop_controllers_and_their_receipt_use_distinct_commands() {
 
 pub fn camp_keys(v: View) -> impl Iterator<Item = (i32, i32, i32, Pad, &'static str)> {
     let camp = v.page == Page::Camp && !matches!(v.mode, 8 | 10 | 11);
+    let camp_y = if crate::controls::camp_sidebar(v) {
+        crate::controls::PARTY_COMMAND_TOP + 114
+    } else {
+        602
+    };
     let results = v.page == Page::List && matches!(v.mode, 108 | crate::fusion::COMPACT);
     let combine = v.page == Page::List && matches!(v.mode, 109 | crate::fusion::RECIPE);
     let cast = v.page == Page::List && v.mode == 2;
@@ -312,7 +327,7 @@ pub fn camp_keys(v: View) -> impl Iterator<Item = (i32, i32, i32, Pad, &'static 
         (
             camp && enabled(v, Pad::Y),
             860,
-            602,
+            camp_y,
             183,
             Pad::Y,
             crate::i18n::ZOOM,
@@ -320,17 +335,17 @@ pub fn camp_keys(v: View) -> impl Iterator<Item = (i32, i32, i32, Pad, &'static 
         (
             camp && enabled(v, Pad::X),
             1047,
-            602,
+            camp_y,
             187,
             Pad::X,
             crate::i18n::SORT,
         ),
-        (cast, 675, 19, 128, Pad::L, crate::i18n::USER),
-        (cast, 805, 19, 128, Pad::R, crate::i18n::USER),
+        (cast, 35, 282, 128, Pad::L, crate::i18n::USER),
+        (cast, 170, 282, 128, Pad::R, crate::i18n::USER),
         (
             cast && enabled(v, Pad::X),
-            935,
-            19,
+            305,
+            282,
             128,
             Pad::X,
             crate::i18n::SORT,
@@ -350,9 +365,10 @@ pub fn camp_keys(v: View) -> impl Iterator<Item = (i32, i32, i32, Pad, &'static 
         ),
         (
             v.page == Page::List
+                && v.ready
                 && matches!(v.mode, crate::fusion::INHERIT | crate::fusion::PARENTS),
-            1058,
-            518,
+            40,
+            282,
             192,
             Pad::X,
             crate::i18n::RECOMMENDATIONS,
@@ -447,6 +463,8 @@ pub fn actions(v: View) -> impl Iterator<Item = (i32, i32, Pad, &'static str)> {
     let base = if v.target_strip {
         // Leave the enemy nameplate and line clear below the battlefield.
         448
+    } else if v.short_skills() {
+        25
     } else if upper || skills {
         1258 - KEY_WIDTH
             * indices
@@ -472,10 +490,10 @@ pub fn actions(v: View) -> impl Iterator<Item = (i32, i32, Pad, &'static str)> {
         } else {
             652
         }
+    } else if v.short_skills() {
+        command_keys_y(v)
     } else if v.skill_grid() {
-        516
-    } else if skills {
-        590
+        516 - v.battle_lift()
     } else if upper {
         speech_y(v)
     } else if units && v.swap_sheet {

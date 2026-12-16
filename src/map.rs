@@ -246,13 +246,6 @@ impl FieldKeys {
     }
     // The chart never follows a projected interaction sign across the screen.
     pub const CHART: (i32, i32) = (994, 123);
-    fn controls_origin(self) -> (i32, i32) {
-        match self {
-            Self::Confirm => (34, 62),
-            Self::Crawl => (994, 465),
-            _ => Self::CHART,
-        }
-    }
     pub fn slots(self) -> impl Iterator<Item = (i32, i32, Pad, &'static str)> {
         let keys: &[(Pad, &str)] = match self {
             Self::Walking => &[
@@ -260,34 +253,20 @@ impl FieldKeys {
                 (Pad::Y, crate::i18n::CAMP),
                 (Pad::X, crate::i18n::ATTACK),
                 (Pad::B, crate::i18n::CAMERA),
-                (Pad::A, crate::i18n::OK),
             ],
-            Self::Story => &[
-                (Pad::ZL, crate::i18n::MAP),
-                (Pad::B, crate::i18n::CAMERA),
-                (Pad::A, crate::i18n::OK),
-            ],
+            Self::Story => &[(Pad::ZL, crate::i18n::MAP), (Pad::B, crate::i18n::CAMERA)],
             Self::World => &[
                 (Pad::ZL, crate::i18n::MAP),
                 (Pad::Y, crate::i18n::CAMP),
                 (Pad::B, crate::i18n::CAMERA),
-                (Pad::A, crate::i18n::OK),
             ],
-            Self::Confirm | Self::Crawl => {
-                &[(Pad::B, crate::i18n::BACK), (Pad::A, crate::i18n::OK)]
-            }
+            Self::Confirm | Self::Crawl | Self::Off => &[],
             Self::Trap { .. } => &[(Pad::X, crate::i18n::TAP_RAPIDLY)],
-            Self::Off => &[],
         };
-        let (l, t) = self.controls_origin();
+        let (l, t) = Self::CHART;
         keys.iter().enumerate().map(move |(i, &(key, label))| {
-            let (x, y) = if self == Self::Story && i == 0 {
-                (l + 63, t + 192)
-            } else if i < 2 && self != Self::Story {
-                (l + i as i32 * 126, t + 192)
-            } else {
-                (l + 252 - 126 * (keys.len() - i) as i32, t + 229)
-            };
+            let x = l + 126 * (i as i32 % 2);
+            let y = t + 192 + 37 * (i as i32 / 2);
             (x, y, key, label)
         })
     }
@@ -830,21 +809,23 @@ mod tests {
         let prompts = FieldKeys::decode(0, 0, 0x20002, 0x10001);
         assert_eq!(walk.hit(1050., 330.), Some(Pad::ZL));
         assert_eq!(walk.hit(1170., 330.), Some(Pad::Y));
-        assert_eq!(walk.hit(905., 370.), Some(Pad::X));
+        assert_eq!(walk.hit(905., 370.), None);
+        assert_eq!(walk.hit(1050., 370.), Some(Pad::X));
+        assert_eq!(walk.hit(1170., 370.), Some(Pad::B));
         assert_eq!(FieldKeys::World.hit(905., 370.), None);
-        assert_eq!(prompts.hit(74., 263.), Some(Pad::B));
-        assert_eq!(prompts.hit(201., 263.), Some(Pad::A));
+        assert_eq!(prompts.hit(74., 263.), None);
+        assert_eq!(prompts.hit(201., 263.), None);
         assert_eq!(prompts.hit(1100., 250.), None);
         assert_eq!(prompts.hit(1170., 370.), None);
     }
     #[test]
-    fn crawl_prompt_moves_both_buttons_clear_of_the_actor_and_entry_arrow() {
+    fn crawl_does_not_leave_invisible_confirm_or_back_buttons() {
         let keys = FieldKeys::Crawl;
         assert!(!keys.exploration());
         assert_eq!(keys.hit(74., 263.), None);
         assert_eq!(keys.hit(201., 263.), None);
-        assert_eq!(keys.hit(1050., 674.), Some(Pad::B));
-        assert_eq!(keys.hit(1170., 674.), Some(Pad::A));
+        assert_eq!(keys.hit(1050., 674.), None);
+        assert_eq!(keys.hit(1170., 674.), None);
         assert_eq!(keys.hit(1170., 600.), None);
     }
     #[test]
@@ -863,10 +844,7 @@ mod tests {
         }
         assert!(FieldKeys::overlaps_chart(965., 250., 1040., 290.));
         assert!(!FieldKeys::overlaps_chart(879., 360., 931., 392.));
-        assert_eq!(
-            FieldKeys::Confirm.visible_hit(201., 263., true),
-            Some(Pad::A)
-        );
+        assert_eq!(FieldKeys::Confirm.visible_hit(201., 263., true), None);
     }
 
     #[test]
@@ -875,10 +853,11 @@ mod tests {
         assert!(keys.exploration());
         assert_eq!(keys.hit(1100., 230.), Some(Pad::ZL));
         assert_eq!(keys.hit(1110., 333.), Some(Pad::ZL));
-        assert_eq!(keys.hit(1050., 370.), Some(Pad::B));
-        assert_eq!(keys.hit(1170., 370.), Some(Pad::A));
+        assert_eq!(keys.hit(1170., 333.), Some(Pad::B));
+        assert_eq!(keys.hit(1050., 370.), None);
+        assert_eq!(keys.hit(1170., 370.), None);
         assert_eq!(keys.hit(905., 370.), None);
-        assert_eq!(keys.hit(1230., 333.), None);
+        assert_eq!(keys.hit(1230., 333.), Some(Pad::B));
     }
 
     #[test]

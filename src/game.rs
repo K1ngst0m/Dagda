@@ -70,6 +70,8 @@ pub struct View {
     pub count: u8,
     pub skill_start: u8,
     pub battle_info: bool,
+    pub battle_settle: u8,
+    pub opening_skills: bool,
     pub target_strip: bool,
     pub confirming: bool,
     pub choice: Option<u8>,
@@ -115,23 +117,32 @@ impl View {
     }
     pub fn battle_bar(self) -> bool {
         self.page == Page::Battle
-            && matches!(self.mode, 1 | 23)
+            && (matches!(self.mode, 1 | 23) || self.opening_skills || self.short_skills())
             && self.choice.is_none()
             && !crate::actions::speaking(self)
+    }
+    pub fn compendium(self) -> bool {
+        self.page == Page::List
+            && matches!(
+                self.mode,
+                crate::fusion::BOOK | crate::fusion::REGISTER | crate::fusion::PREVIOUS
+            )
     }
     pub fn skill_grid(self) -> bool {
         self.page == Page::Battle
             && self.mode == 8
-            && self.count > 3
+            && self.count != 0
             && self.choice.is_none()
-            && !self.partner_line
             && !crate::actions::speaking(self)
+    }
+    pub fn short_skills(self) -> bool {
+        self.skill_grid() && self.count <= 3
     }
     pub fn battle_lift(self) -> i32 {
         if self.battle_info {
             78
         } else {
-            0
+            i32::from(self.battle_settle)
         }
     }
 
@@ -387,6 +398,15 @@ impl Game {
                     crate::battle::Battle::read(mem, self.command_ptr, self.battle.as_ref());
                 if let (Some(prev), Some(b)) = (&self.battle, &mut battle) {
                     b.follow_attack(prev);
+                    // Preserve the outgoing tiles for drawing only. The guest
+                    // has already retired their cursor and click targets.
+                    if b.mode == 9
+                        && prev.actor == b.actor
+                        && (prev.mode == 1 || old.opening_skills)
+                    {
+                        b.commands = prev.commands;
+                        b.command_row = prev.command_row;
+                    }
                 }
                 changed |= self.battle != battle;
                 if self.battle.as_ref().map(|b| (b.actor, b.offset))
@@ -557,7 +577,10 @@ impl Game {
         }
         next.swap_sheet = match next.page {
             Page::List => {
-                camp_party
+                matches!(
+                    next.mode,
+                    2 | crate::fusion::INHERIT | crate::fusion::PARENTS
+                ) || camp_party
                     && matches!(
                         next.mode,
                         crate::status::HERO
@@ -567,12 +590,22 @@ impl Game {
                             | crate::database::PROFILE
                     )
             }
-            Page::Units => matches!(next.mode, 4 | 26),
+            Page::Units => matches!(next.mode, 2 | 4 | 26),
             Page::Battle => next.mode == 26,
             Page::Hidden => old.swap_sheet || camp_party,
             _ => false,
         };
         crate::projection::swap_sheet(next.swap_sheet);
+        crate::projection::caster_sheet(next.page == Page::List && next.mode == 2);
+        let partners = if crate::controls::camp_sidebar(next) {
+            mem.plain_read32(0x57f260)
+                .and_then(|p| mem.plain_read32(p.checked_add(0x324)?))
+                .filter(|n| (1..=12).contains(n))
+                .unwrap_or(5)
+        } else {
+            0
+        };
+        crate::projection::camp_view(partners);
         // L/R temporarily routes input to Status without closing the unit grid.
         if next.page == Page::Units
             && mem
@@ -601,6 +634,10 @@ impl Game {
         // adjacent detail tabs. Keep the portrait still during this gap.
         if next.swap_sheet && next.page != Page::Hidden {
             crate::projection::party_detail(next.page == Page::List);
+            crate::projection::inheritance(
+                next.page == Page::List
+                    && matches!(next.mode, crate::fusion::INHERIT | crate::fusion::PARENTS),
+            );
         }
         let source = if next.page == Page::Units && matches!(next.mode, 2 | 4 | 26) {
             crate::menu::source_slot(mem, next.mode).filter(|&i| {
@@ -702,9 +739,20 @@ impl Game {
                     next.ready = true;
                 }
             }
-            let help = crate::menu::help(mem);
-            changed |= self.help != help;
-            self.help = help;
+            // Mode 9 separates the command strip from the first live skill row.
+            // Keep the strip only if this actor already had a command strip. New
+            // turns also pass through mode 9, with no previous menu to preserve.
+            next.opening_skills = next.page == Page::Battle
+                && next.mode == 9
+                && self.battle.as_ref().is_some_and(|b| !b.commands.is_empty())
+                && next.epoch == old.epoch
+                && (old.opening_skills || old.mode == 1 && old.battle_bar())
+                && crate::actions::transitioning(next);
+            if !next.opening_skills {
+                let help = crate::menu::help(mem);
+                changed |= self.help != help;
+                self.help = help;
+            }
         }
         if crate::actions::party_confirm(
             next,
@@ -946,7 +994,19 @@ impl Game {
         if crate::projection::take_battle_info() && next.page == Page::Battle {
             self.battle_info_until = frame + 4;
         }
-        next.battle_info = next.battle_bar() && self.battle_info_until >= frame;
+        // The partner timer also runs in encounters without a visible
+        // banner. Lift only for a real draw. Ease both sides back together
+        // once the last queued banner has left the screen.
+        if next.battle_bar() || next.skill_grid() {
+            next.battle_info = self.battle_info_until >= frame;
+            if !next.battle_info && self.battle_info_until > 0 {
+                let elapsed = frame - self.battle_info_until;
+                if elapsed < 10 {
+                    let t = elapsed as f32 / 10.;
+                    next.battle_settle = (78. * (1. - t * t * (3. - 2. * t))).round() as u8;
+                }
+            }
+        }
         next.target_strip = next.page == Page::Battle
             && next.mode == 19
             && next.choice.is_none()
@@ -1009,13 +1069,10 @@ impl Game {
             || next.mido_line
             || (next.page == Page::List
                 && matches!(next.mode, crate::fusion::COMPACT | crate::fusion::SEARCH));
-        crate::projection::compendium(
-            next.page == Page::List
-                && matches!(
-                    next.mode,
-                    crate::fusion::BOOK | crate::fusion::REGISTER | crate::fusion::PREVIOUS
-                ),
+        crate::projection::partners(
+            next.page == Page::List && next.mode == crate::camp::PARTNER && next.choice.is_none(),
         );
+        crate::projection::compendium(next);
         self.mido_offset = if search {
             (self.mido_offset + 1).min(14)
         } else {

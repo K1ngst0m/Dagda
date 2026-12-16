@@ -350,7 +350,7 @@ impl Ui {
         };
         let big = map.open;
         // Relic totals and the crawl camera take over the chart area.
-        // Keep only the modal controls in their own safe positions.
+        // Neither modal needs the map or a separate control strip.
         if !big
             && !game.view.field_prompt
             && map.scanning.is_none()
@@ -359,11 +359,11 @@ impl Ui {
                 crate::map::FieldKeys::Confirm | crate::map::FieldKeys::Crawl
             )
         {
-            self.field_keys(map.keys, 0);
+            self.active = false;
             return;
         }
         let show_keys = !game.view.field_prompt
-            && (!self.gamepad() || !map.keys.exploration())
+            && (!map.keys.exploration() || self.motion.inspecting())
             && map.keys != crate::map::FieldKeys::Off;
         let view = if big {
             let (cx, cy) = self.camera.position();

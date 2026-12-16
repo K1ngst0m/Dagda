@@ -1,4 +1,5 @@
 use super::*;
+use crate::actions::implicit_hint;
 use crate::preferences::{Menu, ACTIONS};
 use sdl3::keyboard::Scancode as Key;
 use zakuro_core::services::hid::PadState as Pad;
@@ -29,31 +30,18 @@ impl Ui {
     }
 
     pub(super) fn action_footer(&mut self, game: &Game) {
-        if game.view.page == Page::Units && game.view.swap_sheet {
-            return;
+        if !(game.view.page == Page::Units && game.view.swap_sheet) {
+            self.footer();
         }
-        self.footer(
-            crate::actions::enabled(game.view, Pad::B),
-            crate::actions::enabled(game.view, Pad::A),
-        );
     }
     // Keep the active command visible while inspecting optional controls.
     pub(super) fn command_legend(&mut self, v: crate::game::View) -> bool {
-        if (self.gamepad() && !self.motion.inspecting())
-            || !v.ready
-            || !crate::actions::command_menu(v)
-        {
+        if !self.motion.inspecting() || !v.ready || !crate::actions::command_menu(v) {
             return false;
         }
         let pad = self.gamepad();
-        let actions = || {
-            crate::actions::actions(v).filter(|(_, _, _, label)| {
-                !pad || matches!(
-                    *label,
-                    crate::i18n::AUTO | crate::i18n::ANALYZE_LABEL | crate::i18n::EFFECTS
-                )
-            })
-        };
+        let actions =
+            || crate::actions::actions(v).filter(|&(_, _, _, label)| !implicit_hint(label));
         let n = actions().count() as i32;
         if n == 0 {
             return false;
@@ -65,28 +53,31 @@ impl Ui {
         };
         let y = crate::actions::command_keys_y(v);
         for (i, (_, _, key, label)) in actions().enumerate() {
-            let x = 25 + i as i32 * step;
-            let key = self.binding(key);
-            let width = (self.pixels(&key, 19.) + 12).clamp(28, 53);
-            self.keycap(x, y + 7, width, 28, &key, 0xe4faff);
-            self.label(
-                x + width + 6,
-                y + 28,
-                20.,
-                LIGHT,
-                true,
-                label,
-                step - width - 12,
-            );
+            self.battle_key(25 + i as i32 * step, y, step, key, label);
         }
         true
+    }
+    fn battle_key(&mut self, x: i32, y: i32, step: i32, key: Pad, label: &str) {
+        let key = self.binding(key);
+        let width = (self.pixels(&key, 19.) + 12).clamp(28, 53);
+        self.keycap(x, y + 7, width, 28, &key, 0xe4faff);
+        self.label(
+            x + width + 6,
+            y + 28,
+            20.,
+            LIGHT,
+            true,
+            label,
+            step - width - 12,
+        );
     }
     pub(super) fn action_bar(&mut self, game: &Game) {
         if crate::actions::command_menu(game.view) {
             // These are drawn together after the party. The controller
             // legend is informational and has no separate pointer targets.
-            if self.gamepad() || !game.view.ready {
-                for (x, y, _, _) in crate::actions::actions(game.view) {
+            let hidden = self.gamepad() || !self.motion.inspecting() || !game.view.ready;
+            for (x, y, _, label) in crate::actions::actions(game.view) {
+                if hidden || implicit_hint(label) {
                     self.hints
                         .hidden
                         .push([x, y, crate::actions::key_width(game.view), 47]);
@@ -96,9 +87,19 @@ impl Ui {
         }
         for (x, y, key, label) in crate::actions::actions(game.view) {
             let v = game.view;
-            // Reading the party during aim must never summon the shortcut
-            // bar. Only a deliberate hold on its owning menu reveals it.
+            // Reading the party with the stick must not summon a toolbar.
+            // Mouse/keyboard users can inspect and click optional commands
+            // while holding F3 or the middle mouse button.
             let swap = v.page == Page::Units && v.swap_sheet;
+            if implicit_hint(label)
+                || (v.choice.is_some() && label == crate::i18n::CANCEL)
+                || (swap && !self.motion.inspecting())
+            {
+                self.hints
+                    .hidden
+                    .push([x, y, crate::actions::KEY_WIDTH, 47]);
+                continue;
+            }
             let battle = v.page == Page::Battle
                 && (crate::actions::transitioning(v)
                     || matches!(
@@ -109,24 +110,18 @@ impl Ui {
                         && v.choice.is_none()
                         && label != crate::i18n::STOP_AUTO
                         && matches!(v.mode, 1 | 2 | 8 | 19)));
-            if (self.gamepad() && battle)
-                || (swap
-                    && (!self.motion.inspecting()
-                        || matches!(label, crate::i18n::BACK | crate::i18n::OK)))
-            {
-                self.hints
-                    .hidden
-                    .push([x, y, crate::actions::KEY_WIDTH, 47]);
-                continue;
-            }
-            if self.compact_actions()
-                && (label == crate::i18n::BACK || label == crate::i18n::OK)
-                && crate::actions::enabled(game.view, Pad::A)
-                && crate::actions::enabled(game.view, Pad::B)
-            {
-                self.hints
-                    .hidden
-                    .push([x, y, crate::actions::KEY_WIDTH, 47]);
+            if battle {
+                if !self.gamepad()
+                    && self.motion.inspecting()
+                    && v.ready
+                    && !crate::actions::transitioning(v)
+                {
+                    self.battle_key(x, y, crate::actions::KEY_WIDTH, key, label);
+                } else {
+                    self.hints
+                        .hidden
+                        .push([x, y, crate::actions::KEY_WIDTH, 47]);
+                }
                 continue;
             }
             let w = crate::actions::KEY_WIDTH;
@@ -135,6 +130,10 @@ impl Ui {
     }
     pub(super) fn skill_keys(&mut self, view: crate::game::View) {
         for (left, top, key, label) in crate::controls::replacement_keys(view) {
+            if implicit_hint(label) || (view.choice.is_some() && label == crate::i18n::CANCEL) {
+                self.hints.hidden.push([left, top, 167, 48]);
+                continue;
+            }
             self.hint(
                 left,
                 top + 30,
@@ -171,16 +170,13 @@ impl Ui {
         }
     }
     pub(super) fn hint(&mut self, x: i32, y: i32, w: i32, k: Pad, s: &str, active: bool) {
-        let a = match self.hints.alpha {
-            // Keep the action required to advance a message, commit or
-            // cancel a transaction, or stop an automatic action.
-            Some(_)
-                if k == Pad::A && s != crate::i18n::OK || k == Pad::B && s != crate::i18n::BACK =>
-            {
-                255
-            }
-            Some(a) => a,
-            None => 255,
+        let a = if implicit_hint(s) {
+            0
+        } else if k == Pad::A || k == Pad::B {
+            // Transactions and stop-auto remain available during a fade.
+            255
+        } else {
+            self.hints.alpha.unwrap_or(255)
         };
         if a == 0 {
             self.hints.hidden.push([x - 5, y - 34, w + 10, 53]);
@@ -221,7 +217,7 @@ impl Ui {
         }
     }
     pub(super) fn key_hint(&mut self, x: i32, y: i32, w: i32, key: &str, s: &str, active: bool) {
-        if w < 36 {
+        if w < 36 || implicit_hint(s) {
             return;
         }
         if self.gamepad() && w >= 68 {
@@ -335,36 +331,17 @@ impl Ui {
 
         // Ordinary dialogue, results and single Next messages use the
         // guest's own advance cue. Keep paired prompts and special actions.
-        if self.compact_actions() && matches!(mode, 8 | 12 | 14 | 15) {
+        if matches!(mode, 8 | 12 | 14 | 15) {
             self.hints
                 .hidden
                 .push([origin, y, actions(mode).count() as i32 * width, 49]);
             return;
         }
-        // Reserve Auto's slot while the guest briefly disables it. Keep
-        // its inactive key out of the row count used by pointer input.
-        let inactive_auto = view.mido_line && mode == 14;
-        let left = if inactive_auto {
-            origin - width
-        } else {
-            origin
-        };
-        if !self.gamepad() {
-            self.panel(
-                left - 9,
-                y,
-                origin - left + actions(mode).count() as i32 * width + 16,
-                49,
-            );
-        }
-        if inactive_auto {
-            let (key, name) = COMMANDS[0];
-            self.hint(left + 5, y + 31, width - 11, key, name, false);
-        }
         for (i, (key, name)) in actions(mode).enumerate() {
             let x = origin + i as i32 * width;
-            if x != left && !self.gamepad() {
-                self.rect(x, y + 10, 1, 26, RULE);
+            if implicit_hint(name) || name == crate::i18n::CANCEL {
+                self.hints.hidden.push([x, y, width, 49]);
+                continue;
             }
             if hover == Some(i as u8) {
                 self.shade(x + 3, y + 5, width - 6, 37, 0x216890, 145);
@@ -398,6 +375,105 @@ fn key_name(k: Key) -> &'static str {
 }
 
 #[test]
+fn implicit_actions_are_independent_of_their_bindings() {
+    use crate::i18n::*;
+    for label in [HIDE_TEXT, BACK, OK] {
+        assert!(implicit_hint(label));
+    }
+    for label in [STOP_AUTO, AUTO, EFFECTS, ANALYZE_LABEL, BUY, CAMERA] {
+        assert!(!implicit_hint(label));
+    }
+}
+
+#[test]
+fn replies_and_attack_cutins_stay_clear_until_inspection() -> crate::Result<()> {
+    let Some(path) = crate::developer_env("TEST_GAME") else {
+        return Ok(());
+    };
+    let data = tempfile::tempdir()?;
+    let title = zakuro_fs::Title::load(std::path::Path::new(&path))?;
+    let mut ui = Ui::new(
+        data.path(),
+        &title,
+        &Default::default(),
+        false,
+        &Default::default(),
+        "ja",
+    )?;
+    let mut menu = Menu::new(Default::default(), data.path().into());
+    menu.buttons.swap(0, 1);
+    let mut game = Game::default();
+    let v = crate::game::View {
+        page: Page::Battle,
+        mode: 29,
+        shortcuts: 0xa00,
+        ready: true,
+        ..Default::default()
+    };
+    for pad in [true, false] {
+        menu.pad_prompts = pad;
+        ui.input_source(&menu);
+        for held in [false, true] {
+            ui.motion.request_hints(held);
+            ui.canvas.data_mut().fill(0);
+            ui.hints.hidden.clear();
+            game.view = v;
+            ui.action_bar(&game);
+            for (x, y, _, _) in crate::actions::actions(v) {
+                assert!(!ui.pointer_allowed(((x + 1) as f32, (y + 1) as f32)));
+            }
+            assert!(matches!(
+                ui.intent_at(v, (640., 590.)),
+                Some(Intent::Confirm)
+            ));
+            let mut reply = v;
+            reply.choice = Some(0);
+            reply.count = 2;
+            assert!(ui.intent_at(reply, (640., 590.)).is_none());
+            ui.skill_keys(crate::game::View {
+                shortcuts: 0x4a00,
+                ..reply
+            });
+            ui.dialogue(
+                crate::game::View {
+                    page: Page::Dialogue,
+                    mode: 15,
+                    ..v
+                },
+                Some(1),
+            );
+            ui.footer();
+            assert!(ui.canvas.data().iter().all(|&a| a == 0));
+        }
+    }
+    // A selected enemy remains in memory across both phases. Exercise
+    // the real repaint cache, including recall and release on the same view.
+    for mode in [28, 29, 16, 17, 9] {
+        game.view = crate::game::View {
+            mode,
+            shortcuts: 0x227,
+            horizontal_party: matches!(mode, 28 | 29),
+            revision: u64::from(mode),
+            ..v
+        };
+        game.battle = Some(crate::battle::Battle {
+            mode,
+            enemy_targets: if game.view.horizontal_party { 3 } else { 0 },
+            party: [Some(Default::default()), None, None, None],
+            ..Default::default()
+        });
+        for held in [false, true, false] {
+            ui.motion.request_hints(held);
+            ui.compose(&game, None, None);
+            let row = ui.canvas.width() as usize * 4;
+            assert!(ui.canvas.data()[..row * 580].iter().all(|&a| a == 0));
+            assert_eq!(ui.canvas.data()[row * 580..].iter().any(|&a| a != 0), held);
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn compact_hints_do_not_leave_buttons_under_the_first_touch() -> crate::Result<()> {
     let Some(path) = crate::developer_env("TEST_GAME") else {
         return Ok(());
@@ -415,7 +491,7 @@ fn compact_hints_do_not_leave_buttons_under_the_first_touch() -> crate::Result<(
     let mut menu = Menu::new(Default::default(), data.path().into());
     menu.pad_prompts = true;
     ui.input_source(&menu);
-    ui.footer(true, true);
+    ui.footer();
     assert!(!ui.pointer_allowed((890., 672.)));
     assert!(!ui.pointer_allowed((1150., 672.)));
     assert!(ui.pointer_allowed((840., 672.)));
@@ -480,6 +556,33 @@ fn compact_hints_do_not_leave_buttons_under_the_first_touch() -> crate::Result<(
         let y = 360. + (339. + 48. * f32::from(i) + 42. - 360.) * (16. / 15.);
         assert!(matches!(ui.intent_at(stats,(120.,y)),Some(Intent::Row(r)) if r==i));
     }
+    for (page, mode) in [
+        (Page::List, 2),
+        (Page::List, crate::fusion::COMPACT),
+        (Page::List, crate::fusion::INHERIT),
+        (Page::Camp, 1),
+        (Page::Camp, 4),
+    ] {
+        let v = crate::game::View {
+            page,
+            mode,
+            count: 8,
+            ready: true,
+            shortcuts: 0x3a0,
+            ..Default::default()
+        };
+        for held in [false, true, false] {
+            ui.motion.request_hints(held);
+            ui.hints.hidden.clear();
+            ui.camp_keys(v);
+            for (x, y, _, _, label) in crate::actions::camp_keys(v) {
+                assert_eq!(
+                    ui.pointer_allowed(((x + 20) as f32, (y + 17) as f32)),
+                    held && !implicit_hint(label)
+                );
+            }
+        }
+    }
     menu.buttons.swap(0, 1);
     menu.touch();
     ui.input_source(&menu);
@@ -513,7 +616,51 @@ fn compact_hints_do_not_leave_buttons_under_the_first_touch() -> crate::Result<(
     assert!(ui.pointer_allowed((75., 475.)));
     ui.motion.request_hints(false);
     ui.hints.hidden.clear();
-    ui.footer(true, true);
-    assert!(ui.pointer_allowed((1150., 672.)));
+    ui.footer();
+    assert!(!ui.pointer_allowed((1150., 672.)));
+    menu.pad_prompts = false;
+    ui.input_source(&menu);
+    for (mode, count) in [(1, 4), (8, 3), (8, 5), (19, 5)] {
+        game.view = crate::game::View {
+            page: Page::Battle,
+            mode,
+            count,
+            target_strip: mode == 19,
+            shortcuts: 0x227,
+            ready: true,
+            ..Default::default()
+        };
+        for held in [false, true, false] {
+            ui.motion.request_hints(held);
+            ui.hints.hidden.clear();
+            ui.action_bar(&game);
+            assert_eq!(ui.command_legend(game.view), held && mode == 1);
+            let mut buttons = 0;
+            for (x, y, _, label) in crate::actions::actions(game.view) {
+                buttons += 1;
+                let p = ((x + 15) as f32, (y + 19) as f32);
+                assert_eq!(ui.pointer_allowed(p), held && !implicit_hint(label));
+                assert!(ui.intent_at(game.view, p).is_some());
+            }
+            assert_eq!(buttons, 5);
+            if game.view.skill_grid() {
+                let (x, y, _, _) = crate::controls::skill_cell(game.view, 0);
+                let p = ((x + 12) as f32, (y + 12) as f32);
+                assert!(ui.pointer_allowed(p));
+                assert!(matches!(ui.intent_at(game.view, p), Some(Intent::Row(0))));
+            }
+        }
+    }
+    game.view = crate::game::View {
+        page: Page::Battle,
+        mode: 30,
+        shortcuts: 1 << 5,
+        ..Default::default()
+    };
+    ui.hints.hidden.clear();
+    ui.action_bar(&game);
+    let (x, y, _, label) = crate::actions::actions(game.view).next().unwrap();
+    assert_eq!(label, crate::i18n::STOP_AUTO);
+    assert!(ui.pointer_allowed((x as f32 + 10., y as f32 + 10.)));
     Ok(())
 }

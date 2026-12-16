@@ -429,6 +429,16 @@ impl Desktop {
         }
         self.toggle_map
     }
+    // Inspection is local to the HUD. Do not feed a synthetic stick movement
+    // into the guest, or steal a key that already has a player binding.
+    pub fn inspect_controls(&self) -> bool {
+        self.focus
+            && !self.neutral
+            && !self.menu.open
+            && (self.events.mouse_state().middle()
+                || (!self.menu.keys.contains(&Key::F3)
+                    && self.events.keyboard_state().is_scancode_pressed(Key::F3)))
+    }
     fn keyboard_buttons(&self, down: impl Fn(Key) -> bool) -> Pad {
         let mut buttons = Pad::empty();
         for (i, action) in held_actions() {
@@ -667,7 +677,7 @@ impl Desktop {
     pub fn poll(&mut self, request: Option<&Request>) -> Result<bool> {
         // A click can itself change the active input device. Hit-test the
         // HUD the player saw before that event, including camera drags.
-        self.compact_field = self.menu.pad_prompts;
+        self.compact_field = !self.inspect_controls();
         self.menu.poll_textures();
         if let Some(r) = request {
             if self.text.is_none() {

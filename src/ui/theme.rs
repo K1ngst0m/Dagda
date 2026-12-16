@@ -107,21 +107,49 @@ impl Ui {
     // Track the cursor on each game tick, including when the display drops
     // presentations or a sparse capture skips the roster before a detail tab.
     pub fn track_portrait(&mut self, game: &Game, title: &zakuro_fs::Title) {
-        if game.view.page != Page::Units || !game.view.swap_sheet {
+        if !game.view.swap_sheet && !game.view.compendium() {
             return;
         }
-        let Some(unit) = game
-            .roster
-            .get(usize::from(game.view.row))
-            .and_then(Option::as_ref)
-        else {
+        let id = match game.view.page {
+            Page::Units => game
+                .roster
+                .get(usize::from(game.view.row))
+                .and_then(Option::as_ref)
+                .map(|u| u.portrait),
+            Page::List if game.view.compendium() => game
+                .list
+                .as_ref()
+                .and_then(|list| list.entries.get(usize::from(list.row)))
+                .map(|e| e.id)
+                .filter(|&id| id != 0),
+            Page::List if game.view.mode == 2 => game
+                .list
+                .as_ref()
+                .and_then(|list| list.skills.get(usize::from(list.row)))
+                .and_then(|s| s.caster.as_ref())
+                .map(|c| c.portrait),
+            Page::List
+                if matches!(
+                    game.view.mode,
+                    crate::fusion::INHERIT | crate::fusion::PARENTS
+                ) =>
+            {
+                game.list.as_ref().and_then(|list| list.result_portrait)
+            }
+            _ => return,
+        };
+        let Some(id) = id else {
+            crate::projection::party_bust(None);
             return;
         };
-        self.art.portrait(title, unit.portrait);
+        self.art.portrait(title, id);
+        if game.view.compendium() {
+            crate::projection::book_split_bust(self.art.book_pose(id));
+        }
         let bounds = self
             .art
             .portraits
-            .get(&unit.portrait)
+            .get(&id)
             .and_then(Option::as_ref)
             .map(|(pic, rect)| {
                 let sx = 256. / pic.width() as f32;
@@ -308,7 +336,7 @@ impl Ui {
             0x318 => "asahi",
             0x319 => "navarre",
             0x31a => "nozomi",
-            0x31b => "gaston",
+            0x315 | 0x31b => "gaston",
             0x31c => "hallelujah",
             0x31d => "hallelujah2",
             0x31e => "toki",

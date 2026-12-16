@@ -225,7 +225,7 @@ catalog! {
     END => "End", "終了", "结束";
     ENTER => "Enter", "Enter", "回车";
     ENTER_CONFIRM => "Enter    Confirm", "Enter    決定", "回车    确定";
-    ENTER_SELECT_ESC_BACK_F1_RESUME => "Enter   Select        Esc   Back        F1   Resume", "Enter   決定        Esc   戻る        F1   再開", "回车   选择        Esc   返回        F1   继续";
+    ENTER_SELECT_F1_RESUME => "Enter   Select        F1   Resume", "Enter   決定        F1   再開", "回车   选择        F1   继续";
     ENTER_TOGGLE_PACKAGE_ESC_DISCARD => "Enter   Toggle package        Esc   Discard changes", "Enter   有効／無効        Esc   変更を破棄", "回车   启用或停用模组        Esc   放弃更改";
     ENTER_A_NAME => "Enter a name", "名前を入力", "输入姓名";
     ENTRY => "Entry", "登録", "登记";

@@ -87,7 +87,7 @@ impl Manager {
             Detail if row == 2 => t::PACK_PREWARM_HELP,
             Detail => t::PACK_HELP,
             Apply | Remove => t::RESTARTING_DISCARDS_UNSAVED_PROGRESS,
-            _ => t::ENTER_SELECT_ESC_BACK_F1_RESUME,
+            _ => t::ENTER_SELECT_F1_RESUME,
         }
     }
     pub fn summary(&self, screen: Screen) -> Option<(String, String)> {

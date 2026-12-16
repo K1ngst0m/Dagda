@@ -26,7 +26,7 @@ fn result_rows_follow_the_roll_in_until_the_first_reward() {
 // eight icons in a row, while a level-up overlay can wrap once.
 fn learnable_grid(width: i32, count: usize) -> (usize, i32, i32) {
     let available = (width - 125).max(36);
-    let columns = count.clamp(1, (available / 36) as usize);
+    let columns = count.clamp(1, (available / 34) as usize);
     let stride = (available / columns as i32).min(41);
     let extra = count.div_ceil(columns).saturating_sub(1) as i32 * 27;
     (columns, stride, extra)
@@ -231,10 +231,10 @@ impl Ui {
         let scale = self.sheet_scale;
         let sy = |y: i32| (360. + (y - 360) as f32 * scale).round() as i32;
         let gutter = (640. + (x - 640) as f32 * scale).round() as i32;
-        self.label(530, sy(76), 22., AQUA, true, crate::i18n::REMAINING, 153);
+        self.label(544, sy(71), 22., AQUA, true, crate::i18n::REMAINING, 142);
         self.center(
             686,
-            sy(76),
+            sy(71),
             128,
             25.,
             LIGHT,
@@ -247,7 +247,7 @@ impl Ui {
                 self.art(
                     "selection",
                     [140, 74, 25, 20],
-                    [gutter + 2 + (4. * pulse) as i32, mid - 11, 30, 24],
+                    [gutter - 5 + (4. * pulse) as i32, mid - 11, 30, 24],
                     0xbcf5ff,
                     0.72 + 0.28 * pulse,
                 );
@@ -258,10 +258,25 @@ impl Ui {
         }
         if s.ready {
             if !s.help.is_empty() {
-                self.shade(0, 0, 765, if scale > 1. { 28 } else { 34 }, BG, 213);
-                self.label(31, 25, 21., LIGHT, true, &s.help.join(" "), 716);
+                // The tutorial ticker can occupy the entire bottom rail.
+                // Continue the guest resistance strip up to Nanashi's pose.
+                let x = (640. - 115. * scale).round() as i32;
+                let top = sy(242);
+                let lines = self.wrap(&s.help, 21., false, 276, 3);
+                self.shade(x, top, 296, sy(327) - top, BG, 209);
+                for (j, text) in lines.iter().enumerate() {
+                    self.label(
+                        x + 10,
+                        sy(284) + 7 + (2 * j as i32 + 1 - lines.len() as i32) * 12,
+                        21.,
+                        LIGHT,
+                        false,
+                        text,
+                        276,
+                    );
+                }
             }
-            if self.gamepad() && !self.motion.inspecting() {
+            if !self.motion.inspecting() {
                 self.hints.hidden.push([860, 632, 390, 75]);
                 return;
             }

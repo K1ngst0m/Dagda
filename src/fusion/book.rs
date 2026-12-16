@@ -31,12 +31,14 @@ pub fn book(m: &Memory, register: bool) -> Option<List> {
         return None;
     }
     let current = register && control & 0x100 != 0;
-    let all = m.plain_read32(p + 0xa874)? & 0x10000 != 0;
+    let state = m.plain_read32(p + 0xa874)?;
+    let all = state & 0x10000 != 0;
+    let closing = state & 0xffff == 9;
     let status = m
         .plain_read32(0x588fe8)
         .filter(|p| (0x100000..0x40000000).contains(p))?;
     let tab = m.plain_read32(status + 0x518)?;
-    if matches!(tab, 3 | 0x18) && m.plain_read32(p + 0xa874)? & 0xffff == 9 {
+    if matches!(tab, 3 | 0x18) && closing {
         let id = m.plain_read32(status + 0x598)? as u16;
         if !register && !registered(m, id)? {
             return Some(if tab == 3 {
@@ -65,6 +67,18 @@ pub fn book(m: &Memory, register: bool) -> Option<List> {
         (BOOK, crate::i18n::REGISTERED)
     };
     let mut list = database::grid(mode, title, total, first, row);
+    // Mido starts speaking before the choice cursor exists. The ten-row
+    // controller still publishes the last selection throughout the quote.
+    list.confirming = m
+        .plain_read32(0x57f58c)
+        .filter(|p| (0x100000..0x40000000).contains(p))
+        .and_then(|p| m.plain_read32(p + 8))
+        .is_some_and(|phase| phase & 255 != 0);
+    // On Back the cursor and all ten records survive the return to
+    // Mido. End interaction as soon as the list starts to close.
+    if list.confirming || (closing && tab == 0) {
+        list.ready = false;
+    }
     if !register {
         let count = m.plain_read32(p + 0xa86c)?;
         let capacity = m.plain_read32(p + 0xa868)? >> 16;

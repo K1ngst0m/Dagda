@@ -44,7 +44,7 @@ impl Ui {
         if game.view.shortcuts & crate::actions::NEXT != 0 {
             self.command_strip(None, crate::i18n::NEXT, true);
         } else {
-            self.footer(list.mode != shop::APPRAISE, game.can_confirm());
+            self.footer();
         }
     }
 
@@ -380,7 +380,6 @@ impl Ui {
                 width + 30,
             );
         }
-        self.panel(757, 646, 502, 62);
         for (l, width, key, label) in crate::controls::district_keys(view) {
             self.hint(l, 685, width, key, label, view.ready);
         }
@@ -401,53 +400,91 @@ impl Ui {
             self.market_help(stock, left, width);
         }
         if list.mode == crate::camp::PARTNER {
-            if game.choices.is_some() {
+            // The guest retires the question several refreshes before
+            // the biography moves up and the roster can accept input.
+            if game.choices.is_some() || !list.ready {
                 return;
             }
-            let cols = list.entries.len().min(4) as i32;
+            use crate::controls::{PARTNER_HELP, PARTNER_KEYS, PARTNER_WIDTH};
             let rows = list.entries.len().div_ceil(4) as i32;
-            self.panel(x - 10, y - 11, w * cols + 20, h * rows + 14);
+            self.strip(x, y - 5, PARTNER_WIDTH, h * rows + 9);
             for (i, e) in list.entries.iter().enumerate() {
                 let left = x + i as i32 % 4 * w;
                 let top = y + i as i32 / 4 * h;
                 let on = i == usize::from(list.row);
                 if on {
-                    self.cursor(left, top, w - 4, h - 4);
+                    self.cursor(left, top, w - 3, h - 3);
+                } else {
+                    self.metal_row(left, top, w - 3, h - 3);
                 }
                 if hover == Some(i as u8) {
                     self.rect(left, top + 3, 3, h - 9, AQUA);
                 }
-                self.partner_face(e.id, left + 10, top + 3, 68);
+                let dense = h < 70;
+                let size = if dense { 34 } else { 51 };
+                self.partner_face(e.id, left + 5, top + 3, size);
+                let text = left + size + 10;
+                let span = w - size - 17;
+                let line = if dense { 16 } else { 23 };
+                let base = top + h - 9;
                 self.label(
-                    left + 86,
-                    top + 29,
-                    25.,
+                    text,
+                    base - 2 * line,
+                    if dense { 19. } else { 23. },
                     if on { AQUA } else { LIGHT },
                     true,
                     &e.name,
-                    w - 100,
+                    span,
                 );
-                self.label(left + 86, top + 60, 20., LIGHT, true, &e.detail, w - 96);
+                let (level, hp) = e.detail.split_once("   ").unwrap_or((&e.detail, ""));
+                self.label(
+                    text,
+                    base - line,
+                    if dense { 16. } else { 19. },
+                    PALE,
+                    true,
+                    level,
+                    span,
+                );
+                self.label(
+                    text,
+                    base,
+                    if dense { 16. } else { 19. },
+                    LIGHT,
+                    true,
+                    hp,
+                    span,
+                );
                 if list.main_partner == Some(i as u8) {
-                    self.brush(left + 9, top + 48, 68, 23, 0x338acc);
-                    self.center(left + 9, top + 66, 68, 18., LIGHT, crate::i18n::MAIN);
+                    let height = if dense { 14 } else { 20 };
+                    self.brush(left + 4, top + h - height - 5, size + 2, height, 0x136792);
+                    self.center(
+                        left + 4,
+                        base,
+                        size + 2,
+                        if dense { 13. } else { 17. },
+                        LIGHT,
+                        crate::i18n::MAIN,
+                    );
                 }
             }
-            self.panel(19, 646, 1242, 68);
-            for (i, line) in self.wrap(&list.help, 20., false, 575, 2).iter().enumerate() {
-                self.label(39, 674 + 26 * i as i32, 20., PALE, false, line, 575);
+            let help_top = y + h * rows + 4;
+            if self.motion.inspecting() {
+                self.strip(x, PARTNER_HELP, PARTNER_WIDTH, 74);
+                for (left, width, key, label) in PARTNER_KEYS {
+                    self.hint(
+                        left,
+                        PARTNER_HELP + 46,
+                        width,
+                        key,
+                        label,
+                        key != Pad::A || game.can_confirm(),
+                    );
+                }
+            } else {
+                self.hints.hidden.push([x, PARTNER_HELP, PARTNER_WIDTH, 74]);
+                self.strip_help(x, help_top, PARTNER_WIDTH, &list.help);
             }
-            self.hint(631, 688, 114, Pad::L, crate::i18n::SKILLS, true);
-            self.hint(752, 688, 116, Pad::R, crate::i18n::SKILLS, true);
-            self.hint(883, 688, 148, Pad::B, crate::i18n::BACK, true);
-            self.hint(
-                1051,
-                688,
-                190,
-                Pad::A,
-                crate::i18n::SET_MAIN,
-                game.can_confirm(),
-            );
             return;
         }
         if list.mode == crate::inventory::MIKADO {
@@ -637,18 +674,65 @@ impl Ui {
             self.inheritance(game, list, other, hover);
             return;
         }
+        if list.mode == 2 {
+            self.strip(x - 14, 278, w + 28, 70 + h * list.entries.len() as i32 + 14);
+            if !self.motion.inspecting() {
+                self.label(x, 317, 26., AQUA, true, &list.heading, 168);
+                self.center(
+                    x + 165,
+                    317,
+                    103,
+                    22.,
+                    LIGHT,
+                    &format!("{} / {}", list.start + u16::from(list.row) + 1, list.total),
+                );
+                self.rect(x + 271, 289, 1, 40, RULE);
+                let lines = self.wrap(&list.help, 22., false, w - 298, 2);
+                for (i, line) in lines.iter().enumerate() {
+                    self.label(
+                        x + 287,
+                        304 + 25 * i as i32 + if lines.len() == 1 { 12 } else { 0 },
+                        22.,
+                        LIGHT,
+                        false,
+                        line,
+                        w - 298,
+                    );
+                }
+            }
+            self.list_frame(x, y, w, h, list, true);
+            for (i, e) in list.entries.iter().enumerate() {
+                let top = y + i as i32 * h;
+                self.skill_strip(
+                    (x, top + h / 2, w, h),
+                    e,
+                    list.skills.get(i).unwrap_or(&Default::default()),
+                    i == usize::from(list.row),
+                );
+                if hover == Some(i as u8) {
+                    self.rect(x + w - 5, top + 3, 3, h - 6, LIGHT);
+                }
+            }
+            self.camp_keys(game.view);
+            self.footer();
+            return;
+        }
         let search = crate::fusion::search_page(list.mode);
         if search {
             // Keep Mido and the live result count in the lower dialogue box visible.
-            if list.mode == crate::fusion::SEARCH {
-                self.panel(26, 445, 461, 67);
+            if list.mode == crate::fusion::SEARCH && self.motion.inspecting() {
                 self.hint(41, 486, 175, Pad::X, crate::i18n::RESET, list.ready);
                 self.hint(225, 486, 243, Pad::Y, crate::i18n::RUN_SEARCH, list.ready);
+            } else {
+                self.hints.hidden.push([30, 449, 453, 60]);
+                self.strip_help(
+                    x - 14,
+                    y + list.entries.len() as i32 * h + 14,
+                    w + 28,
+                    &list.help,
+                );
             }
-            self.floating_help(840, 343, 414, &list.help);
-            self.panel(840, 445, 414, 67);
-            self.hint(855, 486, 185, Pad::B, crate::i18n::BACK, list.ready);
-            self.hint(1040, 486, 196, Pad::A, crate::i18n::OK, list.ready);
+            self.hints.hidden.push([838, 449, 412, 60]);
         }
         let height = list.entries.len().clamp(1, 12) as i32 * h + 79;
         if game.view.sorting_stock {
@@ -795,9 +879,7 @@ impl Ui {
             return;
         }
         if !search {
-            if list.mode == 2 {
-                self.floating_help(x - 14, 539, w + 28, &list.help);
-            } else if matches!(list.mode, 3 | crate::camp::APP) {
+            if matches!(list.mode, 3 | crate::camp::APP) {
                 // These lists retain the partner HUD and its Assist Gauge along the bottom.
                 self.floating_help(30, 549, 601, &list.help);
             } else if list.mode == 109 {
@@ -821,7 +903,7 @@ impl Ui {
             if list.mode == crate::camp::APP {
                 self.command_strip(Some(crate::i18n::BACK), crate::i18n::BUY, game.view.ready);
             } else {
-                self.footer(true, game.view.ready);
+                self.footer();
             }
         }
     }

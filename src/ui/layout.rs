@@ -8,6 +8,7 @@ pub struct Fit {
     percent: u8,
     anchor: (f32, f32),
     swap_sheet: bool,
+    book: bool,
     split: u32,
 }
 impl Default for Fit {
@@ -16,6 +17,7 @@ impl Default for Fit {
             percent: 100,
             anchor: (0.5, 0.5),
             swap_sheet: false,
+            book: false,
             split: 0,
         }
     }
@@ -23,6 +25,12 @@ impl Default for Fit {
 impl Fit {
     pub fn for_view(view: crate::game::View, percent: u8) -> Self {
         use crate::game::Page;
+        // The allocation cursor and labels share the guest stat sheet's coordinates.
+        let percent = if view.page == Page::Stats && view.choice.is_none() {
+            100
+        } else {
+            percent
+        };
         let anchor = match view.page {
             Page::Battle if view.skill_grid() || view.battle_bar() => (0.5, 1.),
             Page::Battle if view.target_strip => (0.5, 0.),
@@ -44,6 +52,7 @@ impl Fit {
             percent,
             anchor,
             swap_sheet: view.swap_sheet,
+            book: view.compendium(),
             // Split only through transparent space between the two groups.
             split: if view.battle_bar() {
                 730
@@ -97,6 +106,14 @@ impl Fit {
                 l.gutter = 0.;
             }
             l.split = self.split;
+        } else if self.book {
+            let gh = (h as f32).min(w as f32 / aspect);
+            let gw = gh * aspect;
+            let (x, scale) = crate::controls::book_layout(gw, gh, l.scale);
+            l.scale = scale;
+            l.left = (w as f32 - gw) * 0.5 + x;
+            l.top = (h as f32 - H as f32 * scale) * 0.5;
+            l.gap = 0.;
         } else if self.swap_sheet {
             let gh = (h as f32).min(w as f32 / aspect);
             let gw = gh * aspect;
@@ -153,8 +170,6 @@ impl Layout {
         .into_iter()
         .filter(|&(_, height, _)| height > 0)
     }
-    // Vulkan samples the same canvas in physical texels. The split may
-    // fall between texels when UI size and drawable size differ.
     pub fn column_gap(&self, canvas_width: u32) -> [f32; 2] {
         [(self.split * canvas_width / W) as f32, self.gutter]
     }
@@ -253,6 +268,63 @@ mod tests {
                         for (kx, ky, _, _) in crate::actions::actions(v) {
                             assert!(ky + 47 < y);
                             assert!(hit_test(v, ((kx + 10) as f32, (ky + 10) as f32)).is_some());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    #[test]
+    fn short_skills_replace_the_command_tiles_without_moving_the_party() {
+        use crate::{
+            controls::{hit_test, skill_cell, Intent},
+            game::{Page, View},
+        };
+        for (size, aspect) in [
+            ((1280, 800), 1.6),
+            ((1280, 720), 16. / 9.),
+            ((3440, 1440), 21. / 9.),
+        ] {
+            for scale in [70, 90, 100] {
+                for battle_info in [true, false] {
+                    let root = View {
+                        page: Page::Battle,
+                        mode: 1,
+                        count: 4,
+                        ready: true,
+                        shortcuts: 0x225,
+                        battle_info,
+                        ..Default::default()
+                    };
+                    let fit = Fit::for_view(root, scale);
+                    for count in 1..=3 {
+                        for row in 0..count {
+                            let view = View {
+                                mode: 8,
+                                count,
+                                row,
+                                ..root
+                            };
+                            assert!(Fit::for_view(view, scale) == fit);
+                            let layout = fit.layout(size, aspect, false);
+                            assert!(hit_test(view, (128., 88.)).is_none());
+                            for n in 0..count {
+                                let (x, y, w, h) = skill_cell(view, n);
+                                assert!(x > fit.split as i32 && x + w == 1260);
+                                let tap = layout
+                                    .point(
+                                        layout.left
+                                            + layout.gutter
+                                            + (x + w / 2) as f32 * layout.scale,
+                                        layout.top + (y + h / 2) as f32 * layout.scale,
+                                    )
+                                    .unwrap();
+                                assert!(matches!(hit_test(view,tap),Some(Intent::Row(r)) if r==n));
+                            }
+                            let (x, y, _, _) = skill_cell(view, row);
+                            assert!(
+                                matches!(hit_test(view,((x-12)as f32,(y-3)as f32)),Some(Intent::Row(r)) if r==row)
+                            );
                         }
                     }
                 }

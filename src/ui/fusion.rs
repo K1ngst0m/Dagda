@@ -149,7 +149,9 @@ impl Ui {
         } else {
             other
         };
-        for (focused, list) in [(false, other), (true, active)] {
+        // During transfer the parent cursor remains in memory, but the
+        // destination cell on the left is the only highlighted row.
+        for (focused, list) in [(false, other), (active.ready, active)] {
             let (x, y, w, h) = crate::controls::geometry(crate::game::View {
                 mode: list.mode,
                 count: list.entries.len() as u8,
@@ -186,13 +188,19 @@ impl Ui {
             for (i, e) in list.entries.iter().enumerate() {
                 let t = y + i as i32 * h;
                 let selected = focused && i == usize::from(list.row);
-                if !focused && i == usize::from(list.row) {
+                if !active.ready && slots && i == usize::from(list.row) {
+                    self.shade(x, t, w - 3, h, 0x18dafe, 173);
+                } else if active.ready && !focused && i == usize::from(list.row) {
                     self.outline(x, t, w - 3, h, 2, AQUA);
                 }
                 if focused && hover == Some(i as u8) {
                     self.rect(x + w - 6, t, 4, h, AQUA);
                 }
-                if !slots && e.id != 0 && inherited.entries.iter().any(|v| v.id == e.id) {
+                if active.ready
+                    && !slots
+                    && e.id != 0
+                    && inherited.entries.iter().any(|v| v.id == e.id)
+                {
                     self.shade(x, t + 2, w - 3, h - 4, 0x0188b1, 108);
                 }
                 self.skill_strip(
@@ -203,13 +211,19 @@ impl Ui {
                 );
             }
         }
-        // Eight learnable skills still fit in one row, leaving both help
-        // lines above the keyboard actions.
-        self.panel(630, 513, 422, 50);
-        self.learnable(636, 513, 414, &active.learnable);
-        self.floating_help(630, 568, 622, &active.help);
+        // The destination column has at most eight rows. Keep its markers
+        // underneath it even when the parent column scrolls to row ten.
+        let (_, y, _, step) = crate::controls::geometry(crate::game::View {
+            mode: inherited.mode,
+            ..game.view
+        });
+        let learn_y = y + 13 + step * inherited.entries.len() as i32;
+        use crate::controls::{INHERIT_WIDTH, PARTY_X, RESULT_RIGHT};
+        self.strip(PARTY_X, learn_y, INHERIT_WIDTH, 50);
+        self.learnable(PARTY_X, learn_y, INHERIT_WIDTH, &active.learnable);
+        self.sheet_help(&active.help, RESULT_RIGHT - PARTY_X);
         self.camp_keys(game.view);
-        self.footer(true, game.view.ready);
+        self.footer();
     }
 
     pub(super) fn fusion_results(
@@ -334,7 +348,7 @@ impl Ui {
             self.floating_help(30, 452, 770, &list.help);
         }
         self.camp_keys(game.view);
-        self.footer(true, true);
+        self.footer();
     }
 
     pub(super) fn fusion(&mut self, game: &Game, hover: Option<u8>) {
@@ -434,7 +448,7 @@ impl Ui {
             self.hint(l + w * i as i32, 604, w - 7, k, name, true)
         }
         self.help(&game.help);
-        self.footer(true, true);
+        self.footer();
     }
 }
 

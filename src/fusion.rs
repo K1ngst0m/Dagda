@@ -160,6 +160,7 @@ fn inheritance(m: &Memory, ptr: u32) -> Option<List> {
         (slots, parents)
     };
     active.other_skills = Some(Box::new(other));
+    active.result_portrait = crate::battle::portrait_key(m, species);
     active.learnable = crate::inventory::learnable(m, status)?;
     Some(active)
 }
@@ -587,7 +588,13 @@ pub fn list(m: &Memory) -> Option<List> {
             preview.learnable = crate::inventory::learnable(m, status)?;
             Some(preview)
         }
-        15 => inheritance(m, ptr),
+        // Phase 16 is the transfer animation between these same two
+        // columns. Both lists stay visible, but neither accepts input.
+        15 | 16 => {
+            let mut list = inheritance(m, ptr)?;
+            list.ready &= state == 15;
+            Some(list)
+        }
         5 | 6 | 9 => search::read(m, ptr, state),
         _ => None,
     }

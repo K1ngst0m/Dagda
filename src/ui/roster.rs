@@ -3,7 +3,8 @@
 use super::*;
 use crate::battle::Unit;
 use crate::controls::{
-    party_cell, PARTY_X, PICKER_HELP, PICKER_LABEL, PICKER_STEP, PICKER_WIDTH as WIDTH,
+    party_cell, PARTY_PREVIEW, PARTY_X, PICKER_HELP, PICKER_LABEL, PICKER_STEP,
+    PICKER_WIDTH as WIDTH,
 };
 use crate::i18n;
 
@@ -46,11 +47,74 @@ impl Ui {
         face_h
     }
 
+    pub(super) fn party_preview(&mut self, game: &Game) {
+        let x = PARTY_PREVIEW;
+        let width = crate::controls::PARTY_COMMAND_WIDTH;
+        let step = width / 4;
+        for i in 0..12 {
+            let row = i as i32 / 4;
+            let top = [145, 274, 365][row as usize];
+            if i == 0 || i == 4 {
+                self.metal_row(x, top - 36, width, 33);
+                self.label(
+                    x + 15,
+                    top - 11,
+                    24.,
+                    LIGHT,
+                    true,
+                    if i == 0 { i18n::PARTY } else { i18n::STOCK },
+                    width - 130,
+                );
+                if i == 4 {
+                    self.stock_counter(game, x + width - 100, top - 34);
+                }
+            }
+            let left = x + 2 + i as i32 % 4 * step;
+            let w = step - 3;
+            let Some(u) = game.roster.get(i).and_then(Option::as_ref) else {
+                self.shade(left, top, w, 87, 0x05090c, 202);
+                self.outline(left, top, w, 87, 1, 0x596977);
+                self.rect(left + w / 2 - 10, top + 43, 20, 2, 0x75919f);
+                continue;
+            };
+            self.party_frame(left, top, w, 87, false);
+            self.bust(u.portrait, u.ailments, left + 2, top + 2, 35);
+            let badge = if u.ailments != 0 {
+                self.condition_tile(u, left + w - 22, top + 4, 20);
+                24
+            } else {
+                0
+            };
+            self.label(
+                left + 40,
+                top + 26,
+                22.,
+                LIGHT,
+                true,
+                &u.name,
+                w - 45 - badge,
+            );
+            self.gauges(left + 10, top + 37, w - 21, u);
+            let deployed = i >= 4 && game.roster.iter().take(4).flatten().any(|a| a.id == u.id);
+            if u.lost() || deployed {
+                self.shade(left + 2, top + 2, w - 4, 83, 0x06101c, 183);
+                self.center(
+                    left,
+                    top + 52,
+                    w,
+                    27.,
+                    LIGHT,
+                    if u.lost() { i18n::LOST } else { i18n::PARTY },
+                );
+            }
+        }
+    }
+
     pub(super) fn party_sheet(&mut self, game: &Game, hover: Option<u8>) {
         let v = game.view;
         let first = usize::from(v.stock_offset());
         let source = game.unit_source;
-        if self.motion.show_incoming() {
+        if v.mode != 2 && self.motion.show_incoming() {
             if let Some(unit) = source
                 .filter(|&n| n >= 4)
                 .and_then(|n| game.roster.get(n)?.as_ref())
@@ -114,7 +178,11 @@ impl Ui {
                     }
                 }
             }
-            let current = usize::from(v.row) == idx;
+            let current = if v.group_targets != 0 {
+                v.group_targets & (1 << idx) != 0
+            } else {
+                usize::from(v.row) == idx
+            };
             let chosen = source == Some(idx);
             let rect = [x, y, w, h];
             self.rect(x, y, w, h, 0x05090c);
@@ -125,6 +193,9 @@ impl Ui {
                 let face_h = self.roster_tile(u, rect, deployed);
                 if u.ailments != 0 {
                     self.condition_tile(u, x, y, 20.min(face_h));
+                }
+                if v.mode == 2 && !deployed {
+                    self.shade(x, y, w, face_h, 0x31f6ff, self.motion.recovery(u.id));
                 }
                 if v.party_marks & (1 << i) != 0 {
                     let mh = 16.min(face_h);
@@ -177,7 +248,7 @@ impl Ui {
                 );
             }
         }
-        if v.count == 4 {
+        if v.mode != 2 && v.count == 4 {
             if let Some(u) = source
                 .filter(|&i| i >= 4)
                 .and_then(|i| game.roster.get(i)?.as_ref())
@@ -266,19 +337,30 @@ impl Ui {
         );
     }
     pub(super) fn party_help(&mut self, lines: &[String]) {
+        self.sheet_help(lines, 811);
+    }
+    pub(super) fn sheet_help(&mut self, lines: &[String], width: i32) {
         if self.motion.inspecting() {
             return;
         }
-        let lines = self.wrap(lines, 23., false, 785, 2);
+        let lines = self.wrap(lines, 23., false, width - 26, 2);
         if lines.is_empty() {
             return;
         }
-        self.strip(PARTY_X, 278, 811, 56);
+        self.strip(PARTY_X, 278, width, 56);
         if let [a, b] = &lines[..] {
-            if self.pixels(a, 23.) < 370 && self.pixels(b, 23.) < 375 {
-                self.label(PARTY_X + 12, 314, 23., LIGHT, false, a, 384);
-                self.rect(PARTY_X + 405, 287, 1, 38, 0x5e8e9b);
-                self.label(PARTY_X + 424, 314, 23., LIGHT, false, b, 378);
+            if self.pixels(a, 23.) < width / 2 - 30 && self.pixels(b, 23.) < width / 2 - 30 {
+                self.label(PARTY_X + 12, 314, 23., LIGHT, false, a, width / 2 - 21);
+                self.rect(PARTY_X + width / 2, 287, 1, 38, 0x5e8e9b);
+                self.label(
+                    PARTY_X + width / 2 + 19,
+                    314,
+                    23.,
+                    LIGHT,
+                    false,
+                    b,
+                    width / 2 - 27,
+                );
                 return;
             }
         }
@@ -290,7 +372,7 @@ impl Ui {
                 LIGHT,
                 false,
                 s,
-                785,
+                width - 26,
             );
         }
     }

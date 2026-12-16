@@ -79,7 +79,7 @@ impl Ui {
         }
         self.center(x, t + h * view.count as i32 + 36, w, 22., PALE, &c.help);
         if c.levels.is_some() {
-            self.footer(true, true);
+            self.footer();
         }
     }
 }

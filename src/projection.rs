@@ -80,11 +80,18 @@ std::thread_local! {
     static TURN_SHEET: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
     static FACE_SLOTS: std::cell::Cell<[Option<[u8;2]>;4]> = const { std::cell::Cell::new([None;4]) };
     static PARTY_MARKS: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+    static CAMP_VIEW: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     static BUST: std::cell::Cell<Option<[f32; 4]>> = const { std::cell::Cell::new(None) };
+    static CASTER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static SHOWN_BUST: std::cell::Cell<Option<[f32;4]>> = const { std::cell::Cell::new(None) };
     static DETAIL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static SWAP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static INTERFACE: std::cell::Cell<f32> = const { std::cell::Cell::new(1.) };
-    static BOOK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static BOOK_SPLIT: std::cell::Cell<Option<BookPose>> = const { std::cell::Cell::new(None) };
+    static BOOK_BUST: std::cell::Cell<Option<[f32;4]>> = const { std::cell::Cell::new(None) };
+    static PARTNERS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static INHERITANCE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static BOOK: std::cell::Cell<BookPage> = const { std::cell::Cell::new(BookPage::Closed) };
     static CATHEDRAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static NOTICE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static SHIFT: std::cell::Cell<f32> = const { std::cell::Cell::new(0.) };
@@ -101,10 +108,19 @@ pub fn cathedral_dialogue(active: bool) {
     CATHEDRAL.set(active);
     NOTICE.set(false);
 }
+pub fn camp_view(rows: u32) {
+    CAMP_VIEW.set(rows);
+}
+pub fn caster_sheet(active: bool) {
+    if CASTER.replace(active) != active {
+        SHOWN_BUST.set(None);
+    }
+}
 pub fn swap_sheet(active: bool) {
     SWAP.set(active);
     if !active {
         DETAIL.set(false);
+        INHERITANCE.set(false);
         BUST.set(None);
     }
 }
@@ -159,8 +175,42 @@ pub fn interface_size(percent: u8) {
     INTERFACE.set(f32::from(percent) / 100.);
 }
 
-pub fn compendium(active: bool) {
-    BOOK.set(active);
+pub fn partners(active: bool) {
+    PARTNERS.set(active);
+}
+pub fn inheritance(active: bool) {
+    INHERITANCE.set(active);
+}
+#[derive(Clone, Copy)]
+pub struct BookPose {
+    pub bounds: [f32; 4],
+    pub framed: bool,
+}
+pub fn book_split_bust(pose: Option<BookPose>) {
+    BOOK_SPLIT.set(pose);
+}
+#[derive(Clone, Copy, PartialEq)]
+enum BookPage {
+    Closed,
+    List,
+    Quote,
+    Leaving,
+}
+pub fn compendium(view: crate::game::View) {
+    let page = if !view.compendium() {
+        BookPage::Closed
+    } else if view.confirming || view.choice.is_some() {
+        BookPage::Quote
+    } else if view.ready {
+        BookPage::List
+    } else {
+        BookPage::Leaving
+    };
+    let old = BOOK.replace(page);
+    if old != page && (page == BookPage::Closed || old == BookPage::Closed) {
+        BOOK_BUST.set(None);
+        BOOK_SPLIT.set(None);
+    }
 }
 pub fn take_battle_info() -> bool {
     BATTLE_INFO.replace(false)
@@ -300,6 +350,240 @@ fn notice_quad(inverse: f32, solid: bool, m: &[[f32; 4]], vertices: &mut [[[f32;
     true
 }
 
+// Keep the native Partner selector, Assist meter and wallet. The positions
+// here and on the host command rail share the same centred 1280x720 plane.
+fn camp_party_quad(
+    inverse: f32,
+    tex: u32,
+    vertices: &mut [[zakuro_gpu::shader::Vec4; 16]],
+    [l, t, r, b]: [f32; 4],
+) -> bool {
+    let z = vertices[0][0][2] * 256.;
+    let fit = inverse.min(BASE / WIDE) * INTERFACE.get() / 3.;
+    let rows = CAMP_VIEW.get().max(5);
+    let (x, y, s, ox, oy) =
+        if l >= 259. && t >= 0. && b <= 19. && matches!(z, 240. | 245.) && tex != 0x0080_0040 {
+            (900., 52., 2.65, 259., 1.)
+        } else if t >= 219. && b <= 239. && r <= 166. && matches!(z, 54. | 55.) {
+            (515., 52., 2.4, 12., 220.)
+        } else if r <= 175. && t >= 0. && b <= 220. && matches!(z, 50. | 60. | 65. | 256.) {
+            let s = (591. / (18. * rows as f32 + 18.)).min(2.96);
+            (23., 52., s, 4., 2.)
+        } else {
+            return false;
+        };
+    for v in vertices {
+        let p = &mut v[0];
+        p[0] = 200. + (x + (p[0] - ox) * s - 640.) * fit;
+        p[1] = 120. + (y + (p[1] - oy) * s - 360.) * fit / inverse;
+    }
+    true
+}
+
+// The HUD uses plates which extend left of the original screen. Cut
+// the UV at the same point as the geometry, or Lv runs into its digits.
+fn trim_left(vertices: &mut [[zakuro_gpu::shader::Vec4; 16]], l: f32, r: f32) {
+    if l >= 0. || r <= l {
+        return;
+    }
+    let mut u = [0.; 2];
+    for v in vertices.iter() {
+        u[usize::from(v[0][0] == r)] = v[2][0];
+    }
+    for v in vertices {
+        let x = v[0][0].max(0.);
+        v[2][0] += (x - v[0][0]) * (u[1] - u[0]) / (r - l);
+        v[0][0] = x;
+    }
+}
+
+// Keep partner names, portraits and native page tabs at their original
+// size. Lv, Next and HP fit on one line above the three-line biography.
+fn partner_quad(
+    inverse: f32,
+    vertices: &mut [[zakuro_gpu::shader::Vec4; 16]],
+    [l, t, r, b]: [f32; 4],
+) -> bool {
+    use crate::controls::{PARTNER_LEFT, PARTNER_WIDTH};
+    let z = vertices[0][0][2] * 256.;
+    // The original Next caption sits behind Asahi's coat. Keep the
+    // native rail and group its three labels under the selector.
+    if z == 127. && t >= 219. && b <= 235. && l >= 0. && r <= 400. {
+        let (base, origin) = if l < 100. {
+            (0., 16.)
+        } else if l < 300. {
+            (0.5, 200.)
+        } else {
+            (1., 384.)
+        };
+        let ui = inverse.min(BASE / WIDE) / inverse * INTERFACE.get() / 3.;
+        for v in vertices {
+            // The hem extends farther left than the face on this rail.
+            let x =
+                PARTNER_LEFT as f32 + base * (PARTNER_WIDTH - 94) as f32 + (v[0][0] - origin) * 3.;
+            v[0][0] = 200. + (x - 640.) * ui * inverse;
+        }
+        return true;
+    }
+    let vitals = t >= 38. && b <= 79. && r <= 181. && matches!(z, 35. | 40.);
+    let bio = t >= 85. && b <= 178. && r <= 247. && matches!(z, 25. | 130.);
+    if !(vitals || bio) {
+        return false;
+    }
+    let ui = inverse.min(BASE / WIDE) / inverse * INTERFACE.get() / 3.;
+    trim_left(vertices, l, r);
+    for v in vertices {
+        let p = &mut v[0];
+        let (x, y) = if bio {
+            (
+                (p[0] - 2.) * PARTNER_WIDTH as f32 / 242.,
+                171. + (p[1] - 85.) * 2.77,
+            )
+        } else {
+            let (x, y) = if t >= 60. {
+                (p[0] + 182., p[1] - 61.)
+            } else {
+                (p[0], p[1] - if l >= 55. { 42. } else { 38. })
+            };
+            (x * PARTNER_WIDTH as f32 / 278., 112. + y * 2.62)
+        };
+        p[0] = 200. + (PARTNER_LEFT as f32 + x - 640.) * ui * inverse;
+        p[1] = 120. + (y - 360.) * ui;
+    }
+    true
+}
+
+// Align the compendium's details with the full height of the ten-row
+// selector. The amount due and the page tabs stay in their original rails.
+fn book_quad(
+    inverse: f32,
+    tex: u32,
+    vertices: &mut [[zakuro_gpu::shader::Vec4; 16]],
+    [l, t, r, b]: [f32; 4],
+) -> bool {
+    use crate::controls::{book_layout, BOOK_ART_X, BOOK_STATS_X};
+    let z = vertices[0][0][2] * 256.;
+    let art = z == 125. && tex == 0x0100_0100;
+    // The Mido nameplate shares these coordinates but uses depth zero.
+    let sheet = t >= 35. && b <= 219. && r <= 215. && matches!(z, 32. | 33. | 35. | 40.);
+    if !art && !sheet {
+        return false;
+    }
+    let ui = inverse.min(BASE / WIDE) / inverse * INTERFACE.get() / 3.;
+    let (inset, ui) = book_layout(400. / inverse, 240., ui);
+    if sheet {
+        // The guest continues drawing its left-aligned stats over the
+        // returning host. Our middle column would cover Mido's face.
+        if BOOK.get() == BookPage::Leaving {
+            for v in vertices {
+                v[0][0] = 0.;
+            }
+            return true;
+        }
+        trim_left(vertices, l, r);
+        let x = BOOK_STATS_X as f32;
+        // Move each row as a unit. Scaling its icons, font and plates
+        // separately along y would stretch every guest glyph.
+        let quote = BOOK.get() == BookPage::Quote;
+        // (source left, source width, source top, destination top).
+        // Keep the resistance glyphs square and the five gauges evenly
+        // spaced. A summon quote replaces the list with a second column.
+        let (start, span, origin, top) = if t < 60. {
+            (0., 181., 38., 116.)
+        } else if t < 80. {
+            (4., 186., 61., 166.)
+        } else if t < 112. {
+            (8., 154., 80., 216.)
+        } else if t < 192. {
+            let row = ((t - 112.) / 16.).floor();
+            (
+                0.,
+                180.,
+                112. + 16. * row,
+                if quote { 116. } else { 306. } + row * 46.,
+            )
+        } else if t < 205. {
+            (0., 181., 192., if quote { 306. } else { 540. })
+        } else {
+            (0., 181., 205., if quote { 338. } else { 584. })
+        };
+        let scale = (BOOK_ART_X as f32 - x - 16.) / span;
+        let left = if quote && !(112. ..192.).contains(&t) {
+            42.
+        } else {
+            x
+        };
+        for v in vertices {
+            let p = &mut v[0];
+            let y = if t >= 42. && b <= 59. && l >= 55. {
+                p[1] - 4.
+            } else {
+                p[1]
+            };
+            let dx = left + (p[0] - start) * scale;
+            let dy = top + (y - origin) * scale;
+            p[0] = (inset + dx * ui) * inverse;
+            p[1] = 120. + (dy - 360.) * ui;
+        }
+    } else {
+        let left = inset + BOOK_ART_X as f32 * ui;
+        let width = 400. / inverse - left - inset;
+        let single = r - l == 256. && b - t == 256.;
+        // The cursor moves before the old sprite retires. Use the new
+        // bounds only when the next sheet enters from the right.
+        if single && (l >= 390. || BOOK_BUST.get().is_none()) {
+            BOOK_BUST.set(BUST.get());
+        }
+        let (origin, top, w, h, cropped, framed) =
+            if let Some([x, y, x1, y1]) = BOOK_BUST.get().filter(|_| single) {
+                let at = if (146. ..196.).contains(&l) { l } else { 146. };
+                (at + x, t + y, x1 - x, y1 - y, y1 >= 254., false)
+            } else if let Some(BookPose {
+                bounds: [x, y, x1, y1],
+                framed,
+            }) = BOOK_SPLIT.get().filter(|_| !single)
+            {
+                (x, y, x1 - x, y1 - y, y1 >= 239., framed)
+            } else {
+                (98., -16., 304., 256., true, false)
+            };
+        // The title and page rails follow the guest 5:3 safe area.
+        // Align paintings truncated at either end with the same rails,
+        // including when the host screen is taller than the source.
+        let fit = 1. / inverse.max(1.);
+        let ceiling = 120. - 88. * fit;
+        let floor = 120. + 99. * fit;
+        let (zoom, cap) = if framed {
+            let height = floor - ceiling;
+            let zoom = ((width - 22.) / w.max(1.)).clamp(height / 256., height / 192.);
+            (zoom, ceiling)
+        } else {
+            let zoom = ((width - 9.) / w.max(1.))
+                .min(171. * fit / h.max(1.))
+                .min(1.12);
+            (
+                zoom,
+                if cropped {
+                    floor - h * zoom
+                } else {
+                    (ceiling + floor - h * zoom) * 0.5
+                },
+            )
+        };
+        let edge = left + (width - w * zoom).max(0.) * if framed { 0.50 } else { 0.12 };
+        let bottom = top + (floor - cap) / zoom;
+        let slope = (vertices[3][2][1] - vertices[0][2][1]) / (b - t).max(1.);
+        for v in vertices {
+            let y = v[0][1].min(bottom);
+            v[2][1] += (y - v[0][1]) * slope;
+            let p = &mut v[0];
+            p[0] = (edge + (p[0] - origin) * zoom) * inverse;
+            p[1] = cap + (y - top) * zoom;
+        }
+    }
+    true
+}
+
 // The original art extends beyond the 400x240 display. Some sprites have
 // missing pixels outside that crop, and multiple pieces may share one atlas.
 // Project the whole sheet with one transform and trim UVs at the two rails.
@@ -320,6 +604,24 @@ fn swap_quad(
         // the art and its entrance offset. Fill the space behind both rails.
         for v in vertices {
             v[0][1] = if v[0][1] < 120. { 0. } else { 240. };
+        }
+        return true;
+    }
+    // The fusion result caption and its "New" badge originally occupy a
+    // separate 13-pixel rail. Group all three draws at the far end of
+    // the name bar so the badge cannot land on the translated name.
+    if DETAIL.get() && t < 10. && b <= 14. && matches!(z, 0. | 120. | 127.) {
+        let ui = inverse.min(BASE / WIDE) / inverse * INTERFACE.get();
+        let right = 400. - crate::controls::party_origin(400. / inverse, 240., ui / 3.).0 * inverse;
+        for v in vertices {
+            let p = &mut v[0];
+            let x = if z == 127. {
+                p[0].clamp(19., 83.)
+            } else {
+                p[0]
+            };
+            p[0] = right + (x - 141.) * 0.87 * inverse * ui;
+            p[1] = (2. + p[1]) * ui;
         }
         return true;
     }
@@ -346,7 +648,9 @@ fn swap_quad(
     // central texture. The original art can be cut off at the bottom rail.
     let span = if single { 256. } else { 287. };
     if art {
-        let occupied = if detail {
+        let occupied = if INHERITANCE.get() {
+            crate::controls::RESULT_RIGHT as f32
+        } else if detail {
             842.
         } else {
             x0 + crate::controls::PICKER_WIDTH as f32
@@ -355,7 +659,27 @@ fn swap_quad(
         let width = (400. - left - space) / inverse;
         // The stage stays full size at reduced UI scales. The portrait can
         // use transparent margins, but its visible pixels stay off the text.
-        let (l, r, top_margin, height, cropped) = match BUST.get() {
+        // Changing a skill updates the requested caster before the old
+        // sprite retires. Keep its visible crop until a new pose enters
+        // from beyond the right edge, even on a sparse display schedule.
+        let bounds = if CASTER.get() {
+            if l >= 390. || SHOWN_BUST.get().is_none() {
+                SHOWN_BUST.set(BUST.get());
+            }
+            SHOWN_BUST.get()
+        } else {
+            BUST.get()
+        };
+        // The guest offsets some settled poses up to 36 pixels to the
+        // right. Fit the visible ink, retaining the four entrance steps.
+        let origin = if !single {
+            407.
+        } else if detail && (402. ..452.).contains(&r) {
+            r
+        } else {
+            402.
+        };
+        let (l, r, top_margin, height, cropped) = match bounds {
             Some([x, y, right, bottom]) if single => (x, right, y, bottom - y, bottom >= 254.),
             other => (
                 0.,
@@ -364,6 +688,14 @@ fn swap_quad(
                 crop.end - crop.start,
                 other.is_some_and(|b| b[3] >= 254.),
             ),
+        };
+        // On the result screen the guest intentionally crops wings and
+        // fabric at the right edge. Reserve only the portion originally
+        // on screen, keeping the head and the full left silhouette clear.
+        let r = if INHERITANCE.get() && single {
+            r.min(400. - (origin - span)).max(l + 1.)
+        } else {
+            r
         };
         let zoom = ((width - 10.) / (r - l).max(1.))
             .min((235. - head) / height.max(1.))
@@ -389,7 +721,7 @@ fn swap_quad(
         for v in vertices {
             let y = v[0][1].clamp(crop.start, crop.end);
             v[2][1] += (y - v[0][1]) * slope;
-            v[0][0] = edge + (v[0][0] - if single { 402. } else { 407. }) * inverse * zoom;
+            v[0][0] = edge + (v[0][0] - origin) * inverse * zoom;
             v[0][1] = cap + (y - crop.start) * zoom;
         }
         return true;
@@ -494,6 +826,16 @@ fn swap_quad(
                     0.
                 };
                 (x0 + p[0].max(0.) * 2.14, 61. + (p[1] - 38. - next) * 2.14)
+            };
+            let x = if INHERITANCE.get() {
+                use crate::controls::{INHERIT_WIDTH, PARENT_X};
+                if x >= x0 + 424. {
+                    PARENT_X as f32 + (x - x0 - 424.) * INHERIT_WIDTH as f32 / 396.
+                } else {
+                    x0 + (x - x0) * INHERIT_WIDTH as f32 / (190. * 2.14)
+                }
+            } else {
+                x
             };
             p[0] = left + x * inverse * ui / 3.;
             p[1] = 120. + (y - 360.) * ui / 3.;
@@ -674,6 +1016,11 @@ pub fn overlay(
         min_y = min_y.min(v[0][1]);
         max_y = max_y.max(v[0][1]);
     }
+    if CAMP_VIEW.get() != 0
+        && camp_party_quad(inverse, dimensions, vertices, [min_x, min_y, max_x, max_y])
+    {
+        return;
+    }
     // Lift only the two layers carrying the target nameplate and its
     // leader line. Keep the anchor on the selected monster stationary.
     let z = vertices[0][0][2];
@@ -713,33 +1060,13 @@ pub fn overlay(
     {
         return;
     }
-    // Compendium art can span several quads (Senri's foot, for example).
-    // Apply one transform per layer, keeping the heading and wallet fixed.
-    if BOOK.get() {
-        let depth = vertices[0][0][2];
-        // Lift the entire guest tab strip above the host action keys.
-        if depth == 127. / 256. && min_y >= 219. && max_y <= 235. {
-            for v in &mut *vertices {
-                v[0][1] -= 16.;
-            }
-        }
-        let portrait = depth == 125. / 256. && regs[REG_TEXTURE0_DIMENSIONS] == 0x01000100;
-        let sheet = min_y >= 35. && max_y <= 219. && max_x <= 215. && depth <= 40. / 256.;
-        if portrait || sheet {
-            let (cx, cy, scale) = if portrait {
-                (340., 128., 0.44)
-            } else {
-                (137., 128., 0.74)
-            };
-            for v in vertices {
-                let p = &mut v[0];
-                let x = cx + (p[0] - if portrait { 256. } else { 0. }) * scale;
-                let y = cy + (p[1] - 128.) * scale;
-                p[0] = 200. + (x - 200.) * fit;
-                p[1] = 120. + (y - 120.) * (fit / inverse);
-            }
-            return;
-        }
+    if PARTNERS.get() && partner_quad(inverse, vertices, [min_x, min_y, max_x, max_y]) {
+        return;
+    }
+    if BOOK.get() != BookPage::Closed
+        && book_quad(inverse, dimensions, vertices, [min_x, min_y, max_x, max_y])
+    {
+        return;
     }
     // The field's upper banner uses a split black plate and a two-pixel rule.
     if solid && min_y == 0. && max_y == 22. && max_x == 150. {
@@ -1102,6 +1429,51 @@ mod planes {
         interface_size(100);
     }
     #[test]
+    fn book_rows_keep_guest_proportions_and_the_figure_ends_at_the_page_rail() {
+        for aspect in [TALL, BASE, WIDE, ULTRA] {
+            let inv = BASE / aspect;
+            for percent in [70, 90, 100] {
+                interface_size(percent);
+                for page in [BookPage::List, BookPage::Quote] {
+                    BOOK.set(page);
+                    for y in [38., 42., 61., 80., 112., 176., 192., 205.] {
+                        let mut q = [[[0.; 4]; 16]; 4];
+                        q[0][0] = [60., y, 40. / 256., 1.];
+                        q[3][0] = [70., y + 10., 40. / 256., 1.];
+                        assert!(book_quad(inv, 0, &mut q, [60., y, 70., y + 10.]));
+                        let dx = (q[3][0][0] - q[0][0][0]) / inv;
+                        let dy = q[3][0][1] - q[0][0][1];
+                        assert!(dx > 0. && (dx - dy).abs() < 0.0001);
+                    }
+                }
+                book_split_bust(Some(BookPose {
+                    bounds: [169., -16., 400., 176.],
+                    framed: true,
+                }));
+                let draw = |l: f32, t: f32, r: f32, b: f32| {
+                    let mut q = [[[0.; 4]; 16]; 4];
+                    q[0][0] = [l, t, 125. / 256., 1.];
+                    q[3][0] = [r, b, 125. / 256., 1.];
+                    q[3][2][1] = 1.;
+                    assert!(book_quad(inv, 0x01000100, &mut q, [l, t, r, b]));
+                    q
+                };
+                let main = draw(202., -16., 402., 240.);
+                let side = draw(146., 86., 202., 240.);
+                let rail = 120. + 99. / inv.max(1.);
+                assert!((main[3][0][1] - rail).abs() < 0.001);
+                assert_eq!(main[0][0][0], side[3][0][0]);
+                assert!((side[3][0][1] - rail).abs() < 0.001);
+                assert!(main[3][0][0] <= 400.);
+                assert!((0.74..=1.001).contains(&main[3][2][1]));
+                book_split_bust(None);
+            }
+        }
+        BOOK.set(BookPage::Closed);
+        interface_size(100);
+    }
+
+    #[test]
     fn compendium_keeps_split_portraits_connected_and_wallet_fixed() {
         let mut vs = ShaderUnit::default();
         vs.float_uniforms[1] = [-0.005, 0., 0., 1.];
@@ -1118,15 +1490,79 @@ mod planes {
                 overlay(BASE / aspect, &regs, &vs, &mut q);
                 q.map(|v| v[0])
             };
+            use crate::game::{Page, View};
+            let view = View {
+                page: Page::List,
+                mode: crate::fusion::BOOK,
+                ready: true,
+                ..View::default()
+            };
             let wallet = draw(259., 19., 245. / 256.);
-            compendium(true);
-            assert_eq!(wallet, draw(259., 19., 245. / 256.));
-            let foot = draw(146., 86., 125. / 256.);
-            let body = draw(202., 86., 125. / 256.);
-            compendium(false);
-            assert_eq!(foot[1], body[0]);
-            assert!(foot[0][0] > 260.);
+            let mido = draw(30., 175., 0.);
+            for percent in [70, 90, 100] {
+                interface_size(percent);
+                compendium(view);
+                assert_eq!(wallet, draw(259., 19., 245. / 256.));
+                assert_eq!(mido, draw(30., 175., 0.));
+                let foot = draw(146., 86., 125. / 256.);
+                let body = draw(202., 86., 125. / 256.);
+                let toe = draw(98., 196., 125. / 256.);
+                let w = (720. * aspect).round() as u32;
+                let host =
+                    crate::ui::layout::Fit::for_view(view, percent).layout((w, 720), aspect, false);
+                let at = |p: f32| p * w as f32 / 400.;
+                let right = host.left + crate::controls::BOOK_ART_X as f32 * host.scale;
+                assert_eq!(foot[1], body[0]);
+                // A fixed x in guest pixels doesn't track the end of the
+                // middle column when either UI scale or aspect changes.
+                assert!(at(toe[0][0]) >= right);
+                assert!(foot[0][0] > toe[0][0]);
+                assert!(at(draw(190., 79., 40. / 256.)[0][0]) < right);
+                compendium(View {
+                    ready: false,
+                    ..view
+                });
+                assert!(draw(150., 79., 40. / 256.).iter().all(|p| p[0] == 0.));
+                assert_eq!(mido, draw(30., 175., 0.));
+                compendium(View::default());
+            }
+            interface_size(100);
         }
+    }
+
+    #[test]
+    fn partner_profile_stays_above_the_grid_and_beside_the_figure() {
+        use crate::game::{Page, View};
+        let v = View {
+            page: Page::List,
+            mode: crate::camp::PARTNER,
+            count: 7,
+            ..Default::default()
+        };
+        let (x, y, w, h) = crate::controls::geometry(v);
+        for aspect in [TALL, BASE, WIDE, ULTRA] {
+            for pct in [70, 90, 100] {
+                interface_size(pct);
+                let width = (720. * aspect).round() as u32;
+                let host =
+                    crate::ui::layout::Fit::for_view(v, pct).layout((width, 720), aspect, false);
+                let draw = |l, t, r, b, z: f32| {
+                    let mut q = [[[0.; 4]; 16]; 2];
+                    q[0][0] = [l, t, z / 256., 1.];
+                    q[1][0] = [r, b, z / 256., 1.];
+                    assert!(partner_quad(BASE / aspect, &mut q, [l, t, r, b]));
+                    q.map(|v| (v[0][0] * width as f32 / 400., v[0][1] * 3.))
+                };
+                let [tl, br] = draw(2., 85., 244., 157., 130.);
+                assert!((tl.0 - host.left - x as f32 * host.scale).abs() < 0.1);
+                assert!((br.0 - host.left - (x + 4 * w) as f32 * host.scale).abs() < 0.1);
+                assert!(br.1 < host.top + y as f32 * host.scale);
+                let [_, label] = draw(368., 222., 384., 230., 127.);
+                assert!(label.0 < width as f32 / 2. + 60.);
+                assert!(host.top + (y + 2 * h + 82) as f32 * host.scale < 219. * 3.);
+            }
+        }
+        interface_size(100);
     }
 
     #[test]

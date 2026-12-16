@@ -556,6 +556,12 @@ pub fn actions(mode: u8) -> &'static [(Pad, &'static str)] {
 pub fn action_origin(view: crate::game::View) -> (i32, i32) {
     if view.swap_sheet {
         (crate::controls::PARTY_X, 283)
+    } else if matches!(
+        view.mode,
+        crate::fusion::BOOK | crate::fusion::REGISTER | crate::fusion::PREVIOUS
+    ) {
+        // An explicitly requested legend must leave the native page tabs clear.
+        (actions_left(view.mode), 602)
     } else {
         (actions_left(view.mode), 666)
     }

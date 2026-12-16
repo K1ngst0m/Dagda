@@ -221,7 +221,25 @@ impl Ui {
                 ),
             );
         }
-        hit_test(view, (x, y))
+        hit_test(view, (x, y)).or_else(|| {
+            // Advance directly on the guest's text box. Never confirm an
+            // answer by clicking the caption once the cursor becomes live.
+            if !(156.0..1124.0).contains(&x) || !(535.0..650.0).contains(&y) {
+                return None;
+            }
+            let advance = if view.reading_question() {
+                view.shortcuts & crate::actions::CONFIRM != 0
+            } else if view.choice.is_some() || !view.ready {
+                false
+            } else if matches!(view.page, Page::Dialogue | Page::Level) {
+                crate::dialogue::actions(view.mode)
+                    .any(|(key, _)| key == zakuro_core::services::hid::PadState::A)
+            } else {
+                crate::actions::speaking(view)
+                    && view.shortcuts & (crate::actions::CONFIRM | crate::actions::NEXT) != 0
+            };
+            advance.then_some(Intent::Confirm)
+        })
     }
     fn density(&self) -> (f32, f32) {
         (
@@ -340,28 +358,22 @@ impl Ui {
             pen.x += scale.h_advance(id)
         }
     }
-    fn footer(&mut self, back: bool, can: bool) {
-        if self.compact_actions() && back && can {
-            self.hints.hidden.push([860, 632, 390, 75]);
-            return;
-        }
-        self.command_strip(back.then_some(crate::i18n::BACK), crate::i18n::OK, can);
+    fn footer(&mut self) {
+        // Use the full hit-test bounds, including the gap between buttons.
+        self.hints.hidden.push([860, 632, 390, 75]);
     }
     fn command_strip(&mut self, back: Option<&str>, confirm: &str, can: bool) {
-        if !self.gamepad() && !self.motion.inheriting() {
-            self.art(
-                "panel",
-                [0, 10, 410, 108],
-                [840, 627, 422, 93],
-                0xffffff,
-                0.95,
-            );
-        }
         use zakuro_core::services::hid::PadState as Pad;
-        if let Some(label) = back {
+        if let Some(label) = back.filter(|s| !crate::actions::implicit_hint(s)) {
             self.hint(877, 682, 155, Pad::B, label, true);
+        } else {
+            self.hints.hidden.push([860, 632, 190, 75]);
         }
-        self.hint(1050, 682, 180, Pad::A, confirm, can);
+        if crate::actions::implicit_hint(confirm) {
+            self.hints.hidden.push([1050, 632, 200, 75]);
+        } else {
+            self.hint(1050, 682, 180, Pad::A, confirm, can);
+        }
     }
     pub fn prepare_title(&mut self, size: (u32, u32), aspect: f32) {
         // Prepare static art at the final size before starting audio.
@@ -441,7 +453,6 @@ impl Ui {
         }
     }
     fn offline(&mut self, row: u8) {
-        use zakuro_core::services::hid::PadState as Pad;
         let (title, reason, detail) = if row == 3 {
             (
                 crate::i18n::ADD_ON_CONTENT,
@@ -461,7 +472,7 @@ impl Ui {
         self.center(246, 333, 788, 27., LIGHT, reason);
         self.center(246, 374, 788, 24., PALE, detail);
         self.cursor(508, 413, 264, 59);
-        self.hint(553, 451, 168, Pad::B, crate::i18n::BACK, true);
+        self.center(508, 451, 264, 26., LIGHT, crate::i18n::CLOSE);
     }
     fn slots(&mut self, game: &Game, hover: Option<u8>) {
         let view = game.view;
@@ -546,13 +557,7 @@ impl Ui {
         } else {
             self.center(145, 31, 763, 25., LIGHT, status);
         }
-        use zakuro_core::services::hid::PadState as Pad;
-        if self.compact_actions() && game.can_confirm() {
-            self.hints.hidden.push([930, 0, 314, 46]);
-        } else {
-            self.hint(932, 31, 133, Pad::B, crate::i18n::BACK, true);
-            self.hint(1089, 31, 154, Pad::A, crate::i18n::OK, game.can_confirm());
-        }
+        self.hints.hidden.push([930, 0, 314, 46]);
         for (i, slot) in game.slots.iter().enumerate() {
             let selected = i == current;
             let l = x + i as i32 * w;
@@ -782,7 +787,10 @@ impl Ui {
             self.party_sheet(game, hover);
             return;
         }
-        if !targeting && !crate::controls::cathedral(game.view) {
+        let party_preview = crate::controls::camp_sidebar(game.view);
+        if party_preview {
+            self.party_preview(game);
+        } else if !targeting && !crate::controls::cathedral(game.view) {
             self.panel(550, 24, 180, 61);
             self.center(550, 65, 180, 32., AQUA, title);
         }
@@ -794,7 +802,7 @@ impl Ui {
         if targeting && game.view.unit_zoom {
             self.unit_overview(game);
         }
-        let special = game.view.unit_zoom || (!targeting && self.camp_contents(c));
+        let special = party_preview || game.view.unit_zoom || (!targeting && self.camp_contents(c));
         for i in 0..if special { 0 } else { 12 } {
             let index = if i < 4 { i } else { i + first };
             let Some(slot) = game
@@ -1041,6 +1049,8 @@ impl Ui {
         if cathedral {
             let (l, y, width) = crate::controls::CATHEDRAL;
             self.strip(l, y - 26, width, 132);
+        } else if party_preview {
+            self.strip(x, rail - 10, crate::controls::PARTY_COMMAND_WIDTH, 193);
         } else {
             self.art(
                 "panel",
@@ -1147,7 +1157,12 @@ impl Ui {
                 );
             }
             if cmd.notice {
-                let dest = [left + (w + side) / 2 - 18, t + 58 - side, 40, 40];
+                let dest = [
+                    left + (w + side) / 2 - if w < 108 { 31 } else { 18 },
+                    t + 58 - side,
+                    40,
+                    40,
+                ];
                 self.art("list", [128, 33, 22, 22], dest, 0xffffff, 1.);
                 self.art(
                     "list",
@@ -1158,10 +1173,10 @@ impl Ui {
                 );
             }
             self.center(
-                left + 8,
+                left + if w < 108 { 2 } else { 8 },
                 t + 91,
-                w - 16,
-                26.,
+                w - if w < 108 { 4 } else { 16 },
+                if w < 108 { 22. } else { 26. },
                 if selected {
                     AQUA
                 } else if cmd.dim {
@@ -1192,31 +1207,43 @@ impl Ui {
             if let Some(cmd) = c.entries.get(c.row as usize) {
                 self.label(l + 14, y + 140, 23., LIGHT, false, &cmd.help, width - 28);
             }
-            if !self.compact_actions() {
-                use zakuro_core::services::hid::PadState as Pad;
-                self.hint(l, y + 191, width / 2, Pad::B, crate::i18n::BACK, true);
-                self.hint(
-                    l + width / 2,
-                    y + 191,
-                    width / 2,
-                    Pad::A,
-                    crate::i18n::OK,
-                    game.can_confirm(),
-                );
-            } else {
-                self.hints.hidden.push([l, y + 158, width, 51]);
-            }
+            self.hints.hidden.push([l, y + 158, width, 51]);
             return;
         }
         if let Some(cmd) = c.entries.get(c.row as usize) {
-            self.panel(30, 648, 778, 49);
-            self.label(52, 681, 23., LIGHT, false, &cmd.help, 738);
+            if party_preview {
+                let width = crate::controls::PARTY_COMMAND_WIDTH;
+                self.rect(x + 12, t + 112, width - 24, 1, 0x719fb0);
+                if !self.motion.inspecting() {
+                    self.center(x + 14, t + 144, width - 28, 23., LIGHT, &cmd.help);
+                }
+            } else {
+                self.panel(30, 648, 778, 49);
+                self.label(52, 681, 23., LIGHT, false, &cmd.help, 738);
+            }
         }
         self.camp_keys(game.view);
-        self.footer(true, game.can_confirm());
+        if !party_preview {
+            self.footer();
+        }
     }
     fn camp_keys(&mut self, view: crate::game::View) {
         for (x, y, w, key, label) in crate::actions::camp_keys(view) {
+            if !self.motion.inspecting()
+                && (view.page == Page::Camp
+                    || matches!(
+                        view.mode,
+                        2 | 108
+                            | 109
+                            | crate::fusion::COMPACT
+                            | crate::fusion::RECIPE
+                            | crate::fusion::INHERIT
+                            | crate::fusion::PARENTS
+                    ))
+            {
+                self.hints.hidden.push([x, y, w, 47]);
+                continue;
+            }
             self.hint(x, y + 30, w, key, label, true);
         }
     }
@@ -1290,10 +1317,12 @@ impl Ui {
         }
         if game.view.prompt_controls() {
             for (x, y, key, label) in crate::controls::prompt_keys(game.view) {
-                if self.compact_actions()
-                    && (crate::controls::partner_prompt(game.view)
-                        || crate::controls::story_reply(game.view)
-                        || (game.view.page == Page::Save && game.view.mode == 11))
+                if crate::actions::implicit_hint(label)
+                    || label == crate::i18n::CANCEL
+                    || game.view.page == Page::Stats
+                    || crate::controls::partner_prompt(game.view)
+                    || crate::controls::story_reply(game.view)
+                    || (game.view.page == Page::Save && game.view.mode == 11)
                 {
                     self.hints.hidden.push([x, y, 130, 46]);
                     continue;
@@ -1307,7 +1336,7 @@ impl Ui {
         }
         if game.view.page == Page::Hidden {
             if t >= 219 {
-                self.floating_help(l - 51, t - 149, w + 58, &game.help);
+                self.floating_help(l - 9, t - 12 - 79, w + 18, &game.help);
             } else {
                 self.floating_help(278, 415, 515, &game.help);
             }
@@ -1339,14 +1368,6 @@ impl Ui {
             if hover == Some(i as u8) {
                 self.rect(l + w - 5, y + 2, 3, h - 8, LIGHT);
             }
-            let inline = across
-                && !self.compact_actions()
-                && selected
-                && crate::actions::enabled(game.view, zakuro_core::services::hid::PadState::A);
-            if inline {
-                let a = self.binding(zakuro_core::services::hid::PadState::A);
-                self.keycap(l + w - 84, y + 9, 72, 32, &a, LIGHT);
-            }
             let bubble = c.speech.as_ref().filter(|s| s.rows & (1 << i) != 0);
             if bubble.is_some() {
                 let scale = ((h - 4) / 22).clamp(1, 2);
@@ -1377,7 +1398,7 @@ impl Ui {
                 if selected { AQUA } else { LIGHT },
                 true,
                 line,
-                w - 62 - if bubble.is_some() || inline { 76 } else { 0 },
+                w - 62 - if bubble.is_some() { 76 } else { 0 },
             );
         }
     }

@@ -5,6 +5,9 @@ use zakuro_core::services::hid::PadState as Pad;
 impl Ui {
     pub(super) fn database(&mut self, game: &Game, list: &List, hover: Option<u8>) {
         let view = game.view;
+        if view.compendium() && (!view.ready || view.confirming) {
+            return;
+        }
         if view.swap_sheet && view.mode == ORDER && !view.ready {
             // The live order editor is covered by the guest's question.
             return;
@@ -28,15 +31,20 @@ impl Ui {
             let height = h * list.entries.len() as i32;
             let current = view.mode == crate::fusion::REGISTER;
             self.strip(x - 16, y - 50, w + 32, height + 66);
-            self.label(x, y - 16, 23., AQUA, true, &list.heading, w - 113);
+            let heading = list
+                .heading
+                .strip_prefix(crate::i18n::COMPENDIUM)
+                .unwrap_or(&list.heading)
+                .trim_start();
+            self.label(x, y - 18, 24., AQUA, true, heading, w - 152);
             self.label(
-                x + w - 106,
-                y - 16,
-                20.,
+                x + w - 134,
+                y - 18,
+                21.,
                 LIGHT,
                 true,
                 crate::i18n::SUMMON_COST,
-                106,
+                134,
             );
             self.list_frame(x, y, w, h, list, true);
             for (i, e) in list.entries.iter().enumerate() {
@@ -50,9 +58,9 @@ impl Ui {
                     LIGHT
                 };
                 if e.id != 0 {
-                    self.face(e.id, x + 2, top + 1, h - 2);
+                    self.face(e.id, x + 3, top + 4, h - 8);
                 }
-                self.label(x + 40, top + 26, 20., color, true, &e.detail, 105);
+                self.label(x + 38, top + 26, 20., color, true, &e.detail, 104);
                 self.label(
                     x + 150,
                     top + 27,
@@ -317,22 +325,19 @@ impl Ui {
         }
         let actions = crate::database::actions(view.mode);
         let (left, top) = action_origin(view);
-        if view.swap_sheet && !self.motion.inspecting() {
+        if (view.swap_sheet
+            || matches!(
+                view.mode,
+                crate::fusion::BOOK | crate::fusion::REGISTER | crate::fusion::PREVIOUS
+            ))
+            && !self.motion.inspecting()
+        {
             self.hints
                 .hidden
                 .push([left, top, actions.len() as i32 * 155, 50]);
             return;
         }
-        if !view.swap_sheet && !self.gamepad() {
-            self.panel(left - 5, top, actions.len() as i32 * 155 + 10, 50);
-        }
         for (i, &(btn, name)) in actions.iter().enumerate() {
-            if view.swap_sheet && matches!(name, crate::i18n::BACK | crate::i18n::OK) {
-                self.hints
-                    .hidden
-                    .push([left + i as i32 * 155, top, 155, 50]);
-                continue;
-            }
             self.hint(
                 left + i as i32 * 155,
                 top + 33,

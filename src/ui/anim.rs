@@ -110,13 +110,6 @@ impl Motion {
     pub fn request_hints(&mut self, held: bool) {
         self.hint_requested = held;
     }
-    pub fn inheriting(&self) -> bool {
-        self.last.page == Page::List
-            && matches!(
-                self.last.mode,
-                crate::fusion::INHERIT | crate::fusion::PARENTS
-            )
-    }
     pub fn closing_effects(&self) -> bool {
         self.now < self.effects_until
     }
@@ -225,6 +218,7 @@ impl Motion {
         let visible = v.choice.is_some()
             || match v.page {
                 Page::Hidden => false,
+                Page::List if v.compendium() => v.ready || v.confirming,
                 Page::Field => game.map.is_some(),
                 Page::Battle => game.battle.as_ref().is_some_and(|b| b.visible()),
                 Page::Load | Page::Save => !matches!(v.mode, 10 | 11 | 21),
@@ -252,8 +246,16 @@ impl Motion {
                 && self.last.page == Page::List
                 && ((v.sorting_stock && crate::shop::stock(self.last.mode))
                     || (self.last.sorting_stock && crate::shop::stock(v.mode)));
-            self.switching =
-                self.live && (sort || (v.page == Page::Camp && self.last.page == Page::Camp));
+            // The two columns of the inheritance editor never close when
+            // the active cursor moves from parent to destination or back.
+            let editor = |v: crate::game::View| {
+                v.page == Page::List
+                    && matches!(v.mode, crate::fusion::INHERIT | crate::fusion::PARENTS)
+            };
+            self.switching = self.live
+                && (sort
+                    || (editor(v) && editor(self.last))
+                    || (v.page == Page::Camp && self.last.page == Page::Camp));
             self.born = now;
             self.moved = now;
             self.before = row;
@@ -467,6 +469,48 @@ impl Motion {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn compendium_retires_before_mido_and_rejects_stale_clicks() {
+        let mut motion = Motion::default();
+        let mut game = Game::default();
+        game.view = View {
+            page: Page::List,
+            mode: crate::fusion::BOOK,
+            ready: true,
+            count: 10,
+            ..Default::default()
+        };
+        motion.tick(&game, 1, false);
+        let point = (110., 180.);
+        assert!(matches!(
+            crate::controls::hit_test(game.view, point),
+            Some(crate::controls::Intent::Row(0))
+        ));
+        game.view.ready = false;
+        motion.tick(&game, 21, false);
+        assert!(motion.exiting());
+        assert!(crate::controls::hit_test(game.view, point).is_none());
+        motion.tick(&game, 27, false);
+        assert!(!motion.exiting() && !motion.live);
+        assert_eq!(motion.transform().0, 0.);
+        game.view.confirming = true;
+        motion.tick(&game, 28, false);
+        assert!(motion.live && !motion.exiting());
+    }
+
+    #[test]
+    fn inheritance_focus_does_not_replay_entry_animation() {
+        let mut m = Motion::default();
+        let mut game = Game::default();
+        game.view.page = Page::List;
+        game.view.mode = crate::fusion::INHERIT;
+        m.tick(&game, 10, false);
+        for (now, mode) in [(48, crate::fusion::PARENTS), (86, crate::fusion::INHERIT)] {
+            game.view.mode = mode;
+            m.tick(&game, now, false);
+            assert_eq!(m.transform(), (1., 0.));
+        }
+    }
     #[test]
     fn summon_preview_waits_for_the_outgoing_portrait_only_once() {
         let mut m = Motion::default();

@@ -119,6 +119,112 @@ fn roster_faces(d: &[u8]) -> Option<HashMap<u16, [u8; 2]>> {
     Some(faces)
 }
 
+// The second record is a face crop. The other records put parts of the
+// same painting at different offsets on screen. Measure the assembled
+// silhouette, not its packed rectangle in texture memory.
+fn split_bust(d: &[u8], id: u16, img: &Pixmap) -> Option<crate::projection::BookPose> {
+    if d.get(..12)? != b"201\0stbustup" || d.len() < 48 || u32::from(id) >= word(d, 40) {
+        return None;
+    }
+    let index = word(d, 36) as usize;
+    let group = d.get(index..)?.get(usize::from(id) * 16..)?.get(..16)?;
+    let count = usize::from(group[12]);
+    if count < 3 || img.width() != 256 || img.height() != 256 {
+        return None;
+    }
+    let at = (word(group, 0) as usize).checked_mul(20)?;
+    let records = d
+        .get(word(d, 28) as usize..index)?
+        .get(at..)?
+        .get(..count * 20)?;
+    let mut bounds = [i32::MAX, i32::MAX, i32::MIN, i32::MIN];
+    let mut bust = bounds;
+    // The 256-high canvas starts at y=-16. Measure the upper three
+    // quarters independently to find legs that trail below the torso.
+    const WAIST: i32 = -16 + 192;
+    for (i, tile) in records.chunks_exact(20).enumerate() {
+        if i == 1 {
+            continue;
+        }
+        let [u, v, w, h] = [0, 2, 4, 6].map(|k| usize::from(half(tile, k)));
+        if u + w > 256 || v + h > 256 {
+            return None;
+        }
+        let [x, y] = [8, 10].map(|k| i32::from(half(tile, k) as i16));
+        for row in 0..h {
+            let start = (row + v) * 256 + u;
+            let pixels = &img.pixels()[start..start + w];
+            let Some(first) = pixels.iter().position(|p| p.alpha() >= 48) else {
+                continue;
+            };
+            let last = pixels.iter().rposition(|p| p.alpha() >= 48)?;
+            let py = y + row as i32;
+            let extend = |rect: &mut [i32; 4]| {
+                rect[0] = rect[0].min(x + first as i32);
+                rect[1] = rect[1].min(py);
+                rect[2] = rect[2].max(x + last as i32 + 1);
+                rect[3] = rect[3].max(py + 1);
+            };
+            extend(&mut bounds);
+            if py < WAIST {
+                extend(&mut bust);
+            }
+        }
+    }
+    if bounds[0] >= bounds[2] {
+        return None;
+    }
+    // A trailing leg can extend well beyond a waist-up painting. Use
+    // the bottom rail to frame it only if that recovers substantial width.
+    let framed = bounds[1] <= -15
+        && bounds[3] >= 239
+        && bust[3] == WAIST
+        && (bounds[2] - bounds[0]) * 4 > (bust[2] - bust[0]) * 5;
+    if framed {
+        bounds = bust;
+    }
+    // The compendium places the pose two guest pixels right of its TTD origin.
+    Some(crate::projection::BookPose {
+        bounds: [
+            bounds[0] as f32 + 2.,
+            bounds[1] as f32,
+            bounds[2] as f32 + 2.,
+            bounds[3] as f32,
+        ],
+        framed,
+    })
+}
+
+#[test]
+fn book_pose_uses_tile_destinations_and_skips_the_face_crop() {
+    let mut d = [0u8; 48 + 20 * 4 + 16];
+    d[..12].copy_from_slice(b"201\0stbustup");
+    for (at, n) in [(28, 48u32), (36, 128), (40, 1), (140, 4)] {
+        d[at..at + 4].copy_from_slice(&n.to_le_bytes());
+    }
+    for (record, values) in d[48..128].chunks_exact_mut(20).zip([
+        [56i16, 0, 200, 256, 200, -16],
+        [117, 31, 91, 145, 0, 0],
+        [0, 102, 56, 154, 144, 86],
+        [0, 0, 48, 44, 96, 196],
+    ]) {
+        for (b, v) in record.chunks_exact_mut(2).zip(values) {
+            b.copy_from_slice(&v.to_le_bytes());
+        }
+    }
+    let mut img = Pixmap::new(256, 256).unwrap();
+    for (x, y) in [(117, 31), (193, 0), (198, 255), (11, 191), (1, 43)] {
+        img.data_mut()[4 * (256 * y + x) + 3] = 255;
+    }
+    let pose = split_bust(&d, 0, &img).unwrap();
+    assert!(pose.framed);
+    assert_eq!(pose.bounds, [157., -16., 340., 176.]);
+    assert!(split_bust(&d[..143], 0, &img).is_none());
+    assert!(split_bust(&d, 1, &img).is_none());
+    d[48] = 57;
+    assert!(split_bust(&d, 0, &img).is_none());
+}
+
 #[test]
 fn roster_uses_the_group_index_even_with_extra_sprite_tiles() {
     let mut data = [0u8; 48 + 5 * 20 + 3 * 16];
@@ -148,6 +254,8 @@ pub(super) struct Art {
     pub difficulty: [String; 5],
     pub sheets: HashMap<&'static str, Pixmap>,
     pub portraits: HashMap<u16, Option<(Pixmap, tiny_skia::IntRect)>>,
+    bust_sheet: Vec<u8>,
+    split_busts: HashMap<u16, Option<crate::projection::BookPose>>,
     pub roster_faces: HashMap<u16, [u8; 2]>,
     pub faces: HashMap<u16, [u8; 2]>,
     pub places: HashMap<u16, Option<Pixmap>>,
@@ -167,6 +275,7 @@ impl Art {
             ("war", "battlelow/battle_low001"),
             ("hit", "battlelow/battle_hit"),
             ("hit_digits", "NUMBERFONT/number003"),
+            ("hero-eye", "faceiconall/info_face_hero"),
             ("faces", "faceiconall/faceiconall"),
             ("faces2", "faceiconall/faceiconall_002"),
             ("help", "buttonhelp/button_help"),
@@ -212,14 +321,15 @@ impl Art {
                 .and_then(|b| crate::data::difficulty_label(codec, b, i as u8))
                 .unwrap_or_default()
         });
+        let bust_sheet = read(t, "tex/stbustup.ttd").unwrap_or_default();
         Self {
             font,
             difficulty,
             sheets,
             portraits: HashMap::new(),
-            roster_faces: read(t, "tex/stbustup.ttd")
-                .and_then(|d| roster_faces(&d))
-                .unwrap_or_default(),
+            roster_faces: roster_faces(&bust_sheet).unwrap_or_default(),
+            bust_sheet,
+            split_busts: HashMap::new(),
             faces: HashMap::new(),
             places: HashMap::new(),
         }
@@ -277,6 +387,13 @@ impl Art {
                 ))
             });
         self.portraits.insert(id, pic);
+    }
+    pub fn book_pose(&mut self, id: u16) -> Option<crate::projection::BookPose> {
+        let (img, _) = self.portraits.get(&id)?.as_ref()?;
+        *self
+            .split_busts
+            .entry(id)
+            .or_insert_with(|| split_bust(&self.bust_sheet, id, img))
     }
 }
 

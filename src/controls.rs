@@ -27,8 +27,30 @@ pub const fn list_geometry(page: Page) -> (i32, i32, i32, i32) {
     }
 }
 pub const PARTY_X: i32 = 31;
-#[cfg(test)]
-const PARTY_RIGHT: i32 = 1280 - PARTY_X;
+// The two skill panes share their vertical edges with the stat columns.
+pub const INHERIT_WIDTH: i32 = 336;
+pub const PARENT_X: i32 = PARTY_X + INHERIT_WIDTH + 10;
+pub const RESULT_RIGHT: i32 = PARENT_X + INHERIT_WIDTH;
+pub const BOOK_STATS_X: i32 = 462;
+pub const BOOK_ART_X: i32 = 838;
+// Reserve room for a wide bust between the compendium's title and
+// page rails. Keep the hit targets, list and guest stat sheet in the
+// same coordinate system when the columns have to fit a narrow window.
+pub fn book_layout(width: f32, height: f32, scale: f32) -> (f32, f32) {
+    let available = width - 0.76 * height.min(width / crate::projection::BASE);
+    let scale = scale.min(available / BOOK_ART_X as f32);
+    ((available - BOOK_ART_X as f32 * scale).max(0.) / 3., scale)
+}
+
+pub const PARTNER_LEFT: i32 = 42;
+pub const PARTNER_WIDTH: i32 = 704;
+pub const PARTNER_HELP: i32 = 560;
+pub const PARTNER_KEYS: [(i32, i32, Pad, &str); 3] = [
+    (PARTNER_LEFT + 10, 162, Pad::L, crate::i18n::SKILLS),
+    (PARTNER_LEFT + 178, 162, Pad::R, crate::i18n::SKILLS),
+    (PARTNER_LEFT + 482, 226, Pad::A, crate::i18n::SET_MAIN),
+];
+pub const PARTY_RIGHT: i32 = 1249;
 pub const PICKER_LABEL: i32 = 112;
 pub const PICKER_STEP: i32 = 98;
 pub const PICKER_WIDTH: i32 = PICKER_LABEL + 4 * PICKER_STEP - 5;
@@ -42,6 +64,13 @@ pub fn party_origin(width: f32, height: f32, scale: f32) -> (f32, f32) {
     let margin = (height - 860. * scale).max(0.) * 0.5;
     (0.15 * extra, height - 720. * scale - margin)
 }
+pub const PARTY_PREVIEW: i32 = 515;
+pub const PARTY_COMMAND_WIDTH: i32 = PARTY_RIGHT - PARTY_PREVIEW;
+pub const PARTY_COMMAND_TOP: i32 = 499;
+pub fn camp_sidebar(view: View) -> bool {
+    view.page == Page::Camp && matches!(view.mode, 1..=4 | 6 | 7 | 9)
+}
+
 pub fn unit_left(view: View) -> i32 {
     if view.swap_sheet {
         PARTY_X
@@ -137,10 +166,21 @@ pub fn cathedral(view: View) -> bool {
 }
 // The guest exposes a six-row scrolling window, in column-major order.
 // Translate only the visible cells, never the persistent skill inventory.
-pub fn skill_cell(pos: u8) -> (i32, i32, i32, i32) {
+pub fn skill_cell(view: View, pos: u8) -> (i32, i32, i32, i32) {
+    let lift = view.battle_lift();
+    if view.short_skills() {
+        // One column takes the place of the command tiles. The last row
+        // stays just above the description, even for a single joint skill.
+        return (
+            960,
+            642 - lift + (i32::from(pos) - i32::from(view.count)) * 40,
+            300,
+            40,
+        );
+    }
     (
         437 + i32::from(pos / 3) * 411,
-        584 + i32::from(pos % 3) * 40,
+        584 - lift + i32::from(pos % 3) * 40,
         396,
         40,
     )
@@ -149,7 +189,7 @@ fn skill_hit(v: View, x: f32, y: f32) -> Option<Intent> {
     let start = v.skill_start;
     let visible = v.count.saturating_sub(start).min(6);
     if let Some(pos) = v.row.checked_sub(start).filter(|&p| p < visible) {
-        let (l, t, w, _) = skill_cell(pos);
+        let (l, t, w, _) = skill_cell(v, pos);
         if ((l - 16) as f32..(l + w) as f32).contains(&x)
             && ((t - 4) as f32..(t + 42) as f32).contains(&y)
         {
@@ -157,12 +197,13 @@ fn skill_hit(v: View, x: f32, y: f32) -> Option<Intent> {
         }
     }
     for pos in 0..visible {
-        let (l, t, w, h) = skill_cell(pos);
+        let (l, t, w, h) = skill_cell(v, pos);
         if (l as f32..(l + w) as f32).contains(&x) && (t as f32..(t + h) as f32).contains(&y) {
             return Some(Intent::Row(start + pos));
         }
     }
     if v.count > 6 && (1247.0..1269.0).contains(&x) {
+        let y = y + v.battle_lift() as f32;
         if (584.0..604.0).contains(&y) {
             return Some(Intent::Shortcut(Pad::UP));
         }
@@ -187,6 +228,8 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
         (443, 344, 394, 57)
     } else if view.skill_change && view.choice.is_some() {
         (57, 312, 424, 58)
+    } else if view.compendium() && view.choice.is_some() {
+        (42, 376, BOOK_STATS_X - 42 - 36, 51)
     } else if partner_prompt(view) {
         (352, 650, 288, 53)
     } else if view.page == Page::Stats && view.choice.is_some() {
@@ -217,9 +260,9 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
         };
         (824, top, 394, gap)
     } else if view.page == Page::List && view.mode == crate::fusion::INHERIT {
-        (642, 494 - i32::from(view.count.min(8)) * 36, 276, 36)
+        (PARTY_X + 14, 392, INHERIT_WIDTH - 28, 31)
     } else if view.page == Page::List && view.mode == crate::fusion::PARENTS {
-        (954, 154, 286, 38)
+        (PARENT_X + 14, 392, INHERIT_WIDTH - 28, 30)
     } else if view.page == Page::List && crate::fusion::search_page(view.mode) {
         (39, 106, 433, 39)
     } else if view.page == Page::List && view.mode == crate::inventory::MIKADO {
@@ -238,7 +281,7 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
                 (42, 633 - 36 * i32::from(view.count.min(4)), 363, 36)
             }
             crate::fusion::BOOK | crate::fusion::REGISTER | crate::fusion::PREVIOUS => {
-                (35, 158, 382, 34)
+                (42, 166, BOOK_STATS_X - 42 - 36, 37)
             }
             crate::fusion::RECOMMENDED => (699, 490 - 94 * i32::from(view.count.min(3)), 527, 94),
             crate::database::ANALYZE => (659, 135, 201, 36),
@@ -293,15 +336,11 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
     } else if view.page == Page::List && (crate::shop::APPRAISE..=139).contains(&view.mode) {
         (653, 192, 585, 37)
     } else if view.page == Page::List && view.mode == 2 {
-        (679, 135, 553, 35)
+        (45, 348, 783, 31)
     } else if view.page == Page::List && view.mode == crate::camp::PARTNER {
         let cols = i32::from(view.count.clamp(1, 4));
-        (
-            640 - 143 * cols,
-            557 - 79 * i32::from(view.count.saturating_sub(1) / 4),
-            286,
-            79,
-        )
+        let rows = i32::from(view.count.max(1).div_ceil(4));
+        (PARTNER_LEFT, 388, PARTNER_WIDTH / cols, 168 / rows.max(2))
     } else if view.page == Page::List && view.mode == crate::journal::MODE {
         (36, 619, 420, 40)
     } else if view.page == Page::List && view.mode == 108 {
@@ -312,7 +351,11 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
         (669, 195, 570, 65)
     } else if view.page == Page::Camp {
         let count = (view.count as i32).max(1);
-        if cathedral(view) {
+        if camp_sidebar(view) {
+            // Partner list and Assist occupy the left side of Party.
+            let step = PARTY_COMMAND_WIDTH / count;
+            (PARTY_PREVIEW, PARTY_COMMAND_TOP, step, 111)
+        } else if cathedral(view) {
             let (x, y, width) = CATHEDRAL;
             let w = (width / count).min(160);
             (x + (width - w * count) / 2, y, w, 107)
@@ -323,7 +366,7 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
     } else if view.page == Page::Battle {
         let h = 46.min(500 / (view.count as i32).max(1));
         if view.mode == 8 {
-            (38, 65, 363, if view.count >= 5 { 32 } else { 37 })
+            skill_cell(view, 0)
         } else if view.mode == 1 {
             let count = i32::from(view.count);
             let w = (524 / count.max(1)).min(83);
@@ -533,7 +576,7 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
         && view.mode < crate::fusion::FIRST
         && (view.choice.is_none() || crate::actions::speaking(view))
     {
-        if view.battle_bar() && view.mode == 23 {
+        if view.opening_skills || view.battle_bar() && view.mode == 23 {
             return None;
         }
         for (l, t, key, _) in crate::actions::actions(view) {
@@ -567,24 +610,6 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
         }
         if view.skill_grid() {
             return skill_hit(view, x, y);
-        }
-        if view.page == Page::Battle && view.mode == 8 && view.choice.is_none() {
-            let (l, t, w, h) = geometry(view);
-            // Navigation targets are absolute, even when only six skills fit.
-            let current = t + (i32::from(view.row) - i32::from(view.skill_start)) * h;
-            if (l as f32 - 32.0..(l + w) as f32).contains(&x)
-                && (current as f32 - 6.0..(current + h + 6) as f32).contains(&y)
-                && view.row < view.count
-            {
-                return Some(Intent::Row(view.row));
-            }
-            if (l as f32..(l + w) as f32).contains(&x)
-                && (t as f32..(t + h * i32::from(view.count.min(6))) as f32).contains(&y)
-            {
-                return Some(Intent::Row(
-                    view.skill_start + ((y - t as f32) / h as f32) as u8,
-                ));
-            }
         }
         if view.page == Page::Battle && matches!(view.mode, 1 | 19) && view.choice.is_none() {
             let (l, t, w, h) = geometry(view);
@@ -671,17 +696,25 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
     }
     if view.choice.is_none() && view.page == Page::List && view.mode == crate::camp::PARTNER {
         let cols = i32::from(view.count.min(4));
-        if (l as f32..(l + cols * w) as f32).contains(&x) && (t as f32..636.).contains(&y) {
+        if (l as f32..(l + cols * w) as f32).contains(&x)
+            && (t as f32..(t + h * i32::from(view.count.div_ceil(4))) as f32).contains(&y)
+        {
             let i = 4 * ((y as i32 - t) / h) + (x as i32 - l) / w;
             return (i < i32::from(view.count)).then_some(Intent::Row(i as u8));
         }
-        return match (x, y) {
-            (630.0..750.0, 655.0..708.0) => Some(Intent::Shortcut(Pad::L)),
-            (750.0..870.0, 655.0..708.0) => Some(Intent::Shortcut(Pad::R)),
-            (877.0..1050.0, 655.0..708.0) => Some(Intent::Back),
-            (1050.0..1250.0, 655.0..708.0) => Some(Intent::Confirm),
-            _ => None,
-        };
+        return PARTNER_KEYS
+            .into_iter()
+            .find(|&(x0, width, _, _)| {
+                (x0 as f32..(x0 + width) as f32).contains(&x)
+                    && ((PARTNER_HELP + 12) as f32..(PARTNER_HELP + 62) as f32).contains(&y)
+            })
+            .map(|(_, _, key, _)| {
+                if key == Pad::A {
+                    Intent::Confirm
+                } else {
+                    Intent::Shortcut(key)
+                }
+            });
     }
     if view.choice.is_none()
         && view.page == Page::List
@@ -938,7 +971,7 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
             }
             return None;
         }
-        if view.page == Page::Title {
+        if view.page == Page::Title || camp_sidebar(view) {
             return None;
         }
     } else if !(view.page == Page::Battle && matches!(view.mode, 1 | 8) && view.choice.is_none())
@@ -1066,7 +1099,9 @@ impl Navigation {
         let side = i8::from(right) - i8::from(left);
         let pressed = side != 0 && side != self.skill_side;
         self.skill_side = side;
-        if !v.skill_grid() || !(left || right) {
+        // A single column has no horizontal neighbour. Left/Right belong
+        // to the guest command strip (e.g. Skill -> Swap).
+        if !v.skill_grid() || v.short_skills() || v.partner_line || !(left || right) {
             return;
         }
         input
@@ -1303,6 +1338,34 @@ mod tests {
         assert!(hit_test(v, source).is_none());
         v.count = 12;
         assert!(matches!(hit_test(v, source), Some(Intent::Row(6))));
+    }
+    #[test]
+    fn healing_picker_only_confirms_lit_portraits_in_either_density() {
+        for zoom in [false, true] {
+            let v = View {
+                page: Page::Units,
+                mode: 2,
+                count: 12,
+                ready: true,
+                swap_sheet: true,
+                unit_zoom: zoom,
+                group_targets: 0x78f,
+                stock: Some((7, 8)),
+                ..View::default()
+            };
+            for i in 0..12 {
+                let (x, y, w, h) = party_cell(v, i);
+                let p = ((x + w / 2) as f32, (y + h - 2) as f32);
+                assert_eq!(
+                    matches!(hit_test(v, p), Some(Intent::Confirm)),
+                    v.group_targets & (1 << i) != 0
+                );
+                assert!(
+                    matches!(hit_test(View {group_targets:0,..v},p),Some(Intent::Row(row)) if row as usize==i)
+                );
+            }
+            assert!(hit_test(v, (760., 410.)).is_none());
+        }
     }
     #[test]
     fn group_cast_selects_the_whole_grid_without_cursor_navigation() {
@@ -2005,6 +2068,39 @@ mod tests {
         assert!(arrow(v, 7).is_none());
     }
     #[test]
+    fn short_skill_lists_leave_horizontal_input_to_the_command_strip() {
+        let mut game = Game::default();
+        let mut nav = Navigation::default();
+        for count in 1..=3 {
+            game.view = View {
+                page: Page::Battle,
+                mode: 8,
+                count,
+                ready: true,
+                shortcuts: 0x225,
+                ..Default::default()
+            };
+            for buttons in [Pad::RIGHT, Pad::LEFT, Pad::A, Pad::B] {
+                let mut input = InputState {
+                    buttons,
+                    ..Default::default()
+                };
+                nav.apply(&game, &mut input, 1);
+                assert_eq!(input.buttons, buttons);
+                assert!(nav.target.is_none());
+            }
+        }
+        let bridge = View {
+            mode: 9,
+            count: 0,
+            opening_skills: true,
+            ..game.view
+        };
+        for p in [(985., 610.), (120., 91.), (72., 542.), (660., 538.)] {
+            assert!(hit_test(bridge, p).is_none());
+        }
+    }
+    #[test]
     fn skill_column_press_targets_a_real_cell_and_preserves_cancel() {
         let mut g = Game::default();
         g.view = View {
@@ -2088,13 +2184,13 @@ mod tests {
                         ..Default::default()
                     };
                     for n in 0..6 {
-                        let (x, y, w, h) = skill_cell(n);
+                        let (x, y, w, h) = skill_cell(view, n);
                         let point = ((x + w / 2) as f32, (y + h / 2) as f32);
                         assert!(
                             matches!(hit_test(view,point), Some(Intent::Row(index)) if index==start+n)
                         );
                     }
-                    let (x, sy, _, _) = skill_cell(selected - start);
+                    let (x, sy, _, _) = skill_cell(view, selected - start);
                     assert!(
                         matches!(hit_test(view,((x-15)as f32,(sy-4)as f32)),Some(Intent::Row(index)) if index==selected)
                     );
@@ -2585,12 +2681,13 @@ mod tests {
             shortcuts: 7,
             ..Default::default()
         };
-        for (x, k) in [(720., Pad::L), (849., Pad::R), (987., Pad::X)] {
-            assert!(matches!(hit_test(v,(x,39.)),Some(Intent::Shortcut(key)) if key==k));
+        for (x, k) in [(110., Pad::L), (218., Pad::R), (359., Pad::X)] {
+            assert!(matches!(hit_test(v,(x,302.)),Some(Intent::Shortcut(key)) if key==k));
         }
-        assert!(matches!(hit_test(v, (970., 659.)), Some(Intent::Back)));
-        assert!(hit_test(v, (720., 604.)).is_none());
-        assert!(matches!(hit_test(v, (720., 501.)), Some(Intent::Row(10))));
+        assert!(hit_test(v, (720., 39.)).is_none());
+        assert!(hit_test(v, (720., 302.)).is_none());
+        assert!(hit_test(v, (1110., 410.)).is_none());
+        assert!(matches!(hit_test(v, (720., 671.)), Some(Intent::Row(10))));
     }
     #[test]
     fn vendor_receipt_takes_over_the_list_and_its_keys() {
@@ -2679,19 +2776,47 @@ mod tests {
             mode: 8,
             count: 5,
             partner_line: true,
+            battle_info: true,
             shortcuts: 0x227,
             ..Default::default()
         };
         assert!(hit_test(v, (1160., 671.)).is_none());
-        assert!(matches!(hit_test(v, (1160., 611.)), Some(Intent::Confirm)));
-        assert!(matches!(hit_test(v, (125., 85.)), Some(Intent::Row(0))));
+        assert!(hit_test(v, (1160., 611.)).is_none());
+        assert!(hit_test(v, (125., 85.)).is_none());
+        assert!(matches!(hit_test(v, (1160., 455.)), Some(Intent::Confirm)));
+        assert!(matches!(hit_test(v, (1160., 520.)), Some(Intent::Row(3))));
+        assert!(matches!(hit_test(v, (490., 520.)), Some(Intent::Row(0))));
         assert!(hit_test(v, (125., 289.)).is_none());
-        v.partner_line = false;
+        v.battle_info = false;
         assert!(hit_test(v, (1160., 671.)).is_none());
         assert!(matches!(hit_test(v, (1160., 611.)), Some(Intent::Row(3))));
         assert!(matches!(hit_test(v, (1160., 540.)), Some(Intent::Confirm)));
     }
 
+    #[test]
+    fn party_commands_leave_the_partner_list_and_description_inert() {
+        let v = View {
+            page: Page::Camp,
+            mode: 4,
+            count: 5,
+            ready: true,
+            shortcuts: 0x2a0,
+            ..View::default()
+        };
+        let (left, top, w, _) = geometry(v);
+        for i in 0..5 {
+            assert!(
+                matches!(hit_test(v,((left+i*w+w/2) as f32,(top+25) as f32)),Some(Intent::Row(j)) if i==i32::from(j))
+            );
+        }
+        assert!(hit_test(v, (338., 510.)).is_none());
+        assert!(hit_test(v, (620., 641.)).is_none());
+        assert!(hit_test(v, (1140., 680.)).is_none());
+        assert!(matches!(
+            hit_test(v, (914., 636.)),
+            Some(Intent::Shortcut(Pad::Y))
+        ));
+    }
     #[test]
     fn camp_shortcuts_require_matching_button_help() {
         let mut v = View {
@@ -2814,10 +2939,25 @@ mod tests {
         ));
         assert!(hit_test(prompt, (1000., 244.)).is_none());
         assert!(matches!(
-            hit_test(game.view, (200., 580.)),
+            hit_test(game.view, (140., 503.)),
             Some(Intent::Row(4))
         ));
-        assert!(hit_test(game.view, (550., 580.)).is_none());
+        assert!(hit_test(game.view, (550., 503.)).is_none());
+        assert!(hit_test(game.view, (1100., 680.)).is_none());
+        for count in 1..=12 {
+            let view = View { count, ..game.view };
+            let (x, y, w, h) = geometry(view);
+            for row in 0..count {
+                let i = i32::from(row);
+                let point = (
+                    (x + w * (i % 4) + w / 2) as f32,
+                    (y + h * (i / 4) + h / 2) as f32,
+                );
+                assert!(matches!(hit_test(view,point),Some(Intent::Row(r)) if r==row));
+            }
+            assert!(y + h * i32::from(count.div_ceil(4)) <= PARTNER_HELP);
+            assert!(hit_test(view, (800., 480.)).is_none());
+        }
         let mut nav = Navigation::default();
         assert!(nav.command(&game, game.view, Intent::Row(1), 10));
         let mut input = InputState::default();
@@ -2920,17 +3060,35 @@ mod tests {
             count: 4,
             ..Default::default()
         };
-        assert!(matches!(hit_test(v, (709., 450.)), Some(Intent::Row(2))));
-        assert!(hit_test(v, (1060., 210.)).is_none());
-        assert!(hit_test(v, (630., 450.)).is_none());
+        let check = |v: View, other_mode| {
+            let (x, y, w, h) = geometry(v);
+            let (other, _, _, _) = geometry(View {
+                mode: other_mode,
+                ..v
+            });
+            for row in 0..v.count {
+                let cursor = View { row, ..v };
+                let top = y + i32::from(row) * h;
+                for p in [(x - 15, top - 2), (x + w - 1, top + h + 1)] {
+                    assert!(
+                        matches!(hit_test(cursor,(p.0 as f32,p.1 as f32)),Some(Intent::Row(n)) if n==row)
+                    );
+                }
+                assert!(hit_test(cursor, ((other + 25) as f32, (top + 5) as f32)).is_none());
+            }
+            assert!(hit_test(v, (1060., 210.)).is_none());
+            assert!(matches!(
+                hit_test(v, (85., 300.)),
+                Some(Intent::Shortcut(Pad::X))
+            ));
+            let busy = View { ready: false, ..v };
+            assert!(hit_test(busy, (85., 300.)).is_none());
+            assert!(hit_test(busy, (x as f32, y as f32)).is_none());
+        };
+        check(v, crate::fusion::PARENTS);
         v.mode = crate::fusion::PARENTS;
         v.count = 10;
-        assert!(matches!(hit_test(v, (1060., 210.)), Some(Intent::Row(1))));
-        assert!(hit_test(v, (709., 450.)).is_none());
-        assert!(matches!(
-            hit_test(v, (1100., 538.)),
-            Some(Intent::Shortcut(Pad::X))
-        ));
+        check(v, crate::fusion::INHERIT);
     }
     #[test]
     fn overwrite_rows_only_take_clicks_after_the_question() {
@@ -2996,18 +3154,20 @@ mod tests {
         v.mode = crate::fusion::BOOK;
         v.count = 10;
         assert!(hit_test(v, (780., 515.)).is_none());
-        assert!(matches!(hit_test(v, (230., 481.)), Some(Intent::Row(9))));
+        assert!(matches!(hit_test(v, (230., 517.)), Some(Intent::Row(9))));
         assert!(hit_test(v, (780., 545.)).is_none());
-        assert!(hit_test(v, (230., 515.)).is_none());
-        let (_, top, _, step) = geometry(v);
-        assert!(top + step * 10 + 21 + 79 < 201 * 3);
-        let left = crate::database::actions_left(v.mode) as f32;
+        assert!(hit_test(v, (230., 550.)).is_none());
+        let (x, top, w, step) = geometry(v);
+        assert!(top + step * 10 + 16 + 78 < 219 * 3);
+        assert!(x + w + 24 < BOOK_STATS_X);
+        let (left, toolbar) = crate::database::action_origin(v);
+        let left = left as f32;
         assert!(matches!(
-            hit_test(v, (left + 330., 688.)),
+            hit_test(v, (left + 330., (toolbar + 22) as f32)),
             Some(Intent::Shortcut(Pad::Y))
         ));
         assert!(matches!(
-            hit_test(v, (left + 494., 688.)),
+            hit_test(v, (left + 494., (toolbar + 22) as f32)),
             Some(Intent::Shortcut(Pad::X))
         ));
     }

@@ -256,11 +256,10 @@ impl Ui {
             use sdl3::gamepad::Button::{East, LeftStick, South};
             let controls: &[(sdl3::gamepad::Button, &str)] = match m.page {
                 _ if m.listening => &[(LeftStick, crate::i18n::CANCEL)],
-                Tab::Main if m.row == 2 => &[(South, crate::i18n::MUTE), (East, crate::i18n::BACK)],
+                Tab::Main if m.row == 2 => &[(South, crate::i18n::MUTE)],
                 Tab::Main if matches!(m.row, 3..=5 | 13) => &[],
                 Tab::Main | Tab::Keys | Tab::Buttons | Tab::Custom | Tab::Gain | Tab::Style => &[
                     (South, crate::i18n::SELECT),
-                    (East, crate::i18n::BACK),
                     (LeftStick, crate::i18n::RESUME),
                 ],
                 Tab::Textures(
@@ -271,7 +270,7 @@ impl Ui {
                     if m.mods.failure().is_none()
                         && (m.page != Tab::Mods || m.row + 1 == rows.len()) =>
                 {
-                    &[(South, crate::i18n::SELECT), (East, crate::i18n::BACK)]
+                    &[(South, crate::i18n::SELECT)]
                 }
                 Tab::Mods if m.mods.editable() => &[
                     (South, crate::i18n::SELECT),
@@ -299,7 +298,6 @@ impl Ui {
                 Tab::Main if matches!(m.row, 3..=5 | 13) => &[],
                 Tab::Main | Tab::Keys | Tab::Buttons | Tab::Custom | Tab::Gain | Tab::Style => &[
                     (crate::i18n::ENTER, crate::i18n::SELECT),
-                    ("Esc", crate::i18n::BACK),
                     ("F1", crate::i18n::RESUME),
                 ],
                 Tab::Textures(
@@ -310,10 +308,7 @@ impl Ui {
                     if m.mods.failure().is_none()
                         && (m.page != Tab::Mods || m.row + 1 == rows.len()) =>
                 {
-                    &[
-                        (crate::i18n::ENTER, crate::i18n::SELECT),
-                        ("Esc", crate::i18n::BACK),
-                    ]
+                    &[(crate::i18n::ENTER, crate::i18n::SELECT)]
                 }
                 Tab::Mods if m.mods.editable() && rows.len() > 1 => &[
                     (crate::i18n::ENTER, crate::i18n::TOGGLE_PACKAGE),
@@ -373,7 +368,7 @@ impl Ui {
         } else if matches!(m.page, Tab::Quit | Tab::Restart | Tab::Languages) {
             crate::i18n::UNSAVED_PROGRESS_WILL_BE_LOST
         } else {
-            crate::i18n::ENTER_SELECT_ESC_BACK_F1_RESUME
+            crate::i18n::ENTER_SELECT_F1_RESUME
         };
         self.center(306, y + height + 49, 665, 22., PALE, hint);
     }
