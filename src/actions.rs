@@ -397,6 +397,8 @@ pub fn command_menu(v: View) -> bool {
 pub fn key_width(v: View) -> i32 {
     if command_menu(v) {
         124
+    } else if v.page == Page::Units && v.mode == 2 && v.swap_sheet {
+        (crate::controls::PICKER_WIDTH + 1) / 4
     } else {
         KEY_WIDTH
     }

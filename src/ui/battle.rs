@@ -657,7 +657,7 @@ impl Ui {
         let (color, alpha) = self.motion.cast_light(u.id);
         self.shade(x, y, size, size, color, alpha);
     }
-    fn target_party(&mut self, b: &crate::battle::Battle, y: i32) {
+    fn target_party(&mut self, b: &crate::battle::Battle, y: i32) -> i32 {
         let mut x = 24;
         for (i, slot) in b
             .party
@@ -728,6 +728,7 @@ impl Ui {
             }
             x += 163;
         }
+        x - 24 - 4
     }
     fn horde_target(&mut self, faces: [u16; 5], x: i32, y: i32) {
         self.damage.track(&mut self.canvas, [x, y, 305, 30], false);
@@ -827,23 +828,30 @@ impl Ui {
             if let (Some(skill), Some(Some(u))) =
                 (b.skill.as_deref(), b.party.get(b.actor as usize))
             {
-                self.metal_row(33, 10, 397, 50);
-                self.battle_portrait(u, 36, 13, 44);
-                self.label(86, 43, 23., AQUA, true, &u.name, 93);
+                // Size the summary to the translated names. A cost badge
+                // adds width instead of taking it from the skill name.
+                let actor_w = self.pixels(&u.name, 23.).clamp(68, 148);
+                let icon_x = 86 + actor_w;
+                let skill_x = icon_x + if b.skill_icon.is_some() { 46 } else { 0 };
+                let badge = if b.cost > 0 { 93 } else { 0 };
+                let end = crate::actions::actions(game.view)
+                    .find(|&(_, y, _, label)| {
+                        game.view.target_strip && y < 60 && !crate::actions::implicit_hint(label)
+                    })
+                    .map_or(690, |(x, _, _, _)| x - 8);
+                let skill_w = self
+                    .pixels(skill, 27.)
+                    .min((end - skill_x - badge - 10).max(1));
+                let right = skill_x + skill_w + 10 + badge;
+                self.metal_row(24, 10, right - 24, 50);
+                self.battle_portrait(u, 27, 13, 44);
+                self.figures(77, 43, Self::type_size(23.), AQUA, &u.name, actor_w);
                 if let Some(icon) = b.skill_icon {
-                    self.affinity_icon(icon, 185, 18, 33, b.skill_rank, true);
+                    self.affinity_icon(icon, icon_x, 18, 33, b.skill_rank, true);
                 }
-                self.label(
-                    231,
-                    44,
-                    27.,
-                    LIGHT,
-                    true,
-                    skill,
-                    if b.cost > 0 { 101 } else { 192 },
-                );
+                self.figures(skill_x, 44, Self::type_size(27.), LIGHT, skill, skill_w);
                 if b.cost > 0 {
-                    self.price_mp(337, 35, b.cost, false, false);
+                    self.price_mp(right - badge, 35, b.cost, false, false);
                 }
                 if game.view.target_strip {
                     // Separate the top summary and bottom strip on taller screens.
@@ -891,7 +899,8 @@ impl Ui {
                     self.action_bar(game);
                 }
                 if self.motion.inspecting() {
-                    self.target_party(b, 78);
+                    let width = self.target_party(b, 78);
+                    self.strip_help(24, 162, width.max(648), &game.help);
                 }
                 return;
             }

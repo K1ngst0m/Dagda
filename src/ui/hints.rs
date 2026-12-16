@@ -91,13 +91,12 @@ impl Ui {
             // Mouse/keyboard users can inspect and click optional commands
             // while holding F3 or the middle mouse button.
             let swap = v.page == Page::Units && v.swap_sheet;
+            let w = crate::actions::key_width(v);
             if implicit_hint(label)
                 || (v.choice.is_some() && label == crate::i18n::CANCEL)
                 || (swap && !self.motion.inspecting())
             {
-                self.hints
-                    .hidden
-                    .push([x, y, crate::actions::KEY_WIDTH, 47]);
+                self.hints.hidden.push([x, y, w, 47]);
                 continue;
             }
             let battle = v.page == Page::Battle
@@ -116,15 +115,12 @@ impl Ui {
                     && v.ready
                     && !crate::actions::transitioning(v)
                 {
-                    self.battle_key(x, y, crate::actions::KEY_WIDTH, key, label);
+                    self.battle_key(x, y, w, key, label);
                 } else {
-                    self.hints
-                        .hidden
-                        .push([x, y, crate::actions::KEY_WIDTH, 47]);
+                    self.hints.hidden.push([x, y, w, 47]);
                 }
                 continue;
             }
-            let w = crate::actions::KEY_WIDTH;
             self.hint(x, y + 32, w - 2, key, label, true);
         }
     }

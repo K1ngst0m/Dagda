@@ -70,6 +70,7 @@ std::thread_local! {
     static TARGETING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static RELIC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static FIELD_BANNER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static MAPPER: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
     static WORLD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     // The dark strip precedes its individual glyph draws. Carry the
     // measured run width across vblanks, resetting on exit from the map.
@@ -214,6 +215,20 @@ pub fn compendium(view: crate::game::View) {
 }
 pub fn take_battle_info() -> bool {
     BATTLE_INFO.replace(false)
+}
+// The prompt slides off by four guest pixels every two display ticks.
+// Six steps take the last glyph below the 240-pixel game image.
+const MAPPER_SLIDE: u8 = 12;
+pub fn mapper(view: crate::game::View) {
+    MAPPER.set(
+        if view.page != crate::game::Page::Field || view.choice.is_some() {
+            0
+        } else if view.mode == 1 {
+            MAPPER_SLIDE
+        } else {
+            MAPPER.get().saturating_sub(1)
+        },
+    );
 }
 pub fn targeting(active: bool) {
     TARGETING.set(active);
@@ -1024,6 +1039,27 @@ pub fn overlay(
     // Lift only the two layers carrying the target nameplate and its
     // leader line. Keep the anchor on the selected monster stationary.
     let z = vertices[0][0][2];
+    // Mapper has its own remappable Close control. The guest draws its
+    // fixed B prompt in three passes, sliding them up from below the screen.
+    // Only omit those passes while the full map owns the controls.
+    if MAPPER.get() > 0 && min_y >= 219. {
+        let height = max_y - min_y;
+        let solid = regs[REG_TEXTURE_CONFIG] & 1 == 0;
+        let glyph = !solid && z == 55. / 256. && min_x >= 64. && height == 16.;
+        let badge = !solid
+            && z == 225. / 256.
+            && dimensions == 0x0200_0080
+            && max_x <= 64.
+            && matches!(height, 16. | 17.);
+        let plate =
+            solid && z == 235. / 256. && min_x <= 0. && max_x >= 400. && matches!(height, 17. | 2.);
+        if glyph || badge || plate {
+            for vertex in vertices {
+                vertex[0][0] = 0.;
+            }
+            return;
+        }
+    }
     if TARGETING.get() && (z == 191. / 256. || z == 190. / 256.) {
         for v in vertices.iter_mut() {
             let p = &mut v[0];
@@ -1594,6 +1630,41 @@ mod planes {
         regs[zakuro_gpu::registers::REG_TEXTURE0_DIMENSIONS] = 0x0020_0020;
         overlay(1., &regs, &vs, &mut sign(40., 200.));
         assert!(!take_field_sign());
+    }
+
+    #[test]
+    fn mapper_prompt_exits_without_hiding_the_next_destination() {
+        use crate::game::{Page, View};
+        let mut vs = ShaderUnit::default();
+        vs.float_uniforms[1] = [-0.005, 0., 0., 1.];
+        let mut regs = [0; 1024];
+        regs[REG_TEXTURE_CONFIG] = 1;
+        let visible = |top: f32, layer: f32| {
+            let mut q = [[[0.; 4]; 16]; 4];
+            q[0][0] = [68., top, layer / 256., 1.];
+            q[3][0] = [76., top + 16., layer / 256., 1.];
+            q[1] = q[3];
+            q[2] = q[0];
+            overlay(1., &regs, &vs, &mut q);
+            q[0][0][0] != q[3][0][0]
+        };
+        let mut view = View {
+            page: Page::Field,
+            mode: 1,
+            ..View::default()
+        };
+        mapper(view);
+        assert!(!visible(219., 55.));
+        assert!(visible(219., 56.));
+        assert!(visible(180., 55.));
+        view.mode = 0;
+        for i in 0..12 {
+            mapper(view);
+            if i < 10 {
+                assert!(!visible(223. + (i / 2) as f32 * 4., 55.));
+            }
+        }
+        assert!(visible(219., 55.));
     }
 
     #[test]

@@ -47,6 +47,34 @@ impl Ui {
         face_h
     }
 
+    // Inspect in place. Party and Stock keep their cursor, hit regions
+    // and gauge tracks, including the seven-row all-target layout.
+    fn inspect_vitals(&mut self, u: &Unit, [x, y, w, h]: [i32; 4]) {
+        self.shade(x, y, w, h, 0x00080e, 207);
+        let names = h >= 33;
+        if names {
+            self.center(x + 3, y + h / 2 - 1, w - 6, 18., LIGHT, &u.name);
+        }
+        let half = w / 2;
+        let baseline = y + h - if names { 3 } else { 1 };
+        let size = if names { 20. } else { (h + 1).min(18) as f32 };
+        for (left, value, color) in [
+            (x, u.hp, if u.hp == 0 { 0xff8473 } else { 0xffc456 }),
+            (x + half, u.mp, AQUA),
+        ] {
+            let text = value.to_string();
+            let width = (self.measure(&text, size, true).ceil() as i32).min(half - 6);
+            self.figures(
+                left + (half - width) / 2,
+                baseline,
+                size,
+                color,
+                &text,
+                width,
+            );
+        }
+    }
+
     pub(super) fn party_preview(&mut self, game: &Game) {
         let x = PARTY_PREVIEW;
         let width = crate::controls::PARTY_COMMAND_WIDTH;
@@ -191,13 +219,16 @@ impl Ui {
                     idx >= 4 && game.roster.iter().take(4).flatten().any(|a| a.id == u.id);
                 self.art("war", [78, 32, 32, 33], rect, 0xcfd3d7, 0.95);
                 let face_h = self.roster_tile(u, rect, deployed);
-                if u.ailments != 0 {
+                let inspect = v.mode == 2 && self.motion.inspecting() && !deployed && !u.lost();
+                if inspect {
+                    self.inspect_vitals(u, [x, y, w, face_h]);
+                } else if u.ailments != 0 {
                     self.condition_tile(u, x, y, 20.min(face_h));
                 }
                 if v.mode == 2 && !deployed {
                     self.shade(x, y, w, face_h, 0x31f6ff, self.motion.recovery(u.id));
                 }
-                if v.party_marks & (1 << i) != 0 {
+                if !inspect && v.party_marks & (1 << i) != 0 {
                     let mh = 16.min(face_h);
                     let mw = 3 * mh / 2;
                     self.art(

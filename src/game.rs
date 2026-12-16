@@ -1080,6 +1080,7 @@ impl Game {
         };
         let s = f32::from(self.mido_offset) / 14.;
         let walking = next.page == Page::Field && self.map.as_ref().is_some_and(|m| m.free_look());
+        crate::projection::mapper(next);
         let world = next.page == Page::Field
             && self
                 .map
