@@ -59,7 +59,7 @@ debug = "line-tables-only"
 
 [package]
 name = "dagda"
-version = "0.1.5-preview"
+version = "0.2.0"
 edition = "2021"
 publish = false
 repository.workspace = true
