@@ -1143,6 +1143,13 @@ fn read_file(system: &mut System, file_id: u32, offset: u64, size: u32, dest: u3
         return 0;
     };
 
+    let hint = |data: &[u8]| {
+        if let Some(read) = system.config.texture_read {
+            if let Some(pack) = system.gpu.prewarming_pack() {
+                read(pack, data);
+            }
+        }
+    };
     match file.backing {
         FileBacking::RomImage {
             image,
@@ -1159,6 +1166,7 @@ fn read_file(system: &mut System, file_id: u32, offset: u64, size: u32, dest: u3
                 return 0;
             };
             // copy thru a temp so the borrow of title doesn't overlap the mutable borrow of memory (borrowck things)
+            hint(slice);
             let data = slice.to_vec();
             system.write_from_service(dest, &data);
             count as u32
@@ -1181,6 +1189,7 @@ fn read_file(system: &mut System, file_id: u32, offset: u64, size: u32, dest: u3
         FileBacking::Layered(layered, image) => {
             let mut data = vec![0u8; (size as u64).min(layered.len().saturating_sub(offset)) as usize];
             let count = layered.read(image.data(), offset, &mut data);
+            hint(&data[..count]);
             system.write_from_service(dest, &data[..count]);
             count as u32
         }

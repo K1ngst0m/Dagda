@@ -480,6 +480,9 @@ impl Gpu {
             };
             match hardware.display_transfer(memory, &transfer) {
                 Ok(true) => {
+                    if let (Some(i), Some(batch)) = (&mut self.interpolation, hardware.last_submission()) {
+                        i.transferred(batch);
+                    }
                     self.transfers += 1;
                     return;
                 }
@@ -859,6 +862,13 @@ impl Gpu {
     /// the title's frame is done, its draws are the ones the next frame's match, plus how they matched the frame b4's
     pub fn frame_done(&mut self) -> Option<Matches> {
         self.interpolation.as_mut().map(interpolation::Interpolation::frame_done)
+    }
+
+    /// Advance draw history, but judge motion on the picture the guest
+    /// actually selected. Buffer addresses are reused across transfers.
+    pub fn displayed_frame(&mut self, screen: ScreenRef) -> Option<Matches> {
+        let latest = self.frame_done()?;
+        Some(self.interpolation.as_ref()?.displayed(screen.batch).unwrap_or(latest))
     }
 
     /// where the picture between a screen's picture and the one b4 is, like screen_image has the screen's, none when there's none

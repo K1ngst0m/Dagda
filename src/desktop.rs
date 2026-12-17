@@ -67,6 +67,8 @@ struct Playback {
     consecutive: u8,
     started: Option<Instant>,
     work: Duration,
+    lead: Duration,
+    reserve: Option<Duration>,
     low: bool,
     films: u64,
     movie: bool,
@@ -91,6 +93,15 @@ impl Playback {
     fn observe(&mut self, elapsed: Duration) {
         self.work = (self.work * 7 + elapsed.min(STEP * 2)) / 8;
     }
+    // Keep a decaying peak across heavy/light pairs. Leave room for input
+    // and wakeup jitter without always sampling controls a full tick early.
+    fn prepare(&mut self, work: Duration) {
+        self.lead = self
+            .lead
+            .saturating_sub(Duration::from_micros(50))
+            .max(work + Duration::from_millis(2))
+            .clamp(Duration::from_millis(5), STEP);
+    }
     // Bound the gap between presentations. Input, simulation and audio
     // advance on every tick even when a picture is already out of date.
     fn draw(&mut self, late: Duration, required: bool) -> bool {
@@ -102,6 +113,26 @@ impl Playback {
         }
         self.consecutive = 0;
         true
+    }
+}
+
+fn near_native(hz: f32) -> bool {
+    let ratio = f64::from(hz) * STEP.as_secs_f64();
+    (1.0..=1.005).contains(&ratio)
+}
+
+// Once a FIFO present has blocked for two refreshes, a burst of
+// submissions queues stale input for hundreds of frames. Let the next
+// picture start immediately, then resume at the native interval. Keep
+// ordinary heavy/light pairs and sustained render overload on their clock.
+fn after_present(deadline: Instant, submit: Instant, done: Instant, reserve: Option<Duration>) -> Instant {
+    if done.duration_since(submit) >= STEP * 2 {
+        // Giving up elapsed time also forgoes queued PCM. Preserve at
+        // least the low-water mark for a second heavy frame or callback.
+        let debt = done.saturating_duration_since(deadline + STEP);
+        deadline + reserve.map_or(debt, |available| debt.min(available.saturating_sub(STEP * 2)))
+    } else {
+        deadline
     }
 }
 
@@ -171,6 +202,8 @@ pub struct Desktop {
     pad: Option<Gamepad>,
     sound: Option<AudioStreamOwner>,
     playback: Playback,
+    unpaced: bool,
+    fifo: bool,
     deadline: Instant,
     focus: bool,
     pub pointer: Option<(f32, f32)>,
@@ -282,6 +315,8 @@ impl Desktop {
             pad: None,
             sound,
             playback: Playback::default(),
+            unpaced: false,
+            fifo: false,
             deadline: Instant::now(),
             focus: true,
             pointer: None,
@@ -320,6 +355,31 @@ impl Desktop {
             1. / STEP.as_secs_f64()
         );
         Ok(desktop)
+    }
+    pub fn configure_pacing(&mut self, unpaced: bool) {
+        self.unpaced = unpaced;
+        if self.shared.is_none() {
+            return;
+        }
+        // On 60-class displays a late heavy frame and the following light
+        // frame may reach the same refresh. Keep both in presentation order.
+        // A slower monitor must never throttle simulation or starve audio.
+        let fifo = !unpaced
+            && self
+                .canvas
+                .window()
+                .get_display()
+                .and_then(|display| display.get_mode())
+                .is_ok_and(|mode| near_native(mode.refresh_rate));
+        if fifo != self.fifo {
+            // SAFETY: the canvas owns this live renderer on the SDL thread.
+            if unsafe { sdl3::sys::render::SDL_SetRenderVSync(self.canvas.raw(), i32::from(fifo)) }
+            {
+                self.fifo = fifo;
+            } else {
+                log::warn!("Cannot change presentation interval: {}", sdl3::get_error());
+            }
+        }
     }
     fn fullscreen(&self) -> bool {
         self.canvas.window().fullscreen_state() != FullscreenType::Off
@@ -792,6 +852,10 @@ impl Desktop {
                     }
                 }
                 match event {
+                    Event::Window {
+                        win_event: WindowEvent::DisplayChanged(_),
+                        ..
+                    } => self.configure_pacing(self.unpaced),
                     Event::GamepadButtonDown { button, .. }
                         if button == self.menu.buttons[crate::preferences::MAPPER] =>
                     {
@@ -1024,6 +1088,8 @@ impl Desktop {
     }
     pub fn pause_audio(&mut self) -> Result<()> {
         self.playback.work = Duration::ZERO;
+        self.playback.lead = Duration::ZERO;
+        self.playback.reserve = None;
         self.playback.started = None;
         self.playback.low = false;
         if self.playback.playing {
@@ -1050,6 +1116,9 @@ impl Desktop {
         let reserve = if self.speed.boosted() { PREBUFFER } else { 0 };
         let queued = ((queued as f32 / speed) as usize).saturating_sub(reserve);
         self.playback.low = self.playback.playing && queued < PREBUFFER / 2;
+        self.playback.reserve = self.playback.playing.then(|| {
+            Duration::from_secs_f64(queued as f64 / AUDIO_SAMPLE_RATE as f64)
+        });
         // The resampler retains a handful of input samples even when the
         // device has run out of playable output.
         if self.playback.playing && queued < PREBUFFER && stream.available_bytes()? == 0 {
@@ -1083,7 +1152,7 @@ impl Desktop {
             self.speed.draw(self.deadline, dump)
         } else {
             self.playback.draw(
-                started.saturating_duration_since(self.deadline),
+                started.saturating_duration_since(self.deadline - self.playback.lead),
                 dump || self.presented == 0,
             )
         };
@@ -1221,27 +1290,86 @@ impl Desktop {
             }
         }
         self.speed.indicator(&mut self.canvas, out.1)?;
+        // Phase the submit, not just the start of each emulated VBlank.
+        // The real and intermediate pictures have very different costs.
+        let ready = Instant::now();
+        if self.presented == 0 {
+            self.deadline = ready;
+        }
+        if !self.unpaced && !self.speed.boosted() && ready < self.deadline {
+            std::thread::sleep(self.deadline - ready);
+        }
+        let submit = Instant::now();
         self.canvas.present();
         if let Some(started) = self.playback.started.take() {
-            self.playback.observe(started.elapsed());
+            let done = Instant::now();
+            if self.fifo {
+                self.deadline = after_present(self.deadline, submit, done, self.playback.reserve);
+            }
+            let work = ready.duration_since(started);
+            self.playback.observe(work + done.duration_since(submit));
+            self.playback.prepare(work);
         }
         self.presented += 1;
         Ok(())
     }
-    pub fn pace(&mut self) {
+    pub fn pace(&mut self, transition: bool) {
+        // The first visible picture after a load often needs a new set
+        // of textures and a full overlay upload. Allow a tick of work
+        // through that transition, then return to the measured lead.
+        if transition && self.fifo && !self.speed.boosted() {
+            self.playback.lead = STEP;
+        }
         let step = self.speed.step();
         self.deadline += step;
         let now = Instant::now();
         if now.saturating_duration_since(self.deadline) > step * 3 {
             self.deadline = now
-        } else if now < self.deadline {
-            std::thread::sleep(self.deadline - now)
+        } else {
+            let poll = self.deadline - self.playback.lead;
+            if now < poll {
+                std::thread::sleep(poll - now);
+            }
         }
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn fifo_stall_does_not_build_a_queue_of_late_input() {
+        let due = Instant::now();
+        let late = due + STEP * 3;
+        assert_eq!(after_present(due, late, late + STEP, None), due);
+        assert_eq!(after_present(due, due, due + STEP, None), due);
+        assert_eq!(after_present(due, due, late, None) + STEP, late);
+        assert_eq!(after_present(due, due, late, Some(STEP * 3)), due + STEP);
+        assert_eq!(after_present(due, due, late, Some(STEP)), due);
+    }
+    #[test]
+    fn fifo_only_on_displays_that_can_keep_up_at_native_speed() {
+        for hz in [59.94, 59.96, 60.0] {
+            assert!(near_native(hz));
+        }
+        for hz in [0., 50., 59., 75., 144., f32::NAN] {
+            assert!(!near_native(hz));
+        }
+    }
+    #[test]
+    fn rendering_lead_covers_pairs_and_decays_after_a_slow_frame() {
+        let mut p = Playback::default();
+        p.prepare(Duration::from_millis(9));
+        assert_eq!(p.lead, Duration::from_millis(11));
+        p.prepare(Duration::ZERO);
+        assert!(p.lead > Duration::from_millis(10));
+        p.prepare(STEP * 4);
+        assert_eq!(p.lead, STEP);
+        for _ in 0..300 {
+            p.prepare(Duration::ZERO);
+        }
+        assert_eq!(p.lead, Duration::from_millis(5));
+        assert_eq!(p.work, Duration::ZERO);
+    }
     #[test]
     fn audio_clock_tracks_drift_without_matching_individual_callback_jumps() {
         let mut playback = Playback::default();

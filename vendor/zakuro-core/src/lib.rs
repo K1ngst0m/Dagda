@@ -58,6 +58,8 @@ pub struct Config {
     pub hardware_renderer: bool,
     /// swap the title's textures for the texture pack in its mods folder, needs the host GPU
     pub texture_packs: bool,
+    /// Optional title-specific hint for a ROM read, only while preloading a pack.
+    pub texture_read: Option<fn(&std::sync::Arc<zakuro_gpu::pack::Pack>, &[u8])>,
     /// the title's update CIA, whose code and data it runs
     pub update: Option<std::path::PathBuf>,
     /// the title's DLC CIAs
@@ -101,6 +103,7 @@ impl Default for Config {
             mod_data_dir: None,
             hardware_renderer: false,
             texture_packs: true,
+            texture_read: None,
             update: None,
             dlc: Vec::new(),
             enhancements: std::collections::BTreeMap::new(),
@@ -1015,17 +1018,17 @@ impl System {
         pacing.between = false;
         let top = self.screen_ref(zakuro_common::Screen::Top, false);
         let pacing = &mut self.pacing;
-        if top.is_none() || top == pacing.last {
+        let Some(screen) = top.filter(|_| top != pacing.last) else {
             if pacing.refreshes - pacing.new_at > 2 {
                 // the title slowed down or stopped, its next frame's in between pictures would show too late
                 self.gpu.set_twins(false);
             }
             return;
-        }
+        };
         let gap = pacing.refreshes - pacing.new_at;
         pacing.new_at = pacing.refreshes;
         pacing.last = top;
-        let matches = self.gpu.frame_done();
+        let matches = self.gpu.displayed_frame(screen);
         let pacing = &mut self.pacing;
         pacing.matches = matches;
         pacing.between = gap == 2 && matches.is_some_and(|matches| matches.smooth());

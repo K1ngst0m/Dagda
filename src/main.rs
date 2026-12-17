@@ -434,6 +434,9 @@ fn play(
         && options.frames.is_some()
         && replay.is_some()
         && std::env::var("DAGDA_BENCHMARK").as_deref() == Ok("1");
+    if let Some(host) = &mut desktop {
+        host.configure_pacing(bench);
+    }
     let mut timings = if bench {
         use std::io::Write;
         let mut file =
@@ -594,7 +597,7 @@ fn play(
                     0,
                     options.aspect,
                 )?;
-                host.pace();
+                host.pace(false);
             }
             if let (Some(response), Some(button)) = (&host.text, host.confirm_text.take()) {
                 system.answer_keyboard(response, button)
@@ -975,6 +978,14 @@ fn play(
             party_preview.update(&system);
         }
         system.gpu.stage_replacements();
+        // The field stays visible while Camp is opening. Use the same
+        // preparation time as a load from the actual menu request onward.
+        let transition = observer.view.page == game::Page::Hidden
+            || (observer.view.page == game::Page::Field
+                && input.buttons.contains(zakuro_core::services::hid::PadState::Y)
+                && observer.map.as_ref().is_some_and(|m| {
+                    !m.open && matches!(m.keys, map::FieldKeys::Walking | map::FieldKeys::World)
+                }));
         if let (Some(file), Some(first), Some(guest), Some(state), Some(overlay), Some(output)) = (
             &mut timings,
             begin,
@@ -1002,7 +1013,7 @@ fn play(
                 system.shows_between()
             )?;
         } else if let Some(host) = &mut desktop {
-            host.pace()
+            host.pace(transition)
         }
         #[cfg(debug_assertions)]
         scenes.finish_frame(options, &mut system, frame)?;

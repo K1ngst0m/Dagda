@@ -32,6 +32,18 @@ fn steps(before: f32, now: f32) -> bool {
     round(before) && round(now)
 }
 
+// A palette can change pose abruptly. A view translation can also cross
+// zero with almost unchanged velocity, where a magnitude-relative check
+// is unreliable. Keep discontinuities in the basis and nonfinite data out.
+fn model_motion(uniform: usize, before: &Vec4, now: &Vec4, velocity: &Vec4, jumping: [bool; 4]) -> bool {
+    match uniform {
+        25..=54 => before.iter().zip(now).all(|(a, b)| (b - a).is_finite()),
+        3..=5 | 90..=92 => !jumping[..3].contains(&true) && velocity[3].is_finite()
+            && (now[3] - before[3] - velocity[3]).abs() <= JUMP_PART * velocity[3].abs(),
+        _ => false,
+    }
+}
+
 /// how many draws of the frame b4 drawn the same way a draw's match gets looked for among, around its own place among them
 const NEAREST: usize = 32;
 
@@ -96,6 +108,9 @@ pub(crate) struct Interpolation {
     /// the ones it may read for the coords too second
     /// only those move in between, a texture's offset into a sprite sheet or a flag stay as the frame has them
     placing: HashMap<(u64, u32, u16, u16), (u128, u128)>,
+    // The guest can finish another picture before flipping the screen.
+    // Include both eyes and the bottom screen across buffered frames.
+    transfers: std::collections::VecDeque<(u64, Matches)>,
     /// this frame's counts, see Matches
     draws: u32,
     matched: u32,
@@ -162,7 +177,13 @@ impl Interpolation {
             *moved = std::array::from_fn(|i| now[i] - before[i]);
         }
         self.matched += 1;
-        let placed = |uniform: usize| (placing | shared) & (1 << uniform) != 0;
+        // SMT IV:A's skinned mesh program also reads the palette through
+        // indexed uniforms. A new stride changes several bones at once,
+        // even on a stationary camera. Keep the palette together, including
+        // its first row group (not shared with the texture coordinates).
+        // c10 is a discrete switch. The view and projection still vote on cuts.
+        let skinned = vertex.fingerprint() == 0x956a_fb65_0394_cdc3;
+        let placed = |uniform: usize| !(skinned && uniform == 10) && (placing | shared) & (1 << uniform) != 0;
         let shared = |uniform: usize| shared & (1 << uniform) != 0;
         // what moves, the components that changed of the vertex placing uniforms, except steps of those the coords may read
         let moves = |uniform: usize, before: f32, now: f32| placed(uniform) && before != now && !(shared(uniform) && steps(before, now));
@@ -189,7 +210,7 @@ impl Interpolation {
         for (uniform, (((out, before), now), moved_before)) in uniforms.enumerate() {
             let moving: [bool; 4] = std::array::from_fn(|i| moves(uniform, before[i], now[i]));
             let jumping: [bool; 4] = std::array::from_fn(|i| moving[i] && jumps(before[i], now[i], moved_before[i]));
-            if jumping.contains(&true) {
+            if jumping.contains(&true) && !(skinned && model_motion(uniform, before, now, moved_before, jumping)) {
                 // one that only places the vertices says the draw is another than the one b4
                 if !shared(uniform) {
                     jumped = true;
@@ -238,9 +259,25 @@ impl Interpolation {
         self.spare = Some(uniforms);
     }
 
+    fn counts(&self) -> Matches {
+        Matches { draws: self.draws, matched: self.matched, moved: self.moved, jumped: self.jumped, jumping: self.jumping }
+    }
+
+    #[cfg(feature = "vulkan")]
+    pub(crate) fn transferred(&mut self, batch: u64) {
+        if self.transfers.len() == 16 {
+            self.transfers.pop_front();
+        }
+        self.transfers.push_back((batch, self.counts()));
+    }
+
+    pub(crate) fn displayed(&self, batch: u64) -> Option<Matches> {
+        self.transfers.iter().rev().find(|(id, _)| *id == batch).map(|(_, counts)| *counts)
+    }
+
     /// the frame's done, its draws are the ones the next frame's match, plus how they matched the frame b4's
     pub(crate) fn frame_done(&mut self) -> Matches {
-        let matches = Matches { draws: self.draws, matched: self.matched, moved: self.moved, jumped: self.jumped, jumping: self.jumping };
+        let matches = self.counts();
         let mut older = std::mem::replace(&mut self.before, std::mem::take(&mut self.now));
         for drawn in self.before.values_mut() {
             drawn.taken.clear();
@@ -288,6 +325,41 @@ fn key(registers: &[u32], vertex: &ShaderUnit, geometry: Option<&ShaderUnit>) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "vulkan")]
+    #[test]
+    fn cut_belongs_to_the_transferred_picture_even_after_a_later_draw() {
+        let mut i = Interpolation { draws: 4, matched: 4, moved: 4, ..Default::default() };
+        i.transferred(100);
+        i.frame_done();
+        i.draws = 4;
+        i.matched = 4;
+        i.jumped = 4;
+        i.transferred(103);
+        assert!(i.displayed(100).unwrap().smooth());
+        assert!(!i.displayed(103).unwrap().smooth());
+        assert_eq!(i.displayed(101), None);
+        for batch in 104..120 {
+            i.transferred(batch);
+        }
+        assert_eq!(i.displayed(100), None);
+    }
+
+    #[test]
+    fn animation_and_continuous_translation_do_not_mask_camera_cuts() {
+        let before = [-0.579, 0., 0.815, 67.];
+        let now = [-0.608, 0., 0.794, -96.];
+        let velocity = [-0.034, 0., -0.023, -187.];
+        let translation = [false, false, false, true];
+        assert!(model_motion(3, &before, &now, &velocity, translation));
+        assert!(!model_motion(3, &before, &now, &velocity, [true; 4]));
+        assert!(!model_motion(90, &before, &now, &[0.; 4], translation));
+        assert!(!model_motion(10, &before, &now, &velocity, translation));
+        for row in [26, 41, 53] {
+            assert!(model_motion(row, &before, &now, &[0.; 4], translation));
+            assert!(!model_motion(row, &before, &[f32::NAN; 4], &velocity, translation));
+        }
+    }
 
     fn registers(vertices: u32) -> Vec<u32> {
         let mut registers = vec![0; 0x300];

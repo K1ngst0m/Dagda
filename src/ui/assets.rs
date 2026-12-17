@@ -31,7 +31,7 @@ fn stex(d: &[u8]) -> Option<Pixmap> {
     }
     decode(d)
 }
-fn texture(d: &[u8]) -> Option<(TextureFormat, u32, u32, &[u8])> {
+pub(crate) fn texture(d: &[u8]) -> Option<(TextureFormat, u32, u32, &[u8])> {
     if d.len() < 128 || &d[..4] != b"STEX" {
         return None;
     }

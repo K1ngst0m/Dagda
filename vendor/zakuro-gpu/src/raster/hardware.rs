@@ -5766,6 +5766,11 @@ impl Hardware {
         }
     }
 
+    /// A successful display transfer closes the batch recorded in ScreenRef.
+    pub(crate) fn last_submission(&self) -> Option<u64> {
+        self.batch.checked_sub(1)
+    }
+
     /// hands the batch being recorded to the GPU w/o waiting for it
     /// recording goes on in another command buffer, once the GPU's done w/ the batch that used it last
     fn submit(&mut self) -> Result<(), String> {

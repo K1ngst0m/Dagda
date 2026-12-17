@@ -1,6 +1,8 @@
 //! Managed packs use private, immutable copies. The user's loose texture folder
 //! remains the fallback when no managed pack is active.
 mod import;
+mod preview;
+pub(crate) use preview::preview;
 #[cfg(test)]
 mod tests;
 use crate::{i18n as text, Result};
@@ -239,6 +241,11 @@ pub fn anticipate(data: &Path, pack: &mut Pack, scale: u32) {
     const START: &[u64] = &[
         0xDADBE827280650E8,
         0x8B0A5F6AD1BCACA3,
+        // Intro, title and load backgrounds appear immediately on scene entry.
+        0x262C24587709006B,
+        0x9CE5CF53AD6AE9D5,
+        0xEE9EB449AD99B466,
+        0xDD32DECE5573268E,
         0x329AB6F3C8A05953,
         0xDBEFBDDA6038E981,
         0xCC218EAA2D21D4D1,
@@ -374,6 +381,18 @@ impl PartyPreview {
         if complete {
             self.requested = party;
         }
+        // Camp draws these sheets and the party together. Include both
+        // font pages and the shared art so they don't evict one another.
+        ids.extend([
+            0x10DC5F33722BA654,
+            0xEE85F83F53080744,
+            0x266B19B92B31D2BF,
+            0x1065562703657F13,
+            0x22E01C54B36E0CE3,
+            0xC99373C75E13B2D5,
+            0x445DB82A6F18B408,
+            0x56B3A95E5F258F9C,
+        ]);
         pack.prioritize(&ids);
     }
 }

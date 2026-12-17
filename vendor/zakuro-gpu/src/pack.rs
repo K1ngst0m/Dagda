@@ -206,11 +206,19 @@ impl Pack {
         self.lookup(data, format, width, height, &mut Vec::new(), &[]).map(|m| m.hash)
     }
 
-    /// Replace the scene hints, keeping the same memory window as startup.
-    /// The worker may discard unconsumed predictions, never GPU textures.
+    /// Promote a newly read file without displacing the active party hints.
+    /// Only the latest file can evict unused startup predictions.
+    pub fn preview_file(&self, ids: &[u64]) {
+        self.queue(ids, true);
+    }
+
+    /// Replace the party hints, keeping the same memory window as startup.
     pub fn prioritize(&self, ids: &[u64]) {
+        self.queue(ids, false);
+    }
+
+    fn queue(&self, ids: &[u64], file: bool) {
         let Some(history) = &self.history else { return };
-        let mut plan = history.plan.lock().unwrap_or_else(|e| e.into_inner());
         let mut priority = Vec::new();
         for id in ids.iter().take(16) {
             if let Some(m) = self.materials.get(id).filter(|m| !m.decoded.load(Ordering::Relaxed)) {
@@ -220,8 +228,17 @@ impl Pack {
                 }
             }
         }
-        let previous = std::mem::replace(&mut plan.priority, priority.clone());
-        plan.jobs.retain(|job| !previous.iter().chain(&priority).any(|p| p.ptr_eq(job)));
+        let mut plan = history.plan.lock().unwrap_or_else(|e| e.into_inner());
+        if file {
+            if priority.is_empty() {
+                return;
+            }
+            plan.file.clone_from(&priority);
+        } else {
+            let previous = std::mem::replace(&mut plan.priority, priority.clone());
+            plan.jobs.retain(|job| !previous.iter().any(|p| p.ptr_eq(job)));
+        }
+        plan.jobs.retain(|job| !priority.iter().any(|p| p.ptr_eq(job)));
         for job in priority.into_iter().rev() {
             plan.jobs.push_front(job);
         }
@@ -290,6 +307,7 @@ impl Pack {
 #[derive(Default)]
 struct Plan {
     priority: Vec<std::sync::Weak<Material>>,
+    file: Vec<std::sync::Weak<Material>>,
     ahead: Vec<std::sync::Weak<Material>>,
     ready: std::collections::VecDeque<std::sync::Weak<Picture>>,
     jobs: std::collections::VecDeque<std::sync::Weak<Material>>,
@@ -326,8 +344,9 @@ impl Plan {
                 q.remaining -= bytes;
                 return true;
             }
-            let evict = q.priority.iter().any(|p| p.ptr_eq(job)).then(|| {
-                q.ahead.iter().rposition(|m| !q.priority.iter().any(|p| p.ptr_eq(m)))
+            let protected = |m| q.priority.iter().chain(&q.file).any(|p| p.ptr_eq(m));
+            let evict = protected(job).then(|| {
+                q.ahead.iter().rposition(|m| !protected(m))
             }).flatten();
             let Some(index) = evict else {
                 q.jobs.push_front(job.clone());
@@ -1297,6 +1316,38 @@ mod tests {
         assert!(matches!(*old.state.lock().unwrap(), State::Ahead { .. }));
         assert_eq!(history.seen.lock().unwrap().1, [id]);
         assert_eq!(pack.counts(), (2, 1));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_file_hint_does_not_displace_party_or_duplicate_a_job() {
+        let dir = std::env::temp_dir().join(format!("zakuro-pack-file-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for key in [1, 2, 3] {
+            write_png(&dir.join(format!("tex1_8x8_{key:016X}_0.png")), 8, 8, &[70, 30, 10, 255].repeat(64));
+        }
+        let mut pack = Pack::open_with(&dir, &Rules { exclude: vec![], prewarm: true }).unwrap();
+        pack.anticipate(&[], 8, |_| {});
+        let history = pack.history.as_ref().unwrap();
+        let plan = &history.plan;
+        let budget = pack.materials[&1].estimate(8).unwrap();
+        {
+            let mut q = plan.lock().unwrap();
+            q.remaining = budget * 2;
+            q.running = true;
+        }
+        pack.prioritize(&[1]);
+        pack.preview_file(&[2, 2, 9]);
+        pack.preview_file(&[2]);
+        assert_eq!(plan.lock().unwrap().jobs.len(), 2);
+        Plan::run(plan.clone());
+        plan.lock().unwrap().running = true;
+        pack.preview_file(&[3]);
+        Plan::run(plan.clone());
+        let ready = |key| matches!(*pack.materials[&key].state.lock().unwrap(), State::Ahead { .. });
+        assert!(ready(1) && !ready(2) && ready(3));
+        assert_eq!(pack.counts(), (3, 0));
+        assert!(history.seen.lock().unwrap().1.is_empty());
         std::fs::remove_dir_all(dir).unwrap();
     }
 
