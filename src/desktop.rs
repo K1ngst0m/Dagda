@@ -1898,6 +1898,16 @@ fn guest_test_options(
     Ok(options)
 }
 
+#[cfg(test)]
+fn steps_up_to_languages(menu: &Menu) -> usize {
+    let rows = menu.rows();
+    let index = rows
+        .iter()
+        .position(|(label, _)| label == crate::i18n::LANGUAGES)
+        .expect("Languages in the F1 menu");
+    rows.len() - index
+}
+
 /// Real SDL events, guest playback and in-process reboots. Run explicitly with
 /// DAGDA_TEST_GAME, DAGDA_TEST_DONOR and DAGDA_TEST_G2_USER. Never open a live user profile.
 #[test]
@@ -1942,16 +1952,14 @@ fn language_restart_cycle() -> crate::Result<()> {
         if frame != 1800 || pass == 2 {
             return Ok(());
         }
+        let mut open;
         let keys: &[Key] = match step {
-            0 => &[
-                Key::F1,
-                Key::Up,
-                Key::Up,
-                Key::Up,
-                Key::Up,
-                Key::Return,
-                Key::Down,
-            ],
+            0 => {
+                open = vec![Key::F1];
+                open.resize(1 + steps_up_to_languages(&host.menu), Key::Up);
+                open.extend([Key::Return, Key::Down]);
+                &open
+            }
             1 => {
                 assert_eq!(host.menu.page, Page::Languages);
                 assert_eq!(host.menu.row, 1);
@@ -2108,7 +2116,7 @@ fn localized_guest_menus() -> crate::Result<()> {
             match stage {
                 0 => {
                     m.toggle();
-                    for _ in 0..4 {
+                    for _ in 0..steps_up_to_languages(m) {
                         m.action(Up);
                     }
                     m.action(Accept);
