@@ -88,6 +88,7 @@ pub struct View {
     pub stock_source: Option<u8>,
     pub unit_zoom: bool,
     pub swap_sheet: bool,
+    pub fusion_sheet: bool,
     pub demon_data: bool,
     pub bag_sort: bool,
     pub price_visible: bool,
@@ -103,6 +104,17 @@ pub struct View {
     pub revision: u64,
 }
 impl View {
+    fn fusion_parent(self) -> bool {
+        self.page == Page::Units
+            && matches!(
+                self.mode,
+                crate::fusion::FIRST..=crate::fusion::COMPACT_SECOND
+            )
+    }
+    fn fusion_skills(self) -> bool {
+        self.page == Page::List
+            && matches!(self.mode, crate::fusion::INHERIT | crate::fusion::PARENTS)
+    }
     // When the cursor jumps to the party, keep the committed summon
     // source on its original page until the player confirms or cancels.
     pub fn stock_offset(self) -> u8 {
@@ -186,6 +198,7 @@ impl View {
 }
 #[derive(Default)]
 pub struct Game {
+    pub hold_grid: bool,
     pub title_notice: Option<u8>,
     pub dds_message: bool,
     pub skill_change: Option<crate::inventory::List>,
@@ -476,6 +489,7 @@ impl Game {
             self.install_list(tab, &mut next, &mut changed);
         }
         let mut camp_party = false;
+        let mut sorting_units = false;
         if next.page == Page::Camp {
             let camp = crate::menu::camp(mem);
             camp_party = camp.as_ref().is_some_and(crate::menu::Camp::party_sheet);
@@ -498,6 +512,8 @@ impl Game {
             // the upper status sheet is still drawn by the same task.
             next.demon_data = camp.as_ref().is_some_and(|c| c.group == 7 && c.state == 36);
             if let (Some(owner), Some(l)) = (&camp, &list) {
+                sorting_units =
+                    l.mode == 106 && matches!(owner.group, 4 | 8 | 10) && old.swap_sheet;
                 next.bag_sort = l.mode == 106 && matches!(owner.group, 3 | 9);
             }
             self.install_list(list, &mut next, &mut changed);
@@ -545,6 +561,15 @@ impl Game {
                 .or_else(|| crate::shop::read(mem));
             self.install_list(list, &mut next, &mut changed);
         }
+        // The Cathedral still reports its parent command while the roster
+        // hands input to a profile, a fusion result or a different tab.
+        if next.page == Page::Camp
+            && next.mode == 10
+            && !next.ready
+            && self.camp.as_ref().is_some_and(|c| c.state == 32)
+        {
+            next.page = Page::Hidden;
+        }
         let mut parents = [0; 2];
         if matches!(next.page, Page::Hidden | Page::Battle) {
             if let Some(list) = crate::fusion::combat::preview(mem) {
@@ -585,30 +610,38 @@ impl Game {
             next.page = Page::Hidden;
             next.ready = false;
         }
-        next.swap_sheet = match next.page {
-            Page::List => {
-                matches!(
-                    next.mode,
-                    2 | crate::fusion::INHERIT | crate::fusion::PARENTS
-                ) || camp_party
-                    && matches!(
+        let materials = next.fusion_parent();
+        next.swap_sheet = sorting_units
+            || match next.page {
+                Page::List => {
+                    matches!(
                         next.mode,
-                        crate::status::HERO
-                            | crate::status::DEMON
-                            | crate::status::ORDER
-                            | crate::status::EQUIPMENT
-                            | crate::database::PROFILE
-                    )
-            }
-            Page::Units => matches!(next.mode, 2 | 4 | 26),
-            Page::Battle => next.mode == 26,
-            Page::Hidden => old.swap_sheet || camp_party,
-            _ => false,
-        };
+                        2 | crate::fusion::INHERIT | crate::fusion::PARENTS
+                    ) || camp_party
+                        && matches!(
+                            next.mode,
+                            crate::status::HERO
+                                | crate::status::DEMON
+                                | crate::status::ORDER
+                                | crate::status::EQUIPMENT
+                                | crate::database::PROFILE
+                        )
+                }
+                Page::Units => materials || matches!(next.mode, 2 | 4 | 8 | 26),
+                Page::Battle => next.mode == 26,
+                Page::Hidden => old.swap_sheet || camp_party,
+                _ => false,
+            };
+        // Remember which layout owns the status sheet before L/R routes
+        // the input to a generic skill or biography tab below.
+        next.fusion_sheet = materials || next.fusion_skills();
         crate::projection::swap_sheet(next.swap_sheet);
-        crate::projection::caster_sheet(next.page == Page::List && next.mode == 2);
+        if next.page != Page::Hidden {
+            crate::projection::fusion_materials(materials);
+        }
         let partners = if crate::controls::camp_sidebar(next)
             || next.bag_sort
+            || next.page == Page::List && next.mode == crate::database::LOG
             || next.page == Page::List && matches!(next.mode, 3 | crate::camp::APP)
         {
             mem.plain_read32(0x57f260)
@@ -618,7 +651,10 @@ impl Game {
         } else {
             0
         };
-        crate::projection::camp_view(partners);
+        crate::projection::camp_view(
+            partners,
+            next.page == Page::List && next.mode == crate::database::LOG,
+        );
         // L/R temporarily routes input to Status without closing the unit grid.
         if next.page == Page::Units
             && mem
@@ -636,7 +672,7 @@ impl Game {
                 self.install_list(Some(list), &mut next, &mut changed);
                 next.group_targets = 0;
                 next.unit_zoom = false;
-            } else if next.swap_sheet {
+            } else {
                 // The inactive grid still publishes its last cursor until the
                 // requested tab is ready. It owns neither drawing nor input.
                 next.page = Page::Hidden;
@@ -646,11 +682,16 @@ impl Game {
         // The original controller goes silent for a few frames even between
         // adjacent detail tabs. Keep the portrait still during this gap.
         if next.swap_sheet && next.page != Page::Hidden {
-            crate::projection::party_detail(next.page == Page::List);
-            crate::projection::inheritance(
-                next.page == Page::List
-                    && matches!(next.mode, crate::fusion::INHERIT | crate::fusion::PARENTS),
-            );
+            crate::projection::party_detail(materials || next.page == Page::List);
+            crate::projection::inheritance(next.fusion_skills());
+        }
+        if next.swap_sheet
+            && next.page == Page::Hidden
+            && next.mode == 10
+            && crate::fusion::leaving_picker(mem)
+        {
+            crate::projection::party_detail(true);
+            crate::projection::inheritance(true);
         }
         let source = if next.page == Page::Units && matches!(next.mode, 2 | 4 | 26) {
             crate::menu::source_slot(mem, next.mode).filter(|&i| {
@@ -857,7 +898,7 @@ impl Game {
         // all keep the command/list controller alive behind the message.
         let cathedral_actions = match next.page {
             Page::Camp if matches!(next.mode, 8 | 10 | 11) => next.shortcuts,
-            Page::List if matches!(next.mode, 102..=105 | crate::fusion::INHERIT | 108..=110 | crate::fusion::RECIPE | crate::fusion::COMPACT) => {
+            Page::List if matches!(next.mode, crate::fusion::QUESTIONS|102..=105 | crate::fusion::INHERIT | 108..=110 | crate::fusion::RECIPE | crate::fusion::COMPACT) => {
                 crate::actions::read(mem).unwrap_or_default()
             }
             _ => 0,
@@ -966,6 +1007,9 @@ impl Game {
         self.partner_offer = offer;
         changed |= self.dds_message != dds;
         self.dds_message = dds;
+        if dds {
+            crate::projection::camp_view(0, false);
+        }
         let results = (next.page == Page::Dialogue
             && !dds
             && !talk
@@ -987,7 +1031,7 @@ impl Game {
             next.partner_level = *slot >= 25;
         }
         changed |= results != self.results;
-        crate::projection::result_cards(crate::results::card_scale(results.as_ref()));
+        crate::projection::result_cards(crate::results::card_slide(mem));
         self.results = results;
         if let Some(row) = self.title_notice {
             if next.page == Page::Title && next.choice.is_none() && next.row == row {
@@ -1081,7 +1125,10 @@ impl Game {
         let search = crate::controls::cathedral(next)
             || next.mido_line
             || (next.page == Page::List
-                && matches!(next.mode, crate::fusion::COMPACT | crate::fusion::SEARCH));
+                && matches!(
+                    next.mode,
+                    crate::fusion::COMPACT | crate::fusion::SEARCH | crate::fusion::QUESTIONS
+                ));
         let partner_tab =
             next.page == Page::Camp && self.camp.as_ref().is_some_and(|c| c.state == 72);
         crate::projection::partners(

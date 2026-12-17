@@ -107,45 +107,31 @@ impl Ui {
     // Track the cursor on each game tick, including when the display drops
     // presentations or a sparse capture skips the roster before a detail tab.
     pub fn track_portrait(&mut self, game: &Game, title: &zakuro_fs::Title) {
-        if !game.view.swap_sheet && !game.view.compendium() {
+        if let Some(list) = game.list.as_ref().filter(|l| {
+            matches!(
+                l.mode,
+                crate::camp::PARTNER | crate::database::PARTNER_SKILLS
+            )
+        }) {
+            crate::projection::partner_text(
+                list.partner_bio.is_some_and(|id| self.has_partner_bio(id)),
+            );
+        }
+        if !game.view.compendium() {
             return;
         }
-        let id = match game.view.page {
-            Page::Units => game
-                .roster
-                .get(usize::from(game.view.row))
-                .and_then(Option::as_ref)
-                .map(|u| u.portrait),
-            Page::List if game.view.compendium() => game
-                .list
-                .as_ref()
-                .and_then(|list| list.entries.get(usize::from(list.row)))
-                .map(|e| e.id)
-                .filter(|&id| id != 0),
-            Page::List if game.view.mode == 2 => game
-                .list
-                .as_ref()
-                .and_then(|list| list.skills.get(usize::from(list.row)))
-                .and_then(|s| s.caster.as_ref())
-                .map(|c| c.portrait),
-            Page::List
-                if matches!(
-                    game.view.mode,
-                    crate::fusion::INHERIT | crate::fusion::PARENTS
-                ) =>
-            {
-                game.list.as_ref().and_then(|list| list.result_portrait)
-            }
-            _ => return,
-        };
+        let id = game
+            .list
+            .as_ref()
+            .and_then(|list| list.entries.get(usize::from(list.row)))
+            .map(|e| e.id)
+            .filter(|&id| id != 0);
         let Some(id) = id else {
-            crate::projection::party_bust(None);
+            crate::projection::book_selection(None);
             return;
         };
         self.art.portrait(title, id);
-        if game.view.compendium() {
-            crate::projection::book_split_bust(self.art.book_pose(id));
-        }
+        crate::projection::book_split_bust(self.art.book_pose(id));
         let bounds = self
             .art
             .portraits
@@ -161,7 +147,7 @@ impl Ui {
                     rect.bottom() as f32 * sy,
                 ]
             });
-        crate::projection::party_bust(bounds);
+        crate::projection::book_selection(bounds);
     }
     fn tint(piece: &mut tiny_skia::Pixmap, tint: u32) {
         if tint != 0xffffff {
@@ -384,7 +370,7 @@ impl Ui {
         );
     }
     pub(super) fn face(&mut self, id: u16, x: i32, y: i32, sz: i32) {
-        self.crop_face(id, [x, y, sz, sz], None, 100, 0xffffff);
+        self.crop_face(id, [x, y, sz, sz], None, 100, 0xffffff, false);
     }
     pub(super) fn bust(&mut self, id: u16, ailments: u16, x: i32, y: i32, sz: i32) {
         self.crop_face(
@@ -393,15 +379,17 @@ impl Ui {
             None,
             if id == 0 { 53 } else { 89 },
             portrait_tint(ailments),
+            false,
         );
     }
-    pub(super) fn combat_face(&mut self, id: u16, ailments: u16, x: i32, y: i32, sz: i32) {
+    pub(super) fn combat_face(&mut self, id: u16, ailments: u16, dest: [i32; 4], isolated: bool) {
         self.crop_face(
             id,
-            [x, y, sz, sz],
+            dest,
             self.art.faces.get(&id).copied(),
             if id == 0 { 53 } else { 89 },
             portrait_tint(ailments),
+            isolated,
         )
     }
     pub(super) fn roster_face(&mut self, id: u16, ailments: u16, dest: [i32; 4]) {
@@ -417,6 +405,7 @@ impl Ui {
             focus,
             if id == 0 { 53 } else { 100 },
             portrait_tint(ailments),
+            false,
         );
     }
     fn crop_face(
@@ -426,6 +415,7 @@ impl Ui {
         focus: Option<[u8; 2]>,
         percent: u32,
         tint: u32,
+        isolated: bool,
     ) {
         let Some(Some((pic, bounds))) = self.art.portraits.get(&id) else {
             return;
@@ -457,7 +447,7 @@ impl Ui {
         let Some(crop_rect) = rect else {
             return;
         };
-        let layer = Layer::Portrait(id, key, tint);
+        let layer = Layer::Portrait(id, key | (u32::from(isolated) << 24), tint);
         let [_, _, width, height] = dest;
         let crop_rect = if width > height {
             // Keep the eyes and mouth in frame even when the gauges and
@@ -491,6 +481,23 @@ impl Ui {
                 return;
             };
             Self::tint(&mut crop, tint);
+            if isolated {
+                // The attack can have no card underneath. Feather the face
+                // into the burst rather than exposing the square atlas crop.
+                let w = crop.width() as usize;
+                for (i, c) in crop.pixels_mut().iter_mut().enumerate() {
+                    let pos = |v: usize| (2 * v + 1) as f32 / w as f32 - 1.;
+                    let fade = ((1. - pos(i % w).powi(2) - pos(i / w).powi(2)) * 2.5).clamp(0., 1.);
+                    let dim = |v| (v as f32 * fade) as u8;
+                    *c = tiny_skia::PremultipliedColorU8::from_rgba(
+                        dim(c.red()),
+                        dim(c.green()),
+                        dim(c.blue()),
+                        dim(c.alpha()),
+                    )
+                    .unwrap();
+                }
+            }
             let clip = ui.damage.clip(&ui.canvas);
             if !ui
                 .cache

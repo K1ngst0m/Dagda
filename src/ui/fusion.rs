@@ -360,7 +360,8 @@ impl Ui {
         }
         let (l, t, w, h, cap) = crate::fusion::grid(game.view.mode, game.view.count);
         let offset = game.view.row.saturating_sub(4) / 8 * 8;
-        self.panel(l - 5, t - 42, w * 4 + 10, 578 - t + 80);
+        let bottom = t + h * i32::from(cap.min(game.view.count).div_ceil(4));
+        self.strip(l - 5, t - 42, w * 4 + 10, bottom - t + 47);
         self.label(l + 8, t - 14, 23., AQUA, true, crate::i18n::FUSION, 125);
         if let Some((result, level)) = &s.result {
             self.label(l + 154, t - 14, 23., LIGHT, true, result, 291);
@@ -395,15 +396,16 @@ impl Ui {
                     self.rect(x + 3, y + h - 8, w - 9, 2, 0xffd044);
                 }
                 if s.compact {
-                    self.face(u.portrait, x + 3, y + 2, 31);
+                    let edge = h - 7;
+                    self.face(u.portrait, x + 3, y + 2, edge);
                     self.label(
-                        x + 37,
-                        y + 24,
-                        19.,
+                        x + edge + 7,
+                        y + h / 2 + 6,
+                        21.,
                         if pinned { 0xffd044 } else { LIGHT },
                         true,
                         &u.name,
-                        117,
+                        w - edge - 14,
                     );
                     continue;
                 }
@@ -444,11 +446,14 @@ impl Ui {
                 );
             }
         }
-        for (i, (k, name)) in crate::fusion::SHORTCUTS.into_iter().enumerate() {
-            self.hint(l + w * i as i32, 604, w - 7, k, name, true)
+        if self.motion.inspecting() {
+            for (i, (k, name)) in crate::fusion::SHORTCUTS.into_iter().enumerate() {
+                self.hint(l + w * i as i32, 650, w - 7, k, name, true);
+            }
+        } else {
+            self.hints.hidden.push([l, 617, w * 4, 64]);
+            self.strip_help(l - 5, bottom + 6, w * 4 + 10, &game.help);
         }
-        self.help(&game.help);
-        self.footer();
     }
 }
 

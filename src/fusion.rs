@@ -467,12 +467,48 @@ fn results_keep_their_layout_while_opening() {
     }
     assert!(!compact_results(6, [3, 1, 3]));
 }
+pub const QUESTIONS: u8 = 167;
+fn questions(m: &Memory, ptr: u32) -> Option<List> {
+    let t = crate::data::table(m, 0x24, 1).filter(|t| t.stride == 64)?;
+    let grid = words::<20>(m, ptr + 0x9160)?;
+    let cap = word(&grid, 0);
+    let total = word(&grid, 4);
+    let row = word(&grid, 8);
+    let start = word(&grid, 12);
+    if cap != 10 || total > t.count || row >= cap || start >= total || row >= total - start {
+        return None;
+    }
+    let mut list = crate::database::grid(QUESTIONS, crate::i18n::MIDO, total, start, row);
+    for i in start..total.min(start + cap) {
+        let r = words::<64>(m, t.base + i * t.stride)?;
+        list.entries.push(crate::inventory::Entry {
+            id: i as u16,
+            name: crate::data::text(&m.text_codec, &r[8..]),
+            detail: String::new(),
+            marker: Default::default(),
+            icon: None,
+        });
+    }
+    Some(list)
+}
+// The roster starts changing the name rail before the fusion controller
+// enters phase 36. Destination 25 closes the picker, 16 switches tabs.
+pub fn leaving_picker(m: &Memory) -> bool {
+    let Some(ptr) = m
+        .plain_read32(0x57f268)
+        .filter(|v| (0x100000..0x40000000).contains(v))
+    else {
+        return false;
+    };
+    m.plain_read32(ptr + 0x20) == Some(25) && m.plain_read32(ptr + 0x34) == Some(1)
+}
 pub fn list(m: &Memory) -> Option<List> {
     let ptr = m
         .plain_read32(0x57f290)
         .filter(|v| (0x100000..0x40000000).contains(v))?;
     let state = m.plain_read32(ptr + 0x400)?;
     match state {
+        3 => questions(m, ptr),
         35 => inspect(m, m.plain_read32(ptr + 0x404)? == 27),
         28 => components(m, ptr),
         11 | 27 => {
@@ -619,14 +655,14 @@ pub const COMPACT_SECOND: u8 = 133;
 pub fn grid(mode: u8, count: u8) -> (i32, i32, i32, i32, u8) {
     if matches!(mode, COMPACT_FIRST | COMPACT_SECOND) {
         (
-            616,
-            578 - i32::from(count.min(28).div_ceil(4)) * 39,
-            160,
-            39,
+            36,
+            353,
+            168,
+            (252 / i32::from(count.clamp(1, 28).div_ceil(4))).min(52),
             28,
         )
     } else {
-        (616, 578 - 3 * 59, 160, 59, 12)
+        (36, 353, 168, 68, 12)
     }
 }
 use zakuro_core::services::hid::PadState as Pad;

@@ -94,16 +94,25 @@ impl Ui {
                 last_card,
                 ..
             } => {
-                // Both columns of Obtained and the partner stay entirely
-                // guest-rendered, including their reveal and level-up effects.
-                let cols =
-                    crate::results::reserve_columns(*last_card, entries.len(), partners.len());
+                // Preserve the two bands of compact lower-screen meters.
+                // Use the vacant right-hand card slots if the party is short.
+                let cols = if *last_card < 3 || entries.len() > 15 {
+                    4
+                } else {
+                    3
+                };
                 let rows = (entries.len().div_ceil(cols) + partners.len().div_ceil(cols)) as i32;
-                let h = (300 / rows.max(1)).min(68);
-                let mut y = 282 - rows * h / 2;
-                let width = 110 + cols as i32 * 135;
-                let left = 1260 - width;
-                self.strip(left, y - 9, width, rows * h + 19);
+                let groups = i32::from(!entries.is_empty()) + i32::from(!partners.is_empty());
+                let header = if rows > 6 { 21 } else { 29 };
+                let h = ((314 - groups * header) / rows.max(1)).min(67);
+                let mut y = 277 - (h * rows + groups * header) / 2;
+                let step = if *last_card < 3 {
+                    148
+                } else {
+                    405 / cols as i32
+                };
+                let width = step * cols as i32 - 4;
+                let left = 1243 - width;
                 let mut offset = 0;
                 for (group, label, human) in [
                     (entries, crate::i18n::STOCK, false),
@@ -112,74 +121,104 @@ impl Ui {
                     if group.is_empty() {
                         continue;
                     }
-                    self.rect(left + 10, y, width - 20, 1, RULE);
-                    self.label(
-                        left + 13,
-                        y + (h / 2 + 6).min(30),
-                        20.,
-                        AQUA,
-                        true,
+                    self.shade(left, y, width, header - 2, 0x000407, 230);
+                    self.center(
+                        left,
+                        y + header - 7,
+                        width,
+                        (header - 5) as f32,
+                        LIGHT,
                         label,
-                        82,
                     );
+                    y += header;
                     for (i, g) in group.iter().enumerate() {
                         offset += slide(*entrance, i / 4 + if human { 6 } else { 0 });
-                        let x = left + 99 + (i % cols) as i32 * 135 + offset * 135 / 74;
+                        let x = left + (i % cols) as i32 * step + offset * step / 74;
                         if x >= 1280 {
                             continue;
                         }
                         let top = y + (i / cols) as i32 * h;
-                        let sz = (h - 7).min(47);
+                        let w = step - 4;
+                        let bar = (h / 5).clamp(5, 10);
+                        let bh = h - bar - 6;
+                        let fw = (w * 42 / 100).min(bh * 2);
+                        self.rect(x, top, w, h - 2, 0x020509);
+                        self.art(
+                            "result",
+                            [112, 0, 16, 29],
+                            [x + 1, top + 1, w - 2, bh],
+                            0x999999,
+                            1.,
+                        );
                         if human {
-                            self.partner_face(g.unit.id, x, top + 3, sz);
+                            self.partner_icon(g.unit.id, [x + 2, top + 2, fw, bh - 2], true);
                         } else {
-                            self.face(g.unit.portrait, x, top + 3, sz);
+                            self.roster_face(
+                                g.unit.portrait,
+                                g.unit.ailments,
+                                [x + 2, top + 2, fw, bh - 2],
+                            );
                         }
+                        self.outline(x + 1, top + 1, fw + 2, bh, 1, 0x9eb1ba);
                         if g.raised {
-                            self.shade(x, top, 129, h - 1, 0x159ab5, 85);
-                            let edge = (sz - 1).clamp(11, 22);
-                            let ax = x + sz - edge + 1;
-                            let ay = top + h - edge - 2;
-                            self.shade(ax - 1, ay - 1, edge + 2, edge + 2, 0x241702, 229);
-                            for dy in 0..edge / 2 {
-                                self.rect(ax + edge / 2 - dy, ay + dy, dy * 2 + 1, 1, 0xffd440);
-                            }
-                            self.rect(
-                                ax + edge / 3,
-                                ay + edge / 2,
-                                edge - 2 * (edge / 3),
-                                edge / 2,
-                                0xffd440,
+                            self.shade(x, top, w, bh, 0x36cdff, 65);
+                            self.art(
+                                "result",
+                                [22, 74, 46, 11],
+                                [x + 2, top + bh - 12, fw, 12],
+                                0xffffff,
+                                1.,
                             );
                         } else if !human && g.unit.ailments != 0 {
-                            let tile = sz.min(24);
-                            self.condition_tile(&g.unit, x, top + sz + 3 - tile, tile);
+                            let sz = bh.min(20);
+                            self.condition_tile(&g.unit, x + 2, top + bh - sz, sz);
                         }
                         if g.flash > 0 {
-                            self.shade(x, top, 129, h - 1, 0x86f8ff, (g.flash * 5).min(120));
+                            self.shade(x, top, w, bh, 0x86f8ff, (g.flash * 5).min(120));
                         }
-                        let left = x + sz + 3;
-                        let w = 125 - sz;
-                        let ink = if g.raised { 0xffdd62 } else { LIGHT };
-                        let xp_ink = if g.raised { PALE } else { 0xa7b7c7 };
-                        let level = format!("Lv. {}", g.unit.level);
+                        let ink = if g.raised { 0xffe084 } else { LIGHT };
+                        let tx = x + fw + 6;
+                        let tw = w - fw - 9;
+                        let lv = format!("Lv. {}", g.unit.level);
                         let xp = format!("+{}", g.xp);
-                        // At four rows the portrait leaves room for six-digit
-                        // XP only if the level has a separate baseline.
-                        if h >= 40 {
-                            if h >= 56 {
-                                self.label(left, top + 17, 18., LIGHT, true, &g.unit.name, w);
-                            }
-                            self.figures(left, top + h - 27, 18., ink, &level, w);
-                            self.figures(left, top + h - 8, 21., xp_ink, &xp, w);
+                        if bh >= 32 {
+                            self.figures(
+                                tx,
+                                top + bh / 2 - 1,
+                                (bh / 2).min(23) as f32,
+                                ink,
+                                &lv,
+                                tw,
+                            );
+                            self.figures(tx, top + bh - 3, (bh / 2).min(20) as f32, LIGHT, &xp, tw);
                         } else {
-                            let baseline = top + h / 2 + 3;
-                            let size = (h - 5).min(18) as f32;
-                            self.figures(left, baseline, size, ink, &level, 39);
-                            self.figures(left + 42, baseline, size, xp_ink, &xp, w - 42);
+                            self.figures(tx, top + bh - 2, (bh - 2).min(20) as f32, ink, &lv, tw);
+                            self.figures(
+                                x + 2,
+                                top + bh - 2,
+                                (bh - 1).min(18) as f32,
+                                LIGHT,
+                                &xp,
+                                fw,
+                            );
                         }
-                        self.rect(left, top + h - 5, w, 3, RULE);
-                        self.rect(left, top + h - 5, w * g.progress as i32 / 44, 3, AQUA);
+                        let bx = x + bar * 3 + 5;
+                        let by = top + bh + 2;
+                        let bw = x + w - bx - 2;
+                        self.art(
+                            "result",
+                            [80, 2, 23, 8],
+                            [x + 1, by, bar * 3, bar],
+                            AQUA,
+                            1.,
+                        );
+                        self.rect(bx, by, bw, bar, 0x113654);
+                        let fill = bw * g.progress as i32 / 44;
+                        if fill > 0 {
+                            self.rect(bx, by, fill, bar, 0x1ba7db);
+                            self.rect(bx, by, fill, bar / 3, 0x8ce6ff);
+                            self.rect(bx, by, (fill / 4).max(1), bar, 0xe6fcff);
+                        }
                     }
                     y += h * (group.len().div_ceil(cols) as i32);
                 }
@@ -331,11 +370,10 @@ fn reserve_xp_keeps_its_last_digit_at_every_row_count() -> crate::Result<()> {
                 ui.canvas
                     .clone_rect(
                         tiny_skia::IntRect::from_xywh(
-                            1164 * scale as i32,
-                            (282 + rows as i32 * (300 / rows as i32).min(68) / 2 - 66)
-                                * scale as i32,
-                            85 * scale,
-                            68 * scale,
+                            699 * scale as i32,
+                            115 * scale as i32,
+                            550 * scale,
+                            325 * scale,
                         )
                         .unwrap(),
                     )

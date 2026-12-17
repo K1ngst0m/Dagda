@@ -16,6 +16,7 @@ pub fn verify_donor(path: &Path) -> Result<()> {
 mod language;
 pub mod logic;
 mod message;
+pub(crate) use message::directory as message_directory;
 mod model;
 mod names;
 mod selection;

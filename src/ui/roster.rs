@@ -335,41 +335,93 @@ impl Ui {
             }
             self.label(x + 55, t + 26, 26., LIGHT, true, name, WIDTH - 58);
         }
-        if let Some(Some((pic, _))) = self.art.portraits.get(&unit.portrait) {
-            let scale = (559. / pic.height() as f32).min(650. / pic.width() as f32);
-            let w = (pic.width() as f32 * scale).round() as i32;
-            let h = (pic.height() as f32 * scale).round() as i32;
-            let dest = [855 - w / 2, 622 - h, w, h];
-            self.cached(Layer::Portrait(unit.portrait, 0, 0xffffff), dest, |ui| {
-                if let Some(Some((pic, _))) = ui.art.portraits.get(&unit.portrait) {
-                    Self::blit(&mut ui.canvas, pic.as_ref(), dest, 1.);
-                }
-            });
-        }
-        self.metal_row(568, 619, 574, 51);
-        self.center(571, 653, 116, 23., LIGHT, &format!("Lv.{}", unit.level));
+        self.metal_row(x, 641, WIDTH, 47);
+        self.center(x, 672, 108, 22., LIGHT, &format!("Lv.{}", unit.level));
         self.label(
-            701,
-            653,
+            x + 116,
+            672,
             23.,
             0xffbc47,
             true,
             &format!("HP  {} / {}", unit.hp, unit.max_hp),
-            208,
+            182,
         );
         self.label(
-            925,
-            653,
+            x + 305,
+            672,
             23.,
             0x42edff,
             true,
             &format!("MP  {} / {}", unit.mp, unit.max_mp),
-            208,
+            WIDTH - 310,
         );
     }
-    pub(super) fn party_help(&mut self, lines: &[String]) {
-        self.sheet_help(lines, 811);
+
+    pub fn track_summon(
+        &mut self,
+        game: &Game,
+        title: &zakuro_fs::Title,
+        packs: &crate::mods::textures::Live,
+    ) {
+        let source = game
+            .unit_source
+            .filter(|_| game.view.mode != 2 && self.motion.show_incoming())
+            .and_then(|i| game.roster.get(i)?.as_ref())
+            .map(|u| u.portrait);
+        if source == self.summon.as_ref().map(|p| p.0) {
+            return;
+        }
+        self.summon = source.and_then(|id| {
+            self.art.portrait(title, id);
+            Some((
+                id,
+                self.art
+                    .summon_pose(title, id, packs.mounted().as_deref())?,
+            ))
+        });
+        self.invalidate();
     }
+
+    pub(super) fn compose_summon(&mut self) {
+        let Some((_, pose)) = self.summon.as_ref().filter(|_| self.fit.roster()) else {
+            self.preview = None;
+            return;
+        };
+        let (w, h) = self.viewport;
+        let Some(out) = self
+            .preview
+            .take()
+            .filter(|p| p.width() == w && p.height() == h)
+            .or_else(|| Pixmap::new(w, h))
+        else {
+            return;
+        };
+        let mut out = out;
+        out.data_mut().fill(0);
+        let k = h as f32 / pose.height() as f32;
+        out.draw_pixmap(
+            0,
+            0,
+            pose.as_ref(),
+            &PixmapPaint {
+                quality: FilterQuality::Bilinear,
+                ..Default::default()
+            },
+            Transform::from_row(k, 0., 0., k, w as f32 - pose.width() as f32 * k, 0.),
+            None,
+        );
+        let l = self.fit.layout((w, h), w as f32 / h as f32, false);
+        out.draw_pixmap(
+            l.left.round() as i32,
+            l.top.round() as i32,
+            self.canvas.as_ref(),
+            &Default::default(),
+            Transform::identity(),
+            None,
+        );
+        self.preview = Some(out);
+    }
+
     pub(super) fn sheet_help(&mut self, lines: &[String], width: i32) {
         if self.motion.inspecting() {
             return;

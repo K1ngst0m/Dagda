@@ -62,6 +62,8 @@ pub struct List {
     pub confirming: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub main_partner: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub partner_bio: Option<u16>,
     pub heading: String,
     pub mode: u8,
     pub secondary: Vec<String>,
@@ -501,6 +503,7 @@ pub fn list(m: &Memory, camp: &crate::menu::Camp) -> Option<List> {
         skills,
         learnable: Vec::new(),
         main_partner: None,
+        partner_bio: None,
         other_skills: None,
         quantity: None,
         fitting: None,

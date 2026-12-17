@@ -88,30 +88,26 @@ pub enum Summary {
         list: crate::inventory::List,
     },
 }
-// Use empty active slots when available. On a crowded results page the
-// reserve grid becomes narrower before reducing the in-game card size.
-pub fn reserve_columns(last_card: usize, stock: usize, partners: usize) -> usize {
-    let limit = if last_card <= 1 || stock + partners > 24 {
-        4
-    } else {
-        3
-    };
-    stock.max(partners).clamp(1, limit)
-}
-pub fn card_scale(results: Option<&Summary>) -> f32 {
-    let Some(Summary::Stock {
-        entries,
-        partners,
-        last_card,
-        ..
-    }) = results
-    else {
-        return 1.;
-    };
-    let columns = reserve_columns(*last_card, entries.len(), partners.len());
-    let right = 98. + *last_card as f32 * 95.;
-    let room = (1280. - 40. - 135. * columns as f32 - 152.) / 3.;
-    ((room - 13.) / (right - 13.)).min(1.)
+// The guest submits the first strip before the results dialogue owns
+// input. Project the entrance from its own task clock, including the
+// fields before the first and after the last active reserve row.
+pub fn card_slide(m: &Memory) -> Option<f32> {
+    let p = m
+        .plain_read32(ROOT)
+        .filter(|v| (0x100000..0x40000000).contains(v))?;
+    match m.plain_read32(p + 0x4364)? {
+        1 => Some(400.),
+        2 => Some(match m.plain_read32(p + 0x437c)? {
+            0 => 400.,
+            1 => 245.,
+            2 => 175.,
+            3 => 110.,
+            4 => 50.,
+            _ => 0.,
+        }),
+        3..=8 => Some(0.),
+        _ => None,
+    }
 }
 // The preferred partner takes the first payout meter even when that
 // partner is not stored in slot zero. Disabled slots still occupy a meter.

@@ -373,7 +373,7 @@ fn key_name(k: Key) -> &'static str {
 #[test]
 fn implicit_actions_are_independent_of_their_bindings() {
     use crate::i18n::*;
-    for label in [HIDE_TEXT, BACK, OK] {
+    for label in [HIDE_TEXT, BACK, EXIT, OK] {
         assert!(implicit_hint(label));
     }
     for label in [STOP_AUTO, AUTO, EFFECTS, ANALYZE_LABEL, BUY, CAMERA] {
@@ -412,6 +412,13 @@ fn replies_and_attack_cutins_stay_clear_until_inspection() -> crate::Result<()> 
         for held in [false, true] {
             ui.motion.request_hints(held);
             ui.canvas.data_mut().fill(0);
+            ui.hints.hidden.clear();
+            // The terminal calls Back "Exit". Neither half of its hidden
+            // strip should accept a tap, even when controls are recalled.
+            ui.command_strip(Some(crate::i18n::EXIT), crate::i18n::OK, true);
+            assert!(!ui.pointer_allowed((970., 678.)));
+            assert!(!ui.pointer_allowed((1120., 678.)));
+            assert!(ui.canvas.data().iter().all(|&a| a == 0));
             ui.hints.hidden.clear();
             game.view = v;
             ui.action_bar(&game);

@@ -63,7 +63,7 @@ const COMMANDS: [(usize, u32, Pad, &str); 16] = [
 pub fn implicit_hint(label: &str) -> bool {
     matches!(
         label,
-        crate::i18n::HIDE_TEXT | crate::i18n::OK | crate::i18n::BACK
+        crate::i18n::HIDE_TEXT | crate::i18n::OK | crate::i18n::BACK | crate::i18n::EXIT
     )
 }
 

@@ -1,13 +1,19 @@
 //! UI is fitted inside the visible game rectangle in both window points
 //! and drawable pixels. Save bars follow the two edges on narrow views.
 use super::{H, W};
+#[derive(Clone, Copy, PartialEq)]
+enum Sheet {
+    Roster,
+    Details,
+    Fusion,
+}
 // Store the displayed transform, including its anchor, so the first pointer
 // event after changing settings uses the exact inverse of the last picture.
 #[derive(Clone, Copy, PartialEq)]
 pub struct Fit {
     percent: u8,
     anchor: (f32, f32),
-    swap_sheet: bool,
+    sheet: Option<Sheet>,
     book: bool,
     data: bool,
     journal: bool,
@@ -19,7 +25,7 @@ impl Default for Fit {
         Self {
             percent: 100,
             anchor: (0.5, 0.5),
-            swap_sheet: false,
+            sheet: None,
             book: false,
             data: false,
             journal: false,
@@ -29,6 +35,9 @@ impl Default for Fit {
     }
 }
 impl Fit {
+    pub(super) fn roster(&self) -> bool {
+        self.sheet == Some(Sheet::Roster)
+    }
     pub fn for_view(view: crate::game::View, percent: u8) -> Self {
         use crate::game::Page;
         // The allocation cursor and labels share the guest stat sheet's coordinates.
@@ -40,8 +49,6 @@ impl Fit {
         let anchor = match view.page {
             Page::Battle if view.skill_grid() || view.battle_bar() => (0.5, 1.),
             Page::Battle if view.target_strip => (0.5, 0.),
-            _ if view.swap_sheet && view.page == Page::List => (0., 0.5),
-            _ if view.swap_sheet => (0., 1.),
             Page::Battle if matches!(view.mode, 8 | 18 | 19) => (0., 0.),
             Page::Battle
                 if view.choice.is_none()
@@ -57,7 +64,13 @@ impl Fit {
         Self {
             percent,
             anchor,
-            swap_sheet: view.swap_sheet,
+            sheet: view.swap_sheet.then_some(if view.fusion_sheet {
+                Sheet::Fusion
+            } else if view.page == Page::List {
+                Sheet::Details
+            } else {
+                Sheet::Roster
+            }),
             book: view.compendium(),
             data: view.demon_data,
             journal: view.page == Page::List && view.mode == crate::journal::MODE,
@@ -79,6 +92,10 @@ impl Fit {
     }
     pub fn for_game(game: &crate::game::Game, percent: u8) -> Self {
         let mut fit = Self::for_view(game.view, percent);
+        if matches!(game.results, Some(crate::results::Summary::Stock { .. })) {
+            // The two payout grids share a single 1280x720 canvas.
+            fit.percent = 100;
+        }
         if game.view.page == crate::game::Page::Field {
             if let Some(map) = game.map.as_ref().filter(|map| !map.open) {
                 fit.anchor = if map.scanning.is_some() {
@@ -137,16 +154,20 @@ impl Fit {
             l.left = (w as f32 - gw) * 0.5 + x;
             l.top = (h as f32 - H as f32 * scale) * 0.5;
             l.gap = 0.;
-        } else if self.swap_sheet {
+        } else if let Some(sheet) = self.sheet {
             let gh = (h as f32).min(w as f32 / aspect);
             let gw = gh * aspect;
-            let (x, y) = crate::controls::party_origin(gw, gh, l.scale);
-            l.left = (w as f32 - gw) * 0.5 + x;
-            l.top = if self.anchor.1 == 1. {
-                (h as f32 - gh) * 0.5 + y
+            let (x, y) = if sheet != Sheet::Roster {
+                let fit = crate::controls::sheet_layout(gw, gh, l.scale, sheet == Sheet::Fusion);
+                l.scale = fit.scale;
+                // The list and detail tabs share a 278..700 band.
+                let mid = if fit.separate { 489. } else { 360. };
+                (fit.left, gh * 0.5 - mid * l.scale)
             } else {
-                (h as f32 - H as f32 * l.scale) * 0.5
+                crate::controls::party_origin(gw, gh, l.scale)
             };
+            l.left = (w as f32 - gw) * 0.5 + x;
+            l.top = (h as f32 - gh) * 0.5 + y;
             l.gap = 0.;
         } else if edges {
             l.gap += dh;
@@ -355,6 +376,111 @@ mod tests {
         }
     }
     #[test]
+    fn fusion_tabs_share_the_grid_transform_and_pointer_inverse() {
+        use crate::{
+            controls::{geometry, hit_test, Intent},
+            game::{Page, View},
+        };
+        let grid = View {
+            page: Page::Units,
+            mode: crate::fusion::COMPACT_SECOND,
+            swap_sheet: true,
+            fusion_sheet: true,
+            ready: true,
+            count: 16,
+            ..Default::default()
+        };
+        for (w, h) in [(1280, 800), (1280, 720), (1680, 720)] {
+            let aspect = w as f32 / h as f32;
+            for pct in [70, 90, 100] {
+                let fit = Fit::for_view(grid, pct);
+                for mode in [
+                    crate::database::SKILLS,
+                    crate::database::PROFILE,
+                    crate::fusion::PARENTS,
+                    crate::fusion::INHERIT,
+                ] {
+                    let tab = View {
+                        page: Page::List,
+                        mode,
+                        count: 7,
+                        ..grid
+                    };
+                    assert!(Fit::for_view(tab, pct) == fit);
+                    let pixels = fit.layout((2 * w, 2 * h), aspect, false);
+                    let host = fit.layout((w, h), aspect, false);
+                    let (x, y, width, step) = geometry(tab);
+                    for row in [0, 6] {
+                        let point = host
+                            .point(
+                                (pixels.left + (x + width / 2) as f32 * pixels.scale) / 2.,
+                                (pixels.top + (y + step * row + step / 2) as f32 * pixels.scale)
+                                    / 2.,
+                            )
+                            .unwrap();
+                        let intent = hit_test(tab, point);
+                        if mode == crate::database::PROFILE {
+                            // Biography text has no selectable rows.
+                            assert!(intent.is_none());
+                        } else {
+                            assert!(
+                                matches!(intent, Some(Intent::Row(i)) if i == row as u8),
+                                "{mode} {row} {point:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+    #[test]
+    fn field_skill_and_status_lists_stay_inside_the_sheet() {
+        use crate::{
+            controls::{geometry, hit_test, Intent, PARTY_FOOT},
+            game::{Page, View},
+        };
+        for (w, h) in [(1280, 800), (1280, 720), (1200, 720), (1680, 720)] {
+            let aspect = w as f32 / h as f32;
+            for percent in [70, 90, 100] {
+                for (mode, count) in [
+                    (2, 11),
+                    (crate::status::DEMON, 8),
+                    (crate::status::ORDER, 9),
+                    (crate::status::EQUIPMENT, 7),
+                ] {
+                    let view = View {
+                        page: Page::List,
+                        swap_sheet: true,
+                        mode,
+                        count,
+                        ready: true,
+                        ..Default::default()
+                    };
+                    let layout = Fit::for_view(view, percent).layout((w, h), aspect, false);
+                    let (x, y, width, step) = geometry(view);
+                    let right = layout.left + (x + width + 15) as f32 * layout.scale;
+                    assert!(right <= w as f32 - h as f32 * 0.87 + 1.);
+                    let bottom =
+                        layout.top + (y + i32::from(count) * step + 16) as f32 * layout.scale;
+                    assert!(bottom < h as f32 - PARTY_FOOT * layout.scale);
+                    for row in [0, count - 1] {
+                        let p = layout
+                            .point(
+                                layout.left + (x + width / 2) as f32 * layout.scale,
+                                layout.top
+                                    + (y + i32::from(row) * step + step / 2) as f32 * layout.scale,
+                            )
+                            .unwrap();
+                        assert!(
+                            matches!(hit_test(view,p),Some(Intent::Row(i)) if i==row),
+                            "{mode} {row}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+    #[test]
     fn pointer_inverts_the_scaled_swap_at_window_and_drawable_sizes() {
         use crate::{
             controls::{hit_test, roster_slot, Intent},
@@ -384,7 +510,8 @@ mod tests {
                 assert!(inset >= 0. && inset < gh * 0.15);
                 if pct >= 90 {
                     let bottom = (size.1 as f32 + gh) * 0.5 - host.top - 690. * host.scale;
-                    assert!(bottom > 0. && bottom < gh * 0.06);
+                    let footer = crate::controls::PARTY_FOOT * host.scale;
+                    assert!(bottom > footer && bottom - footer < gh * 0.025);
                 }
                 let pixels = fit.layout((size.0 * 2, size.1 * 2), aspect, false);
                 for n in 0..12 {

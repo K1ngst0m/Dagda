@@ -403,6 +403,10 @@ pub struct Live {
     pack: Weak<Pack>,
 }
 impl Live {
+    pub fn mounted(&self) -> Option<Arc<Pack>> {
+        self.pack.upgrade()
+    }
+
     pub fn counts(&self, entry: &Entry) -> Option<(usize, usize)> {
         if self.directory.as_ref() != Some(&entry.directory) {
             return None;

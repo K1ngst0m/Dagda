@@ -12,6 +12,7 @@ pub struct Motion {
     born: u64,
     moved: u64,
     phase_started: u64,
+    focus: [u8; 4],
     effects_until: u64,
     hint_start: u64,
     hint_requested: bool,
@@ -23,7 +24,7 @@ pub struct Motion {
     leaving: Option<u64>,
     defeated: Option<u64>,
     scan_exit: Option<(u64, u8)>,
-    empty_slot_since: Option<u64>,
+    summon_ready: Option<u64>,
     trapped: bool,
     sign_fade: u8,
     relic_fade: u8,
@@ -37,6 +38,7 @@ struct Bar {
     start: u64,
     recovered: Option<u64>,
     smirking: Option<u64>,
+    smirk_onset: bool,
     source: [f32; 2],
     target: [f32; 2],
 }
@@ -68,15 +70,21 @@ impl Motion {
     fn update_unit(&mut self, u: &Unit) {
         let now = self.now;
         let target = [u.hp as f32, u.mp as f32];
+        let observed = self.bars.contains_key(&u.id);
         let b = self.bars.entry(u.id).or_insert(Bar {
             start: now,
             recovered: None,
             smirking: None,
+            smirk_onset: false,
             source: target,
             target,
         });
         if u.ailments & 0x10 != 0 {
-            b.smirking.get_or_insert(now);
+            // Loading a battle with an existing status must not replay its award.
+            if b.smirking.is_none() {
+                b.smirk_onset = observed;
+                b.smirking = Some(now);
+            }
         } else {
             b.smirking = None;
         }
@@ -84,6 +92,7 @@ impl Motion {
             *b = Bar {
                 start: now,
                 smirking: b.smirking,
+                smirk_onset: b.smirk_onset,
                 recovered: if target[0] > b.target[0] {
                     Some(now)
                 } else {
@@ -120,17 +129,43 @@ impl Motion {
         let age = self.now.saturating_sub(self.hint_start);
         (255. * (1. - eased(age.saturating_sub(72), 16))).round() as u8
     }
+    pub fn focus_amount(&self, index: usize) -> f32 {
+        eased(
+            u64::from(self.focus.get(index).copied().unwrap_or_default()),
+            10,
+        )
+    }
     pub fn tick(&mut self, game: &Game, now: u64, down: bool) {
         self.now = now;
+        let actor = game
+            .battle
+            .as_ref()
+            .filter(|_| game.view.page == Page::Battle)
+            .map(|b| usize::from(b.actor));
+        for (i, t) in self.focus.iter_mut().enumerate() {
+            *t = if actor == Some(i) {
+                (*t + 1).min(10)
+            } else {
+                t.saturating_sub(1)
+            };
+        }
         let v = game.view;
         if v.page == Page::Units
             && v.swap_sheet
             && game.unit_source.is_some_and(|i| i >= 4)
             && game.roster.get(v.row as usize).is_some_and(Option::is_none)
         {
-            self.empty_slot_since.get_or_insert(now);
+            // A stock selection spends two ticks on the leader before
+            // snapping to the first destination. In that case the outgoing
+            // sheet is already two ticks into its six-tick retirement.
+            let from_leader = self.last.page == Page::Units
+                && self.last.row == 0
+                && self.last.stock_source.is_some()
+                && self.last.stock_source == v.stock_source;
+            self.summon_ready
+                .get_or_insert(now + if from_leader { 4 } else { 6 });
         } else {
-            self.empty_slot_since = None;
+            self.summon_ready = None;
         }
         // Blend the chart in place. Keep the full map, traps and modal
         // controls at normal contrast even while a field sign is fading.
@@ -252,8 +287,17 @@ impl Motion {
                 v.page == Page::List
                     && matches!(v.mode, crate::fusion::INHERIT | crate::fusion::PARENTS)
             };
+            let partner_tab = |v: crate::game::View| {
+                v.page == Page::List
+                    && v.choice.is_none()
+                    && matches!(
+                        v.mode,
+                        crate::camp::PARTNER | crate::database::PARTNER_SKILLS
+                    )
+            };
             self.switching = self.live
-                && (sort
+                && ((partner_tab(v) && partner_tab(self.last))
+                    || sort
                     || (editor(v) && editor(self.last))
                     || (v.page == Page::Camp && self.last.page == Page::Camp));
             self.born = now;
@@ -300,6 +344,11 @@ impl Motion {
         };
         let age = self.now.saturating_sub(start);
         (146. * eased(age.saturating_sub(4), 4) * (1. - eased(age.saturating_sub(26), 12))) as u8
+    }
+    pub fn smirk_intro(&self, id: u16) -> Option<u64> {
+        let bar = self.bars.get(&id)?;
+        let age = self.now.saturating_sub(bar.smirking?);
+        (bar.smirk_onset && age < 78).then_some(age)
     }
     // The gold light on a Smirking ally cycles every 60 vblanks.
     // Damage, command changes and boss questions do not restart it.
@@ -383,10 +432,7 @@ impl Motion {
         0.5 + 0.5 * v.cos()
     }
     pub(super) fn show_incoming(&self) -> bool {
-        // The game keeps the previous member's sheet on screen for up to
-        // ten vblanks after the cursor has moved to an empty destination.
-        self.empty_slot_since
-            .is_some_and(|t| self.now.saturating_sub(t) >= 10)
+        self.summon_ready.is_some_and(|t| self.now >= t)
     }
     pub fn status_phase(&self) -> u64 {
         self.now.saturating_sub(self.born)
@@ -512,6 +558,25 @@ mod tests {
         }
     }
     #[test]
+    fn first_summon_continues_the_departing_stock_pose() {
+        let mut m = Motion::default();
+        let mut game = Game::default();
+        game.view.page = Page::Units;
+        game.view.swap_sheet = true;
+        game.view.stock_source = Some(4);
+        game.unit_source = Some(4);
+        m.tick(&game, 22, false);
+        m.tick(&game, 23, false);
+        game.roster.resize_with(4, || None);
+        game.view.row = 1;
+        for tick in 24..28 {
+            m.tick(&game, tick, false);
+            assert!(!m.show_incoming());
+        }
+        m.tick(&game, 28, false);
+        assert!(m.show_incoming());
+    }
+    #[test]
     fn summon_preview_waits_for_the_outgoing_portrait_only_once() {
         let mut m = Motion::default();
         let mut game = Game::default();
@@ -520,10 +585,12 @@ mod tests {
         game.view.row = 1;
         game.roster.resize_with(4, || None);
         game.unit_source = Some(7);
-        for t in 50..60 {
+        for t in 50..56 {
             m.tick(&game, t, false);
             assert!(!m.show_incoming());
         }
+        m.tick(&game, 56, false);
+        assert!(m.show_incoming());
         game.view.row = 2;
         m.tick(&game, 60, false);
         assert!(m.show_incoming());
@@ -680,6 +747,38 @@ mod tests {
         assert_eq!(m.smirk(2), 0);
     }
     #[test]
+    fn smirk_intro_requires_a_new_status_and_tracks_each_ally() {
+        let mut m = Motion::default();
+        let mut a = Unit {
+            id: 1,
+            hp: 360,
+            ailments: 0x10,
+            ..Unit::default()
+        };
+        m.update_unit(&a);
+        assert_eq!(m.smirk_intro(1), None);
+        a.ailments = 0;
+        for id in [1, 3] {
+            a.id = id;
+            m.update_unit(&a);
+            a.ailments = 0x10;
+            m.update_unit(&a);
+            a.ailments = 0;
+        }
+        m.now = 41;
+        assert_eq!(m.smirk_intro(1), Some(41));
+        a.hp -= 5;
+        a.ailments = 0x10;
+        m.update_unit(&a);
+        assert_eq!(m.smirk_intro(3), Some(41));
+        a.ailments = 0;
+        m.update_unit(&a);
+        assert_eq!(m.smirk_intro(3), None);
+        m.now = 78;
+        assert_eq!(m.smirk_intro(1), None);
+        assert_ne!(m.smirk(1), 0);
+    }
+    #[test]
     fn damage_is_smooth_and_converges() {
         let b = Bar {
             source: [121., 29.],
@@ -687,6 +786,7 @@ mod tests {
             start: 9,
             recovered: None,
             smirking: None,
+            smirk_onset: false,
         };
         assert_eq!(b.at(9, 0), 121.);
         assert!((24.0..29.0).contains(&b.at(17, 1)));

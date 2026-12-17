@@ -398,6 +398,9 @@ impl Ui {
         let Some(list) = &game.list else {
             return;
         };
+        if let Some(key) = list.partner_bio.filter(|_| game.view.choice.is_none()) {
+            self.partner_bio(key);
+        }
         if crate::database::is_page(list.mode) {
             self.database(game, list, hover);
             return;
@@ -408,6 +411,35 @@ impl Ui {
             let (left, _, width, _) = crate::controls::MARKET_STOCK;
             self.market_help(stock, left, width);
         }
+        if list.mode == crate::fusion::QUESTIONS {
+            self.strip(x - 14, y - 55, w + 44, 68 + h * list.entries.len() as i32);
+            self.label(x + 8, y - 18, 27., AQUA, true, &list.heading, w - 138);
+            self.center(
+                x + w - 126,
+                y - 18,
+                126,
+                23.,
+                LIGHT,
+                &format!("{} / {}", list.start + u16::from(list.row) + 1, list.total),
+            );
+            self.list_frame(x, y, w, h, list, true);
+            for (i, e) in list.entries.iter().enumerate() {
+                let on = i == usize::from(list.row);
+                self.figures(
+                    x + 12,
+                    y + i as i32 * h + 29,
+                    if on { 26. } else { 23. },
+                    if on || hover == Some(i as u8) {
+                        AQUA
+                    } else {
+                        LIGHT
+                    },
+                    &e.name,
+                    w - 22,
+                );
+            }
+            return;
+        }
         if list.mode == crate::camp::PARTNER {
             // The guest retires the question several refreshes before
             // the biography moves up and the roster can accept input.
@@ -415,11 +447,12 @@ impl Ui {
                 return;
             }
             use crate::controls::{PARTNER_HELP, PARTNER_KEYS, PARTNER_WIDTH};
-            let rows = list.entries.len().div_ceil(4) as i32;
+            let cols = i32::from(crate::controls::partner_cols(game.view.count));
+            let rows = (list.entries.len() as i32 + cols - 1) / cols;
             self.strip(x, y - 5, PARTNER_WIDTH, h * rows + 9);
             for (i, e) in list.entries.iter().enumerate() {
-                let left = x + i as i32 % 4 * w;
-                let top = y + i as i32 / 4 * h;
+                let left = x + i as i32 % cols * w;
+                let top = y + i as i32 / cols * h;
                 let on = i == usize::from(list.row);
                 if on {
                     self.cursor(left, top, w - 3, h - 3);
@@ -430,16 +463,16 @@ impl Ui {
                     self.rect(left, top + 3, 3, h - 9, AQUA);
                 }
                 let dense = h < 70;
-                let size = if dense { 46 } else { 66 };
+                let size = if dense { 56 } else { 81 };
                 self.partner_icon(e.id, [left + 4, top + 4, size, h - 10], true);
                 let text = left + size + 7;
                 let span = w - size - 13;
-                let line = if dense { 16 } else { 23 };
+                let line = if dense { 17 } else { 24 };
                 let base = top + h - 9;
                 self.draw_line(
                     text,
                     base - 2 * line,
-                    Self::type_size(if dense { 19. } else { 23. }),
+                    Self::type_size(if dense { 20. } else { 26. }),
                     if on { AQUA } else { LIGHT },
                     true,
                     &e.name,
@@ -492,7 +525,22 @@ impl Ui {
                 }
             } else {
                 self.hints.hidden.push([x, PARTNER_HELP, PARTNER_WIDTH, 74]);
-                self.strip_help(x, help_top, PARTNER_WIDTH, &list.help);
+                self.strip(x, help_top, PARTNER_WIDTH, 95);
+                for (i, line) in self
+                    .wrap(&list.help, 28., true, PARTNER_WIDTH - 34, 3)
+                    .iter()
+                    .enumerate()
+                {
+                    self.label(
+                        x + 16,
+                        help_top + 29 + i as i32 * 30,
+                        28.,
+                        LIGHT,
+                        true,
+                        line,
+                        PARTNER_WIDTH - 34,
+                    );
+                }
             }
             return;
         }
@@ -723,26 +771,26 @@ impl Ui {
         if list.mode == 2 {
             self.strip(x - 14, 278, w + 28, 70 + h * list.entries.len() as i32 + 14);
             if !self.motion.inspecting() {
-                self.label(x, 317, 26., AQUA, true, &list.heading, 168);
+                self.label(x, 317, 25., AQUA, true, &list.heading, 133);
                 self.center(
-                    x + 165,
+                    x + 132,
                     317,
                     103,
                     22.,
                     LIGHT,
                     &format!("{} / {}", list.start + u16::from(list.row) + 1, list.total),
                 );
-                self.rect(x + 271, 289, 1, 40, RULE);
-                let lines = self.wrap(&list.help, 22., false, w - 298, 2);
+                self.rect(x + 237, 289, 1, 40, RULE);
+                let lines = self.wrap(&list.help, 22., false, w - 261, 2);
                 for (i, line) in lines.iter().enumerate() {
                     self.label(
-                        x + 287,
+                        x + 251,
                         304 + 25 * i as i32 + if lines.len() == 1 { 12 } else { 0 },
                         22.,
                         LIGHT,
                         false,
                         line,
-                        w - 298,
+                        w - 261,
                     );
                 }
             }
@@ -926,6 +974,7 @@ impl Ui {
         }
         if !search {
             if game.view.demon_data
+                || game.view.swap_sheet && list.mode == 106
                 || game.view.bag_sort
                 || matches!(list.mode, 3 | crate::camp::APP)
             {

@@ -12,6 +12,8 @@ pub enum Intent {
 pub struct Navigation {
     release_title: bool,
     skill_side: i8,
+    repeat_at: u64,
+    turn_start: Option<u64>,
     target: Option<(u64, u8)>,
     pulse: Option<(u64, Pad, u64)>,
     next: u64,
@@ -31,6 +33,37 @@ pub const PARTY_X: i32 = 31;
 pub const INHERIT_WIDTH: i32 = 336;
 pub const PARENT_X: i32 = PARTY_X + INHERIT_WIDTH + 10;
 pub const RESULT_RIGHT: i32 = PARENT_X + INHERIT_WIDTH;
+// Field skills and status tabs share a narrower sheet than fusion. Keep
+// portrait space tied to the original camera, even at smaller HUD sizes.
+pub const PARTY_SHEET: i32 = 588;
+pub struct SheetLayout {
+    pub scale: f32,
+    pub left: f32,
+    pub separate: bool,
+}
+pub fn sheet_layout(width: f32, height: f32, scale: f32, fusion: bool) -> SheetLayout {
+    let (art_width, right, extent) = if fusion {
+        (200., RESULT_RIGHT, 800.)
+    } else {
+        (210., PARTY_X + PARTY_SHEET, 780.)
+    };
+    let available = (width - height * (art_width / 240.)).max(width * 0.45);
+    // Reserve the top nameplate (and parent number in fusion) and the
+    // bottom page strip. Only the list moves when stats can fit beside it.
+    let scale = scale.min(height / extent).min(available / right as f32);
+    let spare = (available - right as f32 * scale).max(0.);
+    let separate = spare >= height * 0.52;
+    SheetLayout {
+        scale,
+        left: if separate || fusion {
+            spare
+        } else {
+            spare * 0.5
+        },
+        separate,
+    }
+}
+
 pub const BOOK_STATS_X: i32 = 462;
 pub const BOOK_ART_X: i32 = 838;
 // Reserve room for a wide bust between the compendium's title and
@@ -54,34 +87,50 @@ pub fn data_layout(width: f32, height: f32, scale: f32) -> (f32, f32) {
     ((room - DATA_ART_X as f32 * scale).max(0.) * 0.50, scale)
 }
 
-pub const PARTNER_LEFT: i32 = 42;
-pub const PARTNER_WIDTH: i32 = 704;
-pub const PARTNER_HELP: i32 = 560;
+pub const PARTNER_LEFT: i32 = 22;
+pub const PARTNER_WIDTH: i32 = 600;
+pub const PARTNER_HELP: i32 = 562;
+pub fn partner_cols(n: u8) -> u8 {
+    if n <= 6 {
+        n.clamp(1, 2)
+    } else {
+        3
+    }
+}
 // Gaston's hand and Nozomi's sleeve reach just past halfway across the
 // source screen. Keep the list to their left without scaling the portrait.
 pub fn partner_layout(width: f32, height: f32, scale: f32) -> (f32, f32) {
     let room = width - (0.90 * height).min(0.54 * width);
     let extent = (PARTNER_LEFT + PARTNER_WIDTH) as f32;
-    let scale = scale.min(room / extent);
+    // On a tall screen the 16:9 canvas is width-constrained. Fit these
+    // two columns against the actual height before testing the portrait edge.
+    let scale = (scale * (height * 16. / (9. * width)).max(1.)).min(room / extent);
     ((room - extent * scale).max(0.) * 0.5, scale)
 }
 pub const PARTNER_KEYS: [(i32, i32, Pad, &str); 3] = [
     (PARTNER_LEFT + 10, 162, Pad::L, crate::i18n::SKILLS),
     (PARTNER_LEFT + 178, 162, Pad::R, crate::i18n::SKILLS),
-    (PARTNER_LEFT + 482, 226, Pad::A, crate::i18n::SET_MAIN),
+    (
+        PARTNER_LEFT + PARTNER_WIDTH - 204,
+        194,
+        Pad::A,
+        crate::i18n::SET_MAIN,
+    ),
 ];
 pub const PARTY_RIGHT: i32 = 1249;
 pub const PICKER_LABEL: i32 = 112;
 pub const PICKER_STEP: i32 = 98;
 pub const PICKER_WIDTH: i32 = PICKER_LABEL + 4 * PICKER_STEP - 5;
 pub const PICKER_TOP: i32 = 515;
+// 16 guest pixels at 80% of the normal three-pixel scale.
+pub const PARTY_FOOT: f32 = 16. * 0.8 * 3.;
 pub const PICKER_HELP: i32 = 452;
 // Shared by the upper-screen quads, the host grid and pointer inversion.
 // Give height freed by UI scaling to the stats above the grid. Limit the
 // stretch on tall screens and at small UI scales.
 pub fn party_origin(width: f32, height: f32, scale: f32) -> (f32, f32) {
     let extra = (width - height * 16. / 9.).max(0.);
-    let margin = (height - 860. * scale).max(0.) * 0.5;
+    let margin = ((height - 860. * scale) * 0.5).max((PARTY_FOOT + 8. - 30.) * scale);
     (0.15 * extra, height - 720. * scale - margin)
 }
 pub const PARTY_PREVIEW: i32 = 410;
@@ -185,7 +234,7 @@ pub const CATHEDRAL: (i32, i32, i32) = (30, 296, 528);
 pub fn cathedral(view: View) -> bool {
     view.page == Page::Camp && matches!(view.mode, 8 | 10 | 11)
 }
-// The guest exposes a six-row scrolling window, in column-major order.
+// Lay out the live commands in reading order, six cells to a page.
 // Translate only the visible cells, never the persistent skill inventory.
 pub fn skill_cell(view: View, pos: u8) -> (i32, i32, i32, i32) {
     let lift = view.battle_lift();
@@ -200,11 +249,22 @@ pub fn skill_cell(view: View, pos: u8) -> (i32, i32, i32, i32) {
         );
     }
     (
-        437 + i32::from(pos / 3) * 411,
-        584 - lift + i32::from(pos % 3) * 40,
+        437 + i32::from(pos % 2) * 411,
+        584 - lift + i32::from(pos / 2) * 40,
         396,
         40,
     )
+}
+// Never wrap horizontally into a different row. An incomplete final row
+// remains reachable from either column, including across a page boundary.
+fn grid_neighbor(row: u8, count: u8, cols: u8, side: i8) -> u8 {
+    match side {
+        1 if row % cols + 1 < cols && row + 1 < count => row + 1,
+        -1 if row % cols != 0 => row - 1,
+        2 if (row / cols + 1) * cols < count => (row + cols).min(count - 1),
+        -2 if row >= cols => row - cols,
+        _ => row,
+    }
 }
 fn skill_hit(v: View, x: f32, y: f32) -> Option<Intent> {
     let start = v.skill_start;
@@ -225,11 +285,11 @@ fn skill_hit(v: View, x: f32, y: f32) -> Option<Intent> {
     }
     if v.count > 6 && (1247.0..1269.0).contains(&x) {
         let y = y + v.battle_lift() as f32;
-        if (584.0..604.0).contains(&y) {
-            return Some(Intent::Shortcut(Pad::UP));
+        if start > 0 && (584.0..604.0).contains(&y) {
+            return Some(Intent::Row(v.row.saturating_sub(6)));
         }
-        if (682.0..702.0).contains(&y) {
-            return Some(Intent::Shortcut(Pad::DOWN));
+        if start + visible < v.count && (682.0..702.0).contains(&y) {
+            return Some(Intent::Row((v.row + 6).min(v.count - 1)));
         }
     }
     None
@@ -280,6 +340,8 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
             316 - h / 2
         };
         (824, top, 394, gap)
+    } else if view.page == Page::List && view.mode == crate::fusion::QUESTIONS {
+        (46, 116, 540, 43)
     } else if view.page == Page::List && view.mode == crate::fusion::INHERIT {
         (PARTY_X + 14, 392, INHERIT_WIDTH - 28, 31)
     } else if view.page == Page::List && view.mode == crate::fusion::PARENTS {
@@ -308,20 +370,32 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
         match view.mode {
             crate::database::PARTNER_SKILLS => (
                 PARTNER_LEFT + 10,
-                390,
-                330,
-                (234 / i32::from(view.count.max(1))).min(45),
+                296,
+                PARTNER_WIDTH - 20,
+                (230 / i32::from(view.count.max(1))).min(57),
             ),
             crate::fusion::BOOK | crate::fusion::REGISTER | crate::fusion::PREVIOUS => {
                 (42, 166, BOOK_STATS_X - 42 - 36, 37)
             }
             crate::fusion::RECOMMENDED => (699, 490 - 94 * i32::from(view.count.min(3)), 527, 94),
-            crate::status::ORDER if view.swap_sheet => (PARTY_X + 15, 397, 780, 31),
-            crate::database::PROFILE if view.swap_sheet => (PARTY_X + 15, 397, 780, 28),
             mode if view.swap_sheet
-                && (crate::database::skill_page(mode) || mode == crate::status::EQUIPMENT) =>
+                && (crate::database::skill_page(mode)
+                    || matches!(
+                        mode,
+                        crate::status::ORDER | crate::status::EQUIPMENT | crate::database::PROFILE
+                    )) =>
             {
-                (PARTY_X + 15, 397, 780, 35)
+                let width = if view.fusion_sheet {
+                    RESULT_RIGHT - PARTY_X
+                } else {
+                    PARTY_SHEET
+                };
+                let h = match mode {
+                    crate::status::ORDER => 31,
+                    crate::database::PROFILE => 28,
+                    _ => 35,
+                };
+                (PARTY_X + 15, 397, width - 30, h)
             }
             crate::status::EQUIPMENT => (654, 135, 519, 46),
             crate::status::ORDER => (675, (510 - 35 * i32::from(view.count)).min(322), 421, 35),
@@ -329,8 +403,9 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
                 (675, (488 - i32::from(view.count) * 35).min(322), 421, 35)
             }
             mode if crate::database::biography(mode) => (60, 170, 621, 36),
-            crate::database::LOG => (640, 161, 551, 78),
-            crate::database::INBOX => (626, 190, 579, 107),
+            crate::database::LOG => (617, 165, 594, 83),
+            crate::database::INBOX => (53, 157, 469, 113),
+            crate::database::NOTES | crate::database::TUTORIAL => (53, 157, 469, 45),
             _ => (638, 138, 571, 44),
         }
     } else if view.page == Page::Level {
@@ -349,6 +424,8 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
     } else if matches!(view.page, Page::Difficulty | Page::Audio) {
         let h = if view.page == Page::Audio { 88 } else { 56 };
         (410, 307 - h * view.count as i32 / 2, 460, h)
+    } else if view.page == Page::List && view.mode == 106 && view.swap_sheet {
+        (PARTY_X + 14, 346, PARTY_SHEET - 28, 38)
     } else if view.page == Page::List
         && (crate::inventory::gear_page(view.mode) || view.mode == 106)
     {
@@ -367,11 +444,16 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
     } else if view.page == Page::List && (crate::shop::APPRAISE..=139).contains(&view.mode) {
         (653, 192, 585, 37)
     } else if view.page == Page::List && view.mode == 2 {
-        (45, 348, 783, 31)
+        (PARTY_X + 14, 348, PARTY_SHEET - 28, 31)
     } else if view.page == Page::List && view.mode == crate::camp::PARTNER {
-        let cols = i32::from(view.count.clamp(1, 4));
-        let rows = i32::from(view.count.max(1).div_ceil(4));
-        (PARTNER_LEFT, 388, PARTNER_WIDTH / cols, 168 / rows.max(2))
+        let cols = partner_cols(view.count);
+        let rows = i32::from(view.count.max(1).div_ceil(cols));
+        (
+            PARTNER_LEFT,
+            284,
+            PARTNER_WIDTH / i32::from(cols),
+            272 / rows.max(3),
+        )
     } else if view.page == Page::List && view.mode == crate::journal::MODE {
         (30, crate::journal::TOP + 50, 400, crate::journal::ROW_H)
     } else if view.page == Page::List && view.mode == 108 {
@@ -730,11 +812,12 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
         .then(|| Intent::Row(((x as i32 - l) / w) as u8));
     }
     if view.choice.is_none() && view.page == Page::List && view.mode == crate::camp::PARTNER {
-        let cols = i32::from(view.count.min(4));
+        let columns = partner_cols(view.count);
+        let cols = i32::from(columns);
         if (l as f32..(l + cols * w) as f32).contains(&x)
-            && (t as f32..(t + h * i32::from(view.count.div_ceil(4))) as f32).contains(&y)
+            && (t as f32..(t + h * i32::from(view.count.div_ceil(columns))) as f32).contains(&y)
         {
-            let i = 4 * ((y as i32 - t) / h) + (x as i32 - l) / w;
+            let i = cols * ((y as i32 - t) / h) + (x as i32 - l) / w;
             return (i < i32::from(view.count)).then_some(Intent::Row(i as u8));
         }
         return PARTNER_KEYS
@@ -839,7 +922,10 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
                     _ => Intent::Shortcut(key),
                 });
         }
-        if view.mode == crate::database::LOG || crate::database::biography(view.mode) || y >= 630. {
+        if view.mode == crate::database::LOG || crate::database::biography(view.mode)
+            // Party detail tabs put their actions above the list.
+            || (!view.swap_sheet && y >= 630.)
+        {
             return None;
         }
     }
@@ -911,7 +997,10 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
             crate::fusion::FIRST..=crate::fusion::COMPACT_SECOND
         ) {
             let (l, t, w, h, cap) = crate::fusion::grid(view.mode, view.count);
-            if (l as f32..(l + 4 * w) as f32).contains(&x) && (t as f32..578.0).contains(&y) {
+            if (l as f32..(l + 4 * w) as f32).contains(&x)
+                && (t as f32..(t + h * i32::from(cap.min(view.count).div_ceil(4))) as f32)
+                    .contains(&y)
+            {
                 let col = (x as i32 - l) / w;
                 let row = (y as i32 - t) / h;
                 let index = (row * 4 + col) as u8
@@ -922,7 +1011,7 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
                     };
                 return (index < view.count).then_some(Intent::Row(index));
             }
-            if (578.0..615.0).contains(&y) && (616.0..1256.0).contains(&x) {
+            if (617.0..672.0).contains(&y) && (l as f32..(l + 4 * w) as f32).contains(&x) {
                 return Some(Intent::Shortcut(
                     crate::fusion::SHORTCUTS[(x as usize - l as usize) / w as usize].0,
                 ));
@@ -1116,52 +1205,133 @@ impl Navigation {
     // A horizontal press in the two-column picker selects the corresponding
     // absolute row via the normal guest cursor. Holding does not enqueue a
     // second move when the guest scrolls. Raw HID replay bypasses Navigation.
-    fn skill_column(&mut self, game: &Game, input: &mut InputState, tick: u64) {
+    fn grid_move(&mut self, game: &Game, input: &mut InputState, tick: u64) {
         let v = game.view;
-        let horizontal = input.circle_x.abs() > 0.55 && input.circle_x.abs() > input.circle_y.abs();
-        let left = input.buttons.intersects(Pad::LEFT | Pad::CIRCLE_LEFT)
-            || horizontal && input.circle_x < 0.;
-        let right = input.buttons.intersects(Pad::RIGHT | Pad::CIRCLE_RIGHT)
-            || horizontal && input.circle_x > 0.;
-        let side = i8::from(right) - i8::from(left);
-        let pressed = side != 0 && side != self.skill_side;
+        let partners = v.page == Page::List && v.mode == crate::camp::PARTNER && v.choice.is_none();
+        if !partners && (!v.skill_grid() || v.short_skills()) {
+            self.skill_side = 0;
+            return;
+        }
+        let axis = |pos, neg, value: f32| {
+            i8::from(input.buttons.intersects(pos) || value > 0.55)
+                - i8::from(input.buttons.intersects(neg) || value < -0.55)
+        };
+        let dx = axis(
+            Pad::RIGHT | Pad::CIRCLE_RIGHT,
+            Pad::LEFT | Pad::CIRCLE_LEFT,
+            input.circle_x,
+        );
+        let dy = axis(
+            Pad::DOWN | Pad::CIRCLE_DOWN,
+            Pad::UP | Pad::CIRCLE_UP,
+            -input.circle_y,
+        );
+        let side = if dx != 0 && (dy == 0 || input.circle_x.abs() > input.circle_y.abs()) {
+            dx
+        } else {
+            dy * 2
+        };
+        input.buttons.remove(
+            Pad::LEFT
+                | Pad::RIGHT
+                | Pad::UP
+                | Pad::DOWN
+                | Pad::CIRCLE_LEFT
+                | Pad::CIRCLE_RIGHT
+                | Pad::CIRCLE_UP
+                | Pad::CIRCLE_DOWN,
+        );
+        input.circle_x = 0.;
+        input.circle_y = 0.;
+        let fresh = side != self.skill_side;
         self.skill_side = side;
-        // A single column has no horizontal neighbour. Left/Right belong
-        // to the guest command strip (e.g. Skill -> Swap).
-        if !v.skill_grid() || v.short_skills() || v.partner_line || !(left || right) {
+        if side == 0 || !input.buttons.is_empty() || !v.ready || !fresh && tick < self.repeat_at {
             return;
         }
-        input
-            .buttons
-            .remove(Pad::LEFT | Pad::RIGHT | Pad::CIRCLE_LEFT | Pad::CIRCLE_RIGHT);
-        if horizontal {
-            input.circle_x = 0.;
-            input.circle_y = 0.;
+        self.repeat_at = tick + if fresh { 22 } else { 8 };
+        let row = self
+            .target
+            .filter(|&(epoch, _)| epoch == v.epoch)
+            .map_or(v.row, |(_, i)| i);
+        let columns = if partners { partner_cols(v.count) } else { 2 };
+        let dest = grid_neighbor(row, v.count, columns, side);
+        if dest != row {
+            self.target = (dest != v.row).then_some((v.epoch, dest));
+            self.attempts = 0;
+            self.pulse = None;
         }
-        if !pressed || !input.buttons.is_empty() || !v.ready {
-            return;
-        }
-        let Some(pos) = v.row.checked_sub(v.skill_start).filter(|&p| p < 6) else {
+    }
+    /// Stage one native step for each visible move. Issuing a chain of
+    /// key presses plays extra cues and loads the intermediate portraits.
+    pub fn prepare_grid_move(
+        &mut self,
+        game: &Game,
+        m: &mut zakuro_core::memory::Memory,
+        input: &mut InputState,
+        tick: u64,
+    ) {
+        let v = game.view;
+        let Some((epoch, target)) = self.target else {
             return;
         };
-        let index = match (side, pos) {
-            (1, 0..=2) => (v.row + 3).min(v.count - 1),
-            (-1, 3..=5) => v.row - 3,
-            _ => return,
+        let Some((_, button, end)) = self.pulse else {
+            return;
         };
-        if index != v.row {
-            self.command(game, v, Intent::Row(index), tick);
+        if epoch != v.epoch
+            || end != tick + 2
+            || !v.ready
+            || v.choice.is_some()
+            || target >= v.count
+            || target == v.row
+        {
+            return;
         }
+        if v.skill_grid() && target.abs_diff(v.row) > 1 && button.intersects(Pad::DOWN | Pad::UP) {
+            crate::battle::seek_skill(m, game.command_ptr, v.row, v.count, target);
+        } else if v.page == Page::List
+            && v.mode == crate::camp::PARTNER
+            && !(v.row / 4 == target / 4 && v.row.abs_diff(target) == 1)
+            && v.row.abs_diff(target) != 4
+        {
+            if let Some(key) = crate::camp::seek_partner(m, v.row, v.count, target) {
+                input.buttons.remove(button);
+                input.buttons.insert(key);
+                self.pulse = Some((epoch, key, end));
+            }
+        }
+    }
+    pub fn hold_grid(&self, v: View) -> bool {
+        v.skill_grid() && self.turn_start.is_some()
+            || (v.skill_grid()
+                || v.page == Page::List && v.mode == crate::camp::PARTNER && v.choice.is_none())
+                && self
+                    .target
+                    .is_some_and(|(epoch, index)| epoch == v.epoch && index != v.row)
     }
     pub fn apply(&mut self, game: &Game, input: &mut InputState, tick: u64) {
         let v = game.view;
-        self.skill_column(game, input, tick);
-        if v.skill_grid()
+        // Mode 17 ends a turn announcement. Mode 23 hands off after Next. The automatic skill
+        // menu passes through 9 just like an explicit Skill selection does.
+        if v.page != Page::Battle || crate::actions::speaking(v) || v.choice.is_some() {
+            self.turn_start = None;
+        } else if matches!(v.mode, 17 | 23) {
+            self.turn_start = Some(tick);
+        } else if let Some(start) = self.turn_start {
+            if !matches!(v.mode, 9 | 8) || tick - start > 10 {
+                self.turn_start = None;
+            } else if v.skill_grid() {
+                input.buttons = Pad::B;
+                input.circle_x = 0.;
+                input.circle_y = 0.;
+            }
+        }
+        self.grid_move(game, input, tick);
+        if (v.skill_grid() || v.page == Page::List && v.mode == crate::camp::PARTNER)
             && self
                 .target
                 .is_some_and(|(epoch, index)| epoch == v.epoch && index != v.row)
         {
-            // A jump can span three guest cursor moves. A rapid confirm
+            // A jump can span several guest cursor moves. A rapid confirm
             // must never fire the intermediate skill.
             input.buttons.remove(Pad::A);
         }
@@ -1229,10 +1399,13 @@ impl Navigation {
                         (false, false) => Pad::UP,
                     }
                 };
-                self.pulse = Some((epoch, button, tick + 4));
+                let grid = v.skill_grid() || v.page == Page::List && v.mode == crate::camp::PARTNER;
+                self.pulse = Some((epoch, button, tick + if grid { 2 } else { 4 }));
                 self.attempts += 1;
                 self.next = tick
-                    + if v.page == Page::Name || v.skill_grid() {
+                    + if grid {
+                        4
+                    } else if v.page == Page::Name {
                         8
                     } else {
                         14
@@ -2128,46 +2301,82 @@ mod tests {
         }
     }
     #[test]
-    fn skill_column_press_targets_a_real_cell_and_preserves_cancel() {
+    fn turn_and_next_return_to_commands_without_cancelling_manual_skill() {
+        for trigger in [17, 23] {
+            let mut game = Game::default();
+            game.view = View {
+                page: Page::Battle,
+                ready: true,
+                count: 7,
+                ..Default::default()
+            };
+            let mut nav = Navigation::default();
+            for (tick, mode) in [trigger, 9, 8, 1, 9, 8].into_iter().enumerate() {
+                game.view.mode = mode;
+                let mut input = InputState::default();
+                nav.apply(&game, &mut input, tick as u64);
+                assert_eq!(input.buttons.contains(Pad::B), tick == 2);
+                assert_eq!(nav.hold_grid(game.view), tick == 2);
+            }
+        }
+    }
+    #[test]
+    fn skill_page_arrows_never_confirm_the_current_row() {
+        let mut v = View {
+            page: Page::Battle,
+            mode: 8,
+            ready: true,
+            count: 7,
+            ..Default::default()
+        };
+        assert!(skill_hit(v, 1257., 594.).is_none());
+        assert!(matches!(skill_hit(v, 1257., 692.), Some(Intent::Row(6))));
+        v.skill_start = 6;
+        v.row = 6;
+        assert!(matches!(skill_hit(v, 1257., 594.), Some(Intent::Row(0))));
+        assert!(skill_hit(v, 1257., 692.).is_none());
+    }
+    #[test]
+    fn skill_grid_skips_intermediate_commands_and_clamps_the_tail() {
+        for n in 4..=12 {
+            for i in 0..n {
+                for dir in [-2, -1, 1, 2] {
+                    let dest = grid_neighbor(i, n, 2, dir);
+                    assert!(dest < n);
+                    if dir.abs() == 1 {
+                        assert_eq!(i / 2, dest / 2);
+                    }
+                }
+            }
+        }
+        assert_eq!(grid_neighbor(5, 7, 2, 2), 6);
+        assert_eq!(grid_neighbor(6, 7, 2, 1), 6);
+        assert_eq!(grid_neighbor(6, 7, 2, -2), 4);
         let mut g = Game::default();
         g.view = View {
             page: Page::Battle,
             mode: 8,
-            count: 5,
+            count: 7,
             row: 2,
             ready: true,
             ..Default::default()
         };
         let mut nav = Navigation::default();
         let mut input = InputState {
-            buttons: Pad::RIGHT,
+            buttons: Pad::DOWN,
             ..Default::default()
         };
         nav.apply(&g, &mut input, 10);
         assert_eq!(input.buttons, Pad::DOWN);
         assert_eq!(nav.target, Some((0, 4)));
         g.view.row = 3;
-        input.buttons = Pad::RIGHT | Pad::A;
-        nav.apply(&g, &mut input, 24);
+        input.buttons = Pad::DOWN | Pad::A;
+        nav.apply(&g, &mut input, 14);
         assert_eq!(input.buttons, Pad::DOWN);
-        g.view.row = 4;
-        input.buttons = Pad::RIGHT;
-        nav.apply(&g, &mut input, 38);
-        assert_eq!(nav.target, None);
-        assert!(input.buttons.is_empty());
-        input.circle_x = -1.;
-        nav.apply(&g, &mut input, 39);
-        assert_eq!(input.buttons, Pad::UP);
-        assert_eq!(input.circle_x, 0.);
-        assert_eq!(nav.target, Some((0, 1)));
         input.buttons = Pad::B;
-        nav.apply(&g, &mut input, 40);
-        assert_eq!(input.buttons, Pad::B);
+        nav.apply(&g, &mut input, 15);
         assert_eq!(nav.target, None);
-        g.view.partner_line = true;
-        input.buttons = Pad::RIGHT;
-        nav.apply(&g, &mut input, 41);
-        assert_eq!(input.buttons, Pad::RIGHT);
+        assert_eq!(input.buttons, Pad::B);
     }
     #[test]
     fn bottom_targets_follow_the_mask_and_leave_the_old_strip_inactive() {
@@ -2598,7 +2807,7 @@ mod tests {
         ));
         assert!(matches!(
             hit_test(view, (1160., 612.)),
-            Some(Intent::Row(3))
+            Some(Intent::Row(1))
         ));
         view.choice = Some(0);
         assert!(hit_test(view, (1020., 612.)).is_none());
@@ -2614,21 +2823,21 @@ mod tests {
             ..View::default()
         };
         assert!(matches!(
-            hit_test(view, (805., 472.)),
+            hit_test(view, (250., 449.)),
             Some(Intent::Row(13))
         ));
-        assert!(matches!(hit_test(view, (805., 431.)), Some(Intent::Row(1))));
+        assert!(matches!(hit_test(view, (250., 389.)), Some(Intent::Row(1))));
         view.mode = crate::fusion::COMPACT_SECOND;
         assert!(matches!(
-            hit_test(view, (1192., 556.)),
+            hit_test(view, (623., 593.)),
             Some(Intent::Row(27))
         ));
         assert!(matches!(
-            hit_test(view, (967., 600.)),
+            hit_test(view, (421., 643.)),
             Some(Intent::Shortcut(Pad::Y))
         ));
         assert!(matches!(
-            hit_test(view, (1178., 600.)),
+            hit_test(view, (635., 643.)),
             Some(Intent::Shortcut(Pad::X))
         ));
     }
@@ -2725,7 +2934,9 @@ mod tests {
         assert!(hit_test(v, (720., 39.)).is_none());
         assert!(hit_test(v, (720., 302.)).is_none());
         assert!(hit_test(v, (1110., 410.)).is_none());
-        assert!(matches!(hit_test(v, (720., 671.)), Some(Intent::Row(10))));
+        assert!(hit_test(v, (720., 671.)).is_none());
+        assert!(matches!(hit_test(v, (600., 671.)), Some(Intent::Row(10))));
+        assert!(hit_test(v, (675., 671.)).is_none());
     }
     #[test]
     fn vendor_receipt_takes_over_the_list_and_its_keys() {
@@ -2823,12 +3034,12 @@ mod tests {
         assert!(hit_test(v, (1160., 611.)).is_none());
         assert!(hit_test(v, (125., 85.)).is_none());
         assert!(matches!(hit_test(v, (1160., 455.)), Some(Intent::Confirm)));
-        assert!(matches!(hit_test(v, (1160., 520.)), Some(Intent::Row(3))));
+        assert!(matches!(hit_test(v, (1160., 520.)), Some(Intent::Row(1))));
         assert!(matches!(hit_test(v, (490., 520.)), Some(Intent::Row(0))));
         assert!(hit_test(v, (125., 289.)).is_none());
         v.battle_info = false;
         assert!(hit_test(v, (1160., 671.)).is_none());
-        assert!(matches!(hit_test(v, (1160., 611.)), Some(Intent::Row(3))));
+        assert!(matches!(hit_test(v, (1160., 611.)), Some(Intent::Row(1))));
         assert!(matches!(hit_test(v, (1160., 540.)), Some(Intent::Confirm)));
     }
 
@@ -2987,15 +3198,16 @@ mod tests {
         for count in 1..=12 {
             let view = View { count, ..game.view };
             let (x, y, w, h) = geometry(view);
+            let cols = partner_cols(count);
             for row in 0..count {
                 let i = i32::from(row);
                 let point = (
-                    (x + w * (i % 4) + w / 2) as f32,
-                    (y + h * (i / 4) + h / 2) as f32,
+                    (x + w * (i % i32::from(cols)) + w / 2) as f32,
+                    (y + h * (i / i32::from(cols)) + h / 2) as f32,
                 );
                 assert!(matches!(hit_test(view,point),Some(Intent::Row(r)) if r==row));
             }
-            assert!(y + h * i32::from(count.div_ceil(4)) <= PARTNER_HELP);
+            assert!(y + h * i32::from(count.div_ceil(cols)) <= PARTNER_HELP);
             assert!(hit_test(view, (800., 480.)).is_none());
         }
         let mut nav = Navigation::default();
@@ -3010,7 +3222,7 @@ mod tests {
         assert!(!game.can_confirm());
         assert!(hit_test(game.view, (166., 613.)).is_none());
         assert!(matches!(
-            hit_test(game.view, (166., 450.)),
+            hit_test(game.view, (166., 388.)),
             Some(Intent::Row(1))
         ));
         assert!(matches!(

@@ -534,6 +534,48 @@ fn skill_cursor(grid: &[u8]) -> (u32, u32) {
         word(grid, 0x20).saturating_add(word(grid, 0x24)),
     )
 }
+// The native list accepts single up/down events. Anchor at the row
+// immediately before the destination, so the guest performs the final step
+// itself. Only the live cursor and its scroll offset are changed.
+pub fn seek_skill(m: &mut Memory, command: u32, row: u8, count: u8, target: u8) {
+    let Some(p) = command.checked_add(0x3800 + 0x24c) else {
+        return;
+    };
+    let Some(grid) = words::<0x28>(m, p) else {
+        return;
+    };
+    if skill_cursor(&grid) != (u32::from(count), u32::from(row))
+        || target >= count
+        || !m.is_writable(p + 0x20, 8)
+    {
+        return;
+    }
+    let Some((relative, offset)) =
+        skill_anchor(row, count, target, word(&grid, 0x10), word(&grid, 0x24))
+    else {
+        return;
+    };
+    m.write_bytes(p + 0x20, &relative.to_le_bytes());
+    m.write_bytes(p + 0x24, &offset.to_le_bytes());
+}
+
+fn skill_anchor(row: u8, count: u8, target: u8, visible: u32, start: u32) -> Option<(u32, u32)> {
+    if row >= count
+        || target >= count
+        || target.abs_diff(row) < 2
+        || !(1..=6).contains(&visible)
+        || visible > u32::from(count)
+    {
+        return None;
+    }
+    let dest = u32::from(target);
+    let pos = if target > row { dest - 1 } else { dest + 1 };
+    let offset = start.clamp(
+        (pos + 1).saturating_sub(visible),
+        pos.min(u32::from(count) - visible),
+    );
+    Some((pos - offset, offset))
+}
 // Flynn has a separate one-row cursor. The ordinary ability grid stays
 // populated, even when the player is looking at the joint attack.
 fn joint_skill(grid: &[u8], command: Option<Command>) -> Option<u16> {
@@ -780,7 +822,7 @@ impl Battle {
                     }
                     b.costs.resize(b.icons.len(), 0);
                     b.affinities.resize(b.icons.len(), 0);
-                    b.skill_start = word(grid, 0x24).min(skill_count.saturating_sub(6)) as u8;
+                    b.skill_start = b.row / 6 * 6;
                     for id in ids {
                         b.icons.push(crate::inventory::skill_icon(m, id));
                         b.affinities
@@ -913,6 +955,29 @@ impl Battle {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn skill_anchor_leaves_one_native_step_at_either_end_of_the_window() {
+        use super::skill_anchor;
+        for count in 3_u8..=12 {
+            let visible = u32::from(count.min(6));
+            for row in 0..count {
+                for dest in 0..count {
+                    for start in 0..=u32::from(count) - visible {
+                        if row.abs_diff(dest) < 2 {
+                            assert_eq!(skill_anchor(row, count, dest, visible, start), None);
+                        } else {
+                            let (at, top) = skill_anchor(row, count, dest, visible, start).unwrap();
+                            assert!(at < visible && top + visible <= u32::from(count));
+                            assert_eq!(
+                                (top + at) as i32 + if dest > row { 1 } else { -1 },
+                                i32::from(dest)
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
     #[test]
     fn lost_stock_is_independent_of_hp_and_knockout() {
         let mut demon = super::Unit {

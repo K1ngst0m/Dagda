@@ -644,6 +644,7 @@ fn play(
                 }
             }
             nav.apply(&observer, &mut input, frame);
+            nav.prepare_grid_move(&observer, &mut system.memory, &mut input, frame);
             nav.title_services(&mut observer, &mut input);
             let field = observer.view.page == game::Page::Field && observer.view.choice.is_none();
             look.update(
@@ -705,6 +706,7 @@ fn play(
             frame,
             trace.as_mut().map(|w| w as &mut dyn std::io::Write),
         )?;
+        observer.hold_grid = nav.hold_grid(observer.view);
         if let Some(session) = achievements {
             session.tick(&system.memory, &observer);
         }
@@ -713,7 +715,7 @@ fn play(
                 .as_ref()
                 .map_or(options.prefs.ui_scale, |h| h.menu.prefs.ui_scale);
             let fit = ui::layout::Fit::for_game(&observer, percent);
-            if ui.fit != fit && observer.view.page != game::Page::Hidden {
+            if !observer.hold_grid && ui.fit != fit && observer.view.page != game::Page::Hidden {
                 ui.fit = fit;
                 ui.invalidate();
                 if options.headless {
@@ -734,6 +736,10 @@ fn play(
                 inspect || (observer.view.page != game::Page::Field && input.c_stick_y > 0.68),
             );
             ui.motion.tick(&observer, frame, confirm);
+            let packs = desktop
+                .as_ref()
+                .map_or(&active.live_textures, |h| &h.menu.textures.live);
+            ui.track_summon(&observer, system.title.as_ref().unwrap(), packs);
             // A fade reuses the last visible canvas. Sparse captures need
             // the same pre-exit image as a window that redraws every tick.
             // Compose just the overlay and only in the lead-up to a dump.

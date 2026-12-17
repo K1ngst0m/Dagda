@@ -81,6 +81,10 @@ fn decode(d: &[u8]) -> Option<Pixmap> {
     if !zakuro_gpu::raster::decode_texture(fmt, w, h, pixels, rgba) {
         return None;
     }
+    premultiply(rgba);
+    Some(out)
+}
+fn premultiply(rgba: &mut [[u8; 4]]) {
     // Keep the original straight-to-premultiplied rounding, including
     // transparent sprite edges. Pixels are valid before handing back to skia.
     for [r, g, b, a] in rgba {
@@ -89,7 +93,6 @@ fn decode(d: &[u8]) -> Option<Pixmap> {
         *g = mul(*g);
         *b = mul(*b);
     }
-    Some(out)
 }
 // The party menu uses the same bust sheets as battle, including stock units
 // that have never appeared on the field. TTD groups point into variable-length
@@ -119,17 +122,16 @@ fn roster_faces(d: &[u8]) -> Option<HashMap<u16, [u8; 2]>> {
     Some(faces)
 }
 
-// The second record is a face crop. The other records put parts of the
-// same painting at different offsets on screen. Measure the assembled
-// silhouette, not its packed rectangle in texture memory.
-fn split_bust(d: &[u8], id: u16, img: &Pixmap) -> Option<crate::projection::BookPose> {
+// The second record is a face crop. The other records compose the
+// painting in original top-screen coordinates, including negative origins.
+fn bust_records(d: &[u8], id: u16) -> Option<&[u8]> {
     if d.get(..12)? != b"201\0stbustup" || d.len() < 48 || u32::from(id) >= word(d, 40) {
         return None;
     }
     let index = word(d, 36) as usize;
     let group = d.get(index..)?.get(usize::from(id) * 16..)?.get(..16)?;
     let count = usize::from(group[12]);
-    if count < 3 || img.width() != 256 || img.height() != 256 {
+    if count < 2 {
         return None;
     }
     let at = (word(group, 0) as usize).checked_mul(20)?;
@@ -137,6 +139,48 @@ fn split_bust(d: &[u8], id: u16, img: &Pixmap) -> Option<crate::projection::Book
         .get(word(d, 28) as usize..index)?
         .get(at..)?
         .get(..count * 20)?;
+    Some(records)
+}
+
+// Assemble a cropped 400x240 painting for the one state where the guest
+// draws no portrait. Copy each tile before filtering to avoid atlas seams.
+fn assemble_bust(d: &[u8], id: u16, img: &Pixmap) -> Option<Pixmap> {
+    let records = bust_records(d, id)?;
+    let k = img.width() / 256;
+    if k == 0 || img.width() != 256 * k || img.height() != 256 * k {
+        return None;
+    }
+    let mut pose = Pixmap::new(400 * k, 240 * k)?;
+    for (i, tile) in records.chunks_exact(20).enumerate() {
+        if i == 1 {
+            continue;
+        }
+        let [u, v, w, h] = [0, 2, 4, 6].map(|a| u32::from(half(tile, a)) * k);
+        if u + w > img.width() || v + h > img.height() {
+            return None;
+        }
+        let [x, y] = [8, 10].map(|a| i32::from(half(tile, a) as i16) * k as i32);
+        let tile = img.clone_rect(tiny_skia::IntRect::from_xywh(u as i32, v as i32, w, h)?)?;
+        // The guest's portrait origin is two texels right of the TTD
+        // origin, regardless of the density of a replacement texture.
+        pose.draw_pixmap(
+            x + 2 * k as i32,
+            y,
+            tile.as_ref(),
+            &Default::default(),
+            tiny_skia::Transform::identity(),
+            None,
+        );
+    }
+    Some(pose)
+}
+
+// Measure the assembled silhouette, not its packed texture rectangle.
+fn split_bust(d: &[u8], id: u16, img: &Pixmap) -> Option<crate::projection::BookPose> {
+    let records = bust_records(d, id)?;
+    if records.len() < 60 || img.width() != 256 || img.height() != 256 {
+        return None;
+    }
     let mut bounds = [i32::MAX, i32::MAX, i32::MIN, i32::MIN];
     let mut bust = bounds;
     // The 256-high canvas starts at y=-16. Measure the upper three
@@ -216,6 +260,12 @@ fn book_pose_uses_tile_destinations_and_skips_the_face_crop() {
     for (x, y) in [(117, 31), (193, 0), (198, 255), (11, 191), (1, 43)] {
         img.data_mut()[4 * (256 * y + x) + 3] = 255;
     }
+    let painting = assemble_bust(&d, 0, &img).unwrap();
+    for (x, y) in [(344, 239), (157, 175), (99, 239)] {
+        assert_eq!(painting.pixel(x, y).unwrap().alpha(), 255);
+    }
+    // The face crop at record 1 must not be pasted into the top left.
+    assert_eq!(painting.pixel(2, 0).unwrap().alpha(), 0);
     let pose = split_bust(&d, 0, &img).unwrap();
     assert!(pose.framed);
     assert_eq!(pose.bounds, [157., -16., 340., 176.]);
@@ -290,6 +340,7 @@ impl Art {
             ("selection", "messagewindow/m_window001"),
             ("result", "levelupresult/result001"),
             ("war", "battlelow/battle_low001"),
+            ("smirk", "battlelow/battle_low002"),
             ("hit", "battlelow/battle_hit"),
             ("hit_digits", "NUMBERFONT/number003"),
             ("hero-eye", "faceiconall/info_face_hero"),
@@ -318,6 +369,18 @@ impl Art {
                 if name.starts_with("faceiconall/info_face_") {
                     if let Some(rect) = ink_bounds(&img) {
                         partner_bounds.insert(key, rect);
+                    }
+                }
+                let mut img = img;
+                if key == "smirk" {
+                    // The radial sprite uses additive intensity on the guest.
+                    // Convert its black background to transparent once.
+                    let stride = img.width() as usize;
+                    for row in img.pixels_mut().chunks_mut(stride).take(64) {
+                        for c in row.iter_mut().take(64) {
+                            let a = c.green().saturating_mul(2);
+                            *c = tiny_skia::PremultipliedColorU8::from_rgba(a, a, a, a).unwrap();
+                        }
                     }
                 }
                 sheets.insert(key, img);
@@ -397,6 +460,35 @@ impl Art {
                 Some((img, bounds))
             });
         self.portraits.insert(id, pic);
+    }
+    pub(super) fn summon_pose(
+        &self,
+        t: &Title,
+        id: u16,
+        pack: Option<&zakuro_gpu::pack::Pack>,
+    ) -> Option<Pixmap> {
+        let hd = pack.and_then(|p| {
+            let file = portrait_source(t, id)?;
+            let raw = if file.first() == Some(&17) {
+                decompress(&file)?
+            } else {
+                file
+            };
+            let (fmt, w, h, pixels) = texture(&raw)?;
+            let material = p.find(pixels, fmt, w, h, &mut Vec::new())?;
+            let picture = material.picture(1024)?;
+            material.release();
+            if picture.width != picture.height || !picture.width.is_multiple_of(256) {
+                return None;
+            }
+            let mut img = Pixmap::new(picture.width, picture.height)?;
+            let len = img.data().len();
+            img.data_mut().copy_from_slice(picture.texels.get(..len)?);
+            premultiply(img.data_mut().as_chunks_mut::<4>().0);
+            Some(img)
+        });
+        let (base, _) = self.portraits.get(&id)?.as_ref()?;
+        assemble_bust(&self.bust_sheet, id, hd.as_ref().unwrap_or(base))
     }
     pub fn book_pose(&mut self, id: u16) -> Option<crate::projection::BookPose> {
         let (img, _) = self.portraits.get(&id)?.as_ref()?;

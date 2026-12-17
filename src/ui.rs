@@ -116,11 +116,15 @@ pub struct Ui {
     pub fit: layout::Fit,
     sheet_scale: f32,
     pub canvas: Pixmap,
+    viewport: (u32, u32),
+    summon: Option<(u16, Pixmap)>,
+    preview: Option<Pixmap>,
     fonts: [FontArc; 2],
     plates: metal::Plates,
     cache: cache::Cache,
     damage: damage::Damage,
     art: assets::Art,
+    previews: database::Previews,
     hints: hints::Hints,
     camera: field::Camera,
     fallback: Vec<FontArc>,
@@ -172,9 +176,13 @@ impl Ui {
             edges: false,
             fit: Default::default(),
             sheet_scale: 1.,
+            viewport: (W, H),
+            summon: None,
+            preview: None,
             plates: Default::default(),
             cache: Default::default(),
             art: assets::Art::new(title, codec),
+            previews: database::Previews::new(title, codec),
             hints: Default::default(),
             camera: Default::default(),
             fallback,
@@ -191,6 +199,13 @@ impl Ui {
     // All input, animation and layout stay in 1280×720 logical units.
     // Only rasterization depends on the drawable size (which may differ from SDL points).
     pub fn resize(&mut self, out: (u32, u32), aspect: f32) {
+        let h = (out.1 as f32).min(out.0 as f32 / aspect);
+        let viewport = ((h * aspect).round() as u32, h.round() as u32);
+        if self.viewport != viewport || self.preview.is_some() && !self.fit.roster() {
+            self.viewport = viewport;
+            self.preview = None;
+            self.invalidate();
+        }
         let sheet = crate::projection::WIDE
             / aspect.clamp(crate::projection::BASE, crate::projection::WIDE);
         if self.sheet_scale != sheet {
@@ -1441,6 +1456,9 @@ impl Ui {
             self.motion.redraw(),
         );
         let v = game.view;
+        if game.hold_grid && keyboard.is_none() {
+            return self.active;
+        }
         let timed = self.compact_actions()
             && v.choice.is_none()
             && !v.confirming
@@ -1565,7 +1583,23 @@ impl Ui {
             self.invalidate();
             return self.compose(game, pointer, keyboard);
         }
+        self.compose_summon();
         self.active
+    }
+
+    // The optional summon painting is screen-sized. Keep pointer inversion
+    // on the normal roster layout while presenting the two layers together.
+    pub fn output(&self, size: (u32, u32), aspect: f32) -> (&Pixmap, layout::Layout, f32) {
+        let mut l = self.fit.layout(size, aspect, self.edges);
+        if let Some(preview) = &self.preview {
+            l.left = (size.0 as f32 - preview.width() as f32) * 0.5;
+            l.top = (size.1 as f32 - preview.height() as f32) * 0.5;
+            l.scale = preview.height() as f32 / H as f32;
+            (preview, l, preview.width() as f32 / W as f32)
+        } else {
+            let k = l.scale;
+            (&self.canvas, l, k)
+        }
     }
     pub fn presentation(&self) -> (f32, f32) {
         if self.key.as_ref().is_some_and(|key| key.2.is_some()) {
@@ -1601,17 +1635,17 @@ impl Ui {
         };
         out.draw_pixmap(0, 0, src, &paint, transform, None);
         if self.active {
-            let layout = self.fit.layout((output_w, output_h), aspect, self.edges);
+            let (canvas, layout, kx) = self.output((output_w, output_h), aspect);
             let k = layout.scale;
             let (opacity, dy) = self.presentation();
             for (start, rows, top) in layout.bands() {
-                let (cw, ch) = (self.canvas.width(), self.canvas.height());
+                let (cw, ch) = (canvas.width(), canvas.height());
                 let y0 = start * ch / H;
                 let y1 = (start + rows) * ch / H;
                 if y1 <= y0 {
                     continue;
                 }
-                let slice = &self.canvas.data()[(y0 * cw * 4) as usize..(y1 * cw * 4) as usize];
+                let slice = &canvas.data()[(y0 * cw * 4) as usize..(y1 * cw * 4) as usize];
                 let strip = PixmapRef::from_bytes(slice, cw, y1 - y0).unwrap();
                 for (col, width, left) in layout.columns() {
                     let clipped;
@@ -1629,7 +1663,7 @@ impl Ui {
                         clipped.as_ref()
                     };
                     let transform = Transform::from_row(
-                        k * width as f32 / section.width() as f32,
+                        kx * width as f32 / section.width() as f32,
                         0.,
                         0.,
                         k * rows as f32 / (y1 - y0) as f32,

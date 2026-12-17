@@ -85,9 +85,9 @@ pub fn render<'a>(
     sharpness: u8,
     target: Option<zakuro_gpu::PresentImage<'_>>,
 ) -> crate::Result<Option<&'a [u8]>> {
-    let layout = ui.fit.layout(size, aspect, ui.edges);
+    let (canvas, layout, _) = ui.output(size, aspect);
     let (opacity, dy) = ui.presentation();
-    let (cw, ch) = (ui.canvas.width(), ui.canvas.height());
+    let (cw, ch) = (canvas.width(), canvas.height());
     let damage = ui.damage();
     let params = zakuro_gpu::DisplayParams {
         damage: damage.as_deref(),
@@ -95,7 +95,7 @@ pub fn render<'a>(
         size: [size.0, size.1],
         canvas: if ui.active { [cw, ch] } else { [0, 0] },
         revision: ui.generation,
-        pixels: if ui.active { ui.canvas.data() } else { &[] },
+        pixels: if ui.active { canvas.data() } else { &[] },
         offset: [layout.left, layout.top + dy * layout.scale],
         gap: layout.gap,
         column_gap: layout.column_gap(cw),

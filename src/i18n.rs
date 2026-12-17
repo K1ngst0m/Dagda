@@ -159,6 +159,7 @@ catalog! {
     HIT_CRITICAL => "Critical!", "クリティカル！", "暴击！";
     HIT_WEAK => "Weak!", "弱点！", "弱点！";
     HIT_BLOCK => "Block!", "無効！", "无效！";
+    HIT_SMIRK => "Smirk!", "ニヤリ！", "得意！";
     HIT_MISS => "Miss!", "ミス！", "未命中！";
     ASSIST => "Assist", "アシスト", "支援";
     ATTACK => "Attack", "攻撃", "攻击";

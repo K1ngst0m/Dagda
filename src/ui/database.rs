@@ -2,7 +2,201 @@ use super::*;
 use crate::status::{DEMON, EQUIPMENT, ORDER};
 use crate::{database::*, inventory::List};
 use zakuro_core::services::hid::PadState as Pad;
+// Opening a guest reader changes its unread flag. Preview only the first
+// section from the same layered RomFS as the game, without dispatching A.
+use std::collections::HashMap;
+pub(super) struct Previews(HashMap<(u8, u16), Vec<Paragraph>>);
+impl Previews {
+    pub fn new(title: &zakuro_fs::Title, codec: &zakuro_core::memory::TextCodec) -> Self {
+        let mut text = HashMap::new();
+        for (mode, path) in [
+            (NOTES, "event/HunterDataBase/HunterDataBase.mbm"),
+            (INBOX, "event/PartnerTopic/PartnerTopic.mbm"),
+            (crate::camp::PARTNER, "camp/partnerDescriptionMsg.mbm"),
+            (TUTORIAL, "event/HowTo/HowTo.mbm"),
+        ] {
+            let Some(src) = super::assets::read(title, path) else {
+                continue;
+            };
+            let Ok((start, end)) = crate::mods::message_directory(&src) else {
+                continue;
+            };
+            for record in src[start..end].chunks_exact(16) {
+                let id = crate::game::word(record, 0);
+                let size = crate::game::word(record, 4) as usize;
+                let indexed = matches!(mode, NOTES | TUTORIAL);
+                if size == 0 || indexed && id % 10 != 0 {
+                    continue;
+                }
+                let offset = crate::game::word(record, 8) as usize;
+                let Ok(key) = u16::try_from(if indexed { id / 10 } else { id }) else {
+                    continue;
+                };
+                let message = preview_text(&src[offset..offset + size], codec);
+                if !message.is_empty() {
+                    text.insert((mode, key), message);
+                }
+            }
+        }
+        Self(text)
+    }
+}
+#[derive(Default)]
+struct Paragraph {
+    heading: bool,
+    body: String,
+}
+
+// Drop hard wraps meant for the 3DS text area. Preserve blank lines,
+// section headings and player-name substitutions.
+fn preview_text(src: &[u8], codec: &zakuro_core::memory::TextCodec) -> Vec<Paragraph> {
+    let mut result = Vec::new();
+    let mut paragraph = Paragraph::default();
+    let mut bytes = Vec::new();
+    let mut words = src.chunks_exact(2);
+    let mut heading = false;
+    while let Some(w) = words.next() {
+        match w {
+            [255, 255] => break,
+            [248, 1] => {
+                let s = crate::data::text(codec, &bytes);
+                if s.is_empty() || heading || paragraph.heading {
+                    if !paragraph.body.is_empty() {
+                        result.push(std::mem::take(&mut paragraph));
+                    }
+                } else if paragraph.body.ends_with(|c: char| c.is_ascii())
+                    && !paragraph.body.ends_with('-')
+                {
+                    paragraph.body.push(' ');
+                }
+                paragraph.heading = heading;
+                paragraph.body.push_str(&s);
+                bytes.clear();
+                heading = false;
+            }
+            [248, 4] => {
+                if let Some(c) = words.next() {
+                    heading |= bytes.is_empty() && c[0] != 0;
+                }
+            }
+            [248, 67] => {
+                words.next();
+                bytes.extend_from_slice(b"<pc 0>");
+            }
+            _ => bytes.extend_from_slice(w),
+        }
+    }
+    if !bytes.is_empty() {
+        if !paragraph.body.is_empty() {
+            paragraph.body.push(' ');
+        }
+        paragraph.body.push_str(&crate::data::text(codec, &bytes));
+    }
+    if !paragraph.body.is_empty() {
+        result.push(paragraph);
+    }
+    result
+}
+#[test]
+fn previews_keep_section_breaks_and_player_variables() {
+    let msg = [
+        248, 4, 1, 0, 0x82, 0x60, 248, 1, 0x82, 0x61, 248, 1, 0x82, 0x62, 248, 1, 248, 1, 248, 67,
+        0, 0, 255, 255,
+    ];
+    let parts = preview_text(&msg, &zakuro_core::memory::TextCodec::ShiftJis);
+    assert_eq!(parts.len(), 3);
+    assert!(parts[0].heading);
+    assert_eq!(parts[0].body, "A");
+    assert!(!parts[1].heading);
+    assert_eq!(parts[1].body, "B C");
+    assert_eq!(parts[2].body, "<pc 0>");
+}
 impl Ui {
+    pub(super) fn partner_bio(&mut self, key: u16) {
+        use crate::controls::{PARTNER_LEFT as X, PARTNER_WIDTH as W};
+        let Some(text) = self.previews.0.get(&(crate::camp::PARTNER, key)) else {
+            return;
+        };
+        let paragraphs: Vec<_> = text
+            .iter()
+            .flat_map(|p| {
+                p.body
+                    .split_inclusive(['.', '。', '！', '!'])
+                    .map(str::to_owned)
+            })
+            .collect();
+        let mut px = 29.;
+        let lines = loop {
+            let lines = self.wrap(&paragraphs, px, true, W - 32, 5);
+            if lines.len() <= 3 || px <= 22. {
+                break lines;
+            }
+            px -= 1.;
+        };
+        let height = if lines.len() > 3 { 26 } else { 36 };
+        let top = 212 - (lines.len() as i32 - 1) * height / 2;
+        self.strip(X, 148, W, 126);
+        for (i, s) in lines.iter().enumerate() {
+            self.label(
+                X + 16,
+                top + 8 + i as i32 * height,
+                px,
+                LIGHT,
+                true,
+                s,
+                W - 32,
+            );
+        }
+    }
+    pub(super) fn has_partner_bio(&self, key: u16) -> bool {
+        self.previews.0.contains_key(&(crate::camp::PARTNER, key))
+    }
+    fn preview(&mut self, game: &Game, list: &List) {
+        let Some(e) = list.entries.get(list.row as usize) else {
+            return;
+        };
+        let Some(body) = self.previews.0.get(&(list.mode, e.id)) else {
+            return;
+        };
+        let player = game.player.as_ref().map_or("", |p| p.name.as_str());
+        let body: Vec<_> = body
+            .iter()
+            .map(|p| (p.heading, p.body.replace("<pc 0>", player)))
+            .collect();
+        let (x, y, w) = (574, 102, 670);
+        self.strip(x, y, w, 522);
+        self.metal_row(x + 2, y + 2, w - 4, 48);
+        self.figures(x + 20, y + 34, 27., AQUA, &e.name, w - 40);
+        self.rect(x, y + 50, w, 2, 0x68becc);
+        let mut at = y + 90;
+        for (heading, text) in body {
+            if heading && at > y + 90 {
+                at += 6;
+            }
+            for part in self.wrap(&[text], 27., heading, w - 48, 14) {
+                if at > y + 498 {
+                    self.center(x + w - 62, y + 514, 50, 24., AQUA, "...");
+                    return;
+                }
+                if heading {
+                    self.rect(x + 13, at - 24, 3, 25, AQUA);
+                }
+                self.label(
+                    x + 24,
+                    at,
+                    27.,
+                    if heading { AQUA } else { LIGHT },
+                    heading,
+                    &part,
+                    w - 48,
+                );
+                at += 35;
+            }
+            if !heading {
+                at += 10;
+            }
+        }
+    }
     pub(super) fn database(&mut self, game: &Game, list: &List, hover: Option<u8>) {
         let view = game.view;
         if view.compendium() && (!view.ready || view.confirming) {
@@ -14,7 +208,40 @@ impl Ui {
         }
         let reading = matches!(view.mode, READING | ILLUSTRATED);
         let (x, y, w, h) = crate::controls::geometry(view);
-        if view.mode == crate::fusion::RECOMMENDED {
+        if matches!(view.mode, NOTES | INBOX | TUTORIAL) {
+            self.preview(game, list);
+        }
+        if view.mode == LOG {
+            self.strip(x - 14, y - 58, w + 46, h * list.entries.len() as i32 + 72);
+            self.label(x + 5, y - 21, 29., AQUA, true, &list.heading, w - 180);
+            self.center(
+                x + w - 153,
+                y - 21,
+                145,
+                22.,
+                LIGHT,
+                &format!(
+                    "{}–{} / {}",
+                    list.start + 1,
+                    list.start + list.entries.len() as u16,
+                    list.total
+                ),
+            );
+            self.list_frame(x, y, w, h, list, false);
+            for (i, e) in list.entries.iter().enumerate() {
+                let top = y + i as i32 * h;
+                self.label(x + 17, top + 47, 25., LIGHT, true, &e.name, w - 213);
+                let wide = self.measure(&e.detail, Self::type_size(30.), true).ceil() as i32;
+                self.figures(
+                    x + w - 16 - wide.min(176),
+                    top + 49,
+                    30.,
+                    AQUA,
+                    &e.detail,
+                    176,
+                );
+            }
+        } else if view.mode == crate::fusion::RECOMMENDED {
             if let Some(c) = &game.camp {
                 self.recommendations(c, x, y, w, Some(view.row), hover);
                 self.floating_help(
@@ -89,7 +316,7 @@ impl Ui {
         } else if view.mode == PARTNER_SKILLS {
             use crate::controls::{PARTNER_LEFT, PARTNER_WIDTH};
             let height = h * list.entries.len() as i32;
-            self.strip(PARTNER_LEFT, y - 10, PARTNER_WIDTH, (height + 20).max(145));
+            self.strip(PARTNER_LEFT, y - 10, PARTNER_WIDTH, height + 20);
             self.list_frame(x, y, w, h, list, true);
             for (i, (e, s)) in list.entries.iter().zip(&list.skills).enumerate() {
                 let top = y + i as i32 * h;
@@ -98,15 +325,23 @@ impl Ui {
                     self.rect(x + w - 4, top, 3, h - 2, LIGHT);
                 }
             }
-            let l = x + w + 16;
-            let width = PARTNER_LEFT + PARTNER_WIDTH - l - 12;
-            self.learnable(l, y, width, &list.learnable);
+            let footer = y + height + 10;
+            self.strip(PARTNER_LEFT, footer, PARTNER_WIDTH, 126);
+            self.learnable(x, footer, w, &list.learnable);
             for (i, line) in self
-                .wrap(&list.help, 22., false, width, 5)
+                .wrap(&list.help, 25., true, w - 14, 3)
                 .iter()
                 .enumerate()
             {
-                self.label(l, y + 70 + 26 * i as i32, 22., LIGHT, false, line, width);
+                self.label(
+                    x + 7,
+                    footer + 62 + 27 * i as i32,
+                    25.,
+                    LIGHT,
+                    true,
+                    line,
+                    w - 14,
+                );
             }
         } else if list.entries.is_empty() && matches!(view.mode, SKILLS | PROFILE) {
             let shift = if view.swap_sheet || view.demon_data {
@@ -157,23 +392,14 @@ impl Ui {
             };
             self.label(x + 8, y - 20, 25., AQUA, true, &list.heading, w - reserved);
             let first = list.start + 1;
-            let indicator = if view.mode == LOG {
-                format!(
-                    "{}–{} / {}",
-                    first,
-                    first + list.entries.len() as u16 - 1,
-                    list.total
-                )
-            } else {
-                format!("{} / {}", first + list.row as u16, list.total)
-            };
+            let indicator = format!("{} / {}", first + list.row as u16, list.total);
             let nw = if view.demon_data && biography(view.mode) {
                 66
             } else {
                 92
             };
             self.center(x + w - nw - 3, y - 21, nw, 20., PALE, &indicator);
-            let selectable = view.mode != LOG && !biography(view.mode);
+            let selectable = !biography(view.mode);
             if selectable {
                 self.list_frame(x, y, w, h, list, true);
             } else {
@@ -189,7 +415,7 @@ impl Ui {
             for (i, e) in list.entries.iter().enumerate() {
                 let top = y + h * i as i32;
                 let selected = selectable && i == list.row as usize;
-                if hover == Some(i as u8) && view.mode != LOG && !biography(view.mode) {
+                if hover == Some(i as u8) && !biography(view.mode) {
                     self.rect(x + w - 5, top + 2, 4, h - 5, LIGHT);
                 }
                 let color = if selected { AQUA } else { LIGHT };
@@ -252,9 +478,6 @@ impl Ui {
                         &e.name,
                         w - 52,
                     );
-                } else if view.mode == LOG {
-                    self.label(x + 16, top + 31, 24., AQUA, true, &e.name, w - 30);
-                    self.label(x + 81, top + 64, 27., LIGHT, true, &e.detail, w - 104);
                 } else {
                     let suffix = if e.detail.is_empty() { 0 } else { 141 };
                     self.label(
@@ -317,13 +540,13 @@ impl Ui {
                     top += 51;
                 }
                 if view.swap_sheet {
-                    self.party_help(&list.help)
+                    self.sheet_help(&list.help, w + 30)
                 } else {
                     self.floating_help(x - 15, top, w + 30, &list.help);
                 }
             } else if matches!(view.mode, ANALYZE | EQUIPMENT) {
                 if view.swap_sheet {
-                    self.party_help(&list.help);
+                    self.sheet_help(&list.help, w + 30);
                 } else {
                     self.floating_help(603, y + height + 19, 406, &list.help);
                 }
@@ -331,7 +554,10 @@ impl Ui {
         }
         let actions = crate::database::actions(view.mode);
         let (left, top) = action_origin(view);
-        if (view.swap_sheet
+        if (matches!(
+            view.mode,
+            NOTES | INBOX | TUTORIAL | LOG | READING | ILLUSTRATED
+        ) || view.swap_sheet
             || view.demon_data
             || view.mode == PARTNER_SKILLS
             || matches!(

@@ -24,10 +24,11 @@ impl Ui {
             (12, 24, 24),
             (13, 12, 24),
         ];
+        let starting = self.motion.smirk_intro(unit.id).is_some();
         let icons = ICONS
             .iter()
             .copied()
-            .filter(|(bit, _, _)| unit.ailments & (1 << bit) != 0);
+            .filter(|(bit, _, _)| unit.ailments & (1 << bit) != 0 && !(*bit == 4 && starting));
         let count = icons.clone().count();
         if count == 0 {
             return;
@@ -118,8 +119,51 @@ impl Ui {
             self.outline(x, y, w, h, 2, 0x9ef4ff);
         }
     }
+    // Timed in guest vblanks from the rising edge of the ailment bit.
+    // The title settles first, then the radial flash expands behind it.
+    fn smirk_intro(&mut self, x: i32, y: i32, size: i32, age: u64) {
+        if age < 23 {
+            return;
+        }
+        let fade = ((78 - age) as f32 / 6.).min(1.);
+        let cx = x + size / 2;
+        let cy = y + size / 2;
+        self.damage.track(
+            &mut self.canvas,
+            [
+                cx - size * 5 / 4,
+                cy - size * 5 / 4,
+                5 * size / 2,
+                5 * size / 2,
+            ],
+            true,
+        );
+        let bounds = |w, h| [cx - w / 2, cy - h / 2, w, h];
+        if (31..70).contains(&age) {
+            let t = (age - 31) as f32 / 39.;
+            let span = (size as f32 * (0.65 + t * 1.8)) as i32;
+            let alpha = (3. * (1. - t)).min(1.);
+            self.art("smirk", [0, 0, 64, 64], bounds(span, span), 0x99ff20, alpha);
+        }
+        let zoom = (29_u64.saturating_sub(age)) as f32 / 6.;
+        let alpha = (1. - zoom * 0.8) * fade;
+        let w = (size.max(66) as f32 * (1.04 + zoom * 0.65)) as i32;
+        let key = crate::i18n::HIT_SMIRK;
+        if self.strings.use_english_art(key) && self.art.sheets.contains_key("smirk") {
+            self.art(
+                "smirk",
+                [4, 79, 73, 42],
+                bounds(w, w * 42 / 73),
+                0xc5ff49,
+                alpha,
+            );
+        } else {
+            let font = 22. * (size as f32 / 82.).max(1.);
+            self.center(cx - w / 2, cy + (font / 3.) as i32, w, font, 0xc5ff49, key);
+        }
+    }
     fn battle_portrait(&mut self, unit: &Unit, x: i32, y: i32, size: i32) {
-        self.combat_face(unit.portrait, unit.ailments, x, y, size);
+        self.combat_face(unit.portrait, unit.ailments, [x, y, size, size], false);
         if unit.ailments & 0x10 == 0 {
             return;
         }
@@ -127,6 +171,13 @@ impl Ui {
         // the plate behind the artwork. Badges are drawn afterwards.
         self.damage
             .track(&mut self.canvas, [x, y, size, size], true);
+        if let Some(age) = self.motion.smirk_intro(unit.id) {
+            if age >= 17 {
+                let fade = ((78 - age) as f32 / 6.).min(1.);
+                self.shade(x, y, size, size, 0, (130. * fade) as u8);
+            }
+            return self.smirk_intro(x, y, size, age);
+        }
         let alpha = self.motion.smirk(unit.id);
         if add_light(&mut self.canvas, [x, y, size, size], alpha) {
             return;
@@ -245,8 +296,8 @@ impl Ui {
         }
     }
     fn command_party(&mut self, b: &crate::battle::Battle, above: i32) {
-        let step = 141;
-        let mut x = 20;
+        let step = 144;
+        let mut origin = 26;
         let y = 588 - above;
         for (i, slot) in b
             .party
@@ -257,28 +308,41 @@ impl Ui {
             let Some(u) = slot else { continue };
             let partner = i == 4;
             let active = !partner
-                && if b.mode == 9 {
+                && if matches!(b.mode, 9 | 23) {
                     i == usize::from(b.actor)
                 } else {
                     b.party_focus() == Some(i)
                 };
-            let w = step - 4;
-            let h = 108;
+            // Reserve the same centre for every member throughout the turn.
+            let amount = self.motion.focus_amount(i);
+            let lift = (24. * amount).round() as i32;
+            let grow = (15. * amount).round() as i32;
+            let x = origin - grow;
+            let y = y - lift;
+            let w = step - 18 + 2 * grow;
+            let h = 108 + lift;
+            let face = 54 + lift;
             self.strip(x, y, w, h);
-            self.art("list", [115, 109, 140, 19], [x, y, w, 58], 0xe8ebfa, 0.87);
+            self.art(
+                "list",
+                [115, 109, 140, 19],
+                [x, y, w, 58 + lift],
+                0xe8ebfa,
+                0.87,
+            );
             self.art(
                 "war",
                 [78, 32, 32, 33],
-                [x + 2, y + 2, 54, 54],
+                [x + 2, y + 2, face, face],
                 0xffffff,
                 0.9,
             );
             if partner {
-                self.partner_face(u.id, x + 2, y + 2, 54);
+                self.partner_face(u.id, x + 2, y + 2, face);
             } else {
-                self.battle_portrait(u, x + 2, y + 2, 54);
+                self.battle_portrait(u, x + 2, y + 2, face);
 
-                self.condition_tile(u, x + 36, y + 1, 19);
+                self.condition_tile(u, x + face - 18, y + 1, 19);
                 if u.hp == 0 {
                     self.center(x, y + 44, 55, 21., 0xff7061, crate::i18n::KO);
                 }
@@ -288,22 +352,29 @@ impl Ui {
             } else {
                 format!("Lv.{}", u.level)
             };
-            self.center(x + 55, y + 22, w - 56, 19., PALE, &lv);
+            self.center(
+                x + face + 1,
+                y + 22 + lift / 2,
+                w - face - 2,
+                19.,
+                PALE,
+                &lv,
+            );
             self.figures(
-                x + 57,
-                y + 47,
-                22.,
+                x + face + 3,
+                y + 47 + lift / 2,
+                22. + 4. * amount,
                 if active { AQUA } else { LIGHT },
                 &u.name,
-                w - 61,
+                w - face - 7,
             );
-            self.gauge(x + 7, y + 60, w - 14, u, 0, 21);
+            self.gauge(x + 7, y + 60 + lift, w - 14, u, 0, 21);
             if !partner {
-                self.gauge(x + 7, y + 82, w - 14, u, 1, 21);
+                self.gauge(x + 7, y + 82 + lift, w - 14, u, 1, 21);
             } else {
                 for k in 0..8 {
                     for j in 0..15 {
-                        let l = x + 9 + k * 15 + (14 - j) / 3;
+                        let l = x + 3 + k * 15 + (14 - j) / 3;
                         self.rect(
                             l,
                             y + 86 + j,
@@ -342,7 +413,7 @@ impl Ui {
                     self.turn_badge(x + 1, y - 8, rank);
                 }
             }
-            x += step;
+            origin += step;
         }
     }
     fn vitals(&mut self, x: i32, y: i32, unit: &Unit, active: bool) {
@@ -962,6 +1033,22 @@ impl Ui {
             // the target mask disappears. Party hit and heal feedback wins.
             if self.motion.inspecting() {
                 self.target_party(b, 610);
+            } else {
+                // During an attack the strip is hidden. Keep just the
+                // affected face above the caption at its command slot.
+                let mut x = 26;
+                for u in b.party.iter().flatten() {
+                    if let Some(age @ 23..=77) = self.motion.smirk_intro(u.id) {
+                        // Leave room for the outer ring above the message and
+                        // keep the title in its own slot if two allies proc.
+                        let size = 122;
+                        let left = x + (126 - size) / 2;
+                        let top = 498 - size / 2;
+                        self.combat_face(u.portrait, u.ailments, [left, top, size, size], true);
+                        self.smirk_intro(left, top, size, age);
+                    }
+                    x += 144;
+                }
             }
         } else if b.mode != 6 {
             let mut y = PARTY_TOP;

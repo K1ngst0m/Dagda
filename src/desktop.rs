@@ -1221,7 +1221,7 @@ impl Desktop {
         self.overlay_aspect = if self.menu.open { 16. / 9. } else { aspect };
         self.overlay_edges = ui.edges;
         self.overlay_fit = ui.fit;
-        let layout = ui.fit.layout(out, self.overlay_aspect, ui.edges);
+        let (canvas, layout, kx) = ui.output(out, self.overlay_aspect);
         if let Some(t) = surface.as_ref().map(|frame| &frame.texture) {
             let size = t.query();
             let main = viewport(out, aspect);
@@ -1232,7 +1232,7 @@ impl Desktop {
             self.canvas.copy(t, crop, main)?;
         }
         if ui.active && !composited {
-            let (cw, ch) = (ui.canvas.width(), ui.canvas.height());
+            let (cw, ch) = (canvas.width(), canvas.height());
             let replace = overlay.as_ref().is_none_or(|tex| {
                 let q = tex.query();
                 q.width != cw || q.height != ch
@@ -1262,10 +1262,10 @@ impl Desktop {
                     for [l, t, r, b] in regions {
                         let rect = sdl3::rect::Rect::new(l as i32, t as i32, r - l, b - t);
                         let start = t as usize * pitch + l as usize * 4;
-                        layer.update(rect, &ui.canvas.data()[start..], pitch)?;
+                        layer.update(rect, &canvas.data()[start..], pitch)?;
                     }
                 } else {
-                    layer.update(None, ui.canvas.data(), pitch)?;
+                    layer.update(None, canvas.data(), pitch)?;
                 }
                 self.overlay_revision = ui.generation;
             }
@@ -1284,7 +1284,7 @@ impl Desktop {
                     let x0 = col * cw / crate::ui::W;
                     let x1 = (col + width) * cw / crate::ui::W;
                     let src = FRect::new(x0 as f32, y0 as f32, (x1 - x0) as f32, (y1 - y0) as f32);
-                    let dst = FRect::new(left, top + dy * k, width as f32 * k, rows as f32 * k);
+                    let dst = FRect::new(left, top + dy * k, width as f32 * kx, rows as f32 * k);
                     self.canvas.copy(layer, src, dst)?;
                 }
             }
