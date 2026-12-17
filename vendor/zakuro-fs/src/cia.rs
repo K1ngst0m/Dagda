@@ -113,7 +113,8 @@ impl Cia {
             let size = record.u64_be(0x08)?;
             let here = present(index).then_some(offset);
             if here.is_some() {
-                offset = align(offset + size);
+                offset = offset.checked_add(size).and_then(|n| n.checked_next_multiple_of(ALIGN))
+                    .ok_or(FsError::BadCia("content size overflow"))?;
             }
             contents.push(Content { index, id: record.u32_be(0x00)?, flags: record.u16_be(0x06)?, size, offset: here });
         }

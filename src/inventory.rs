@@ -195,7 +195,13 @@ fn item_record(m: &Memory, kind: u32, id: u16) -> Option<u32> {
         12 => (6, 48),
         _ => return None,
     };
-    find(m, 8, section, at, id)
+    // USA 0x19227c and 0x192360 look in the mounted item banks first.
+    match section {
+        1 | 6 => crate::dlc::record(m, 0x3a8, 108, at, id),
+        2 => crate::dlc::record(m, 0x3b4, 128, at, id),
+        _ => None,
+    }
+    .or_else(|| find(m, 8, section, at, id))
 }
 
 // The dressing room compares the individual piece, not the hero's

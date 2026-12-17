@@ -928,6 +928,30 @@ impl Desktop {
         }
         self.typed.clear();
     }
+    pub fn change_dlc(
+        &mut self,
+        data: &std::path::Path,
+        change: crate::dlc::Change,
+    ) -> Result<Option<crate::dlc::Package>> {
+        let package = match change {
+            crate::dlc::Change::Select => {
+                self.pause_audio()?;
+                let Some(path) = crate::preferences::picker(
+                    &mut self.events,
+                    Some(self.canvas.window()),
+                    crate::preferences::Picker::Dlc,
+                    &self.menu.prefs.ui_locale,
+                )?
+                else {
+                    return Ok(None);
+                };
+                Some(crate::dlc::check(&path, &self.menu.prefs.ui_locale)?)
+            }
+            crate::dlc::Change::Remove => None,
+        };
+        crate::preferences::remember_dlc(data, package.as_ref().map(|p| p.path.as_path()))?;
+        Ok(package)
+    }
     pub fn choose_game(&mut self) -> Result<Option<std::path::PathBuf>> {
         let path = crate::preferences::picker(
             &mut self.events,
@@ -2254,6 +2278,8 @@ fn guest_test_options(
         game: crate::developer_env("TEST_GAME")
             .ok_or("Missing DAGDA_TEST_GAME")?
             .into(),
+        dlc: None,
+        dlc_error: None,
         remember_game: false,
         data: dir.path().to_owned(),
         resolution: 1,

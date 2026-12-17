@@ -18,6 +18,7 @@ pub fn run() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
     let mut data = default_data();
     let (mut game, mut donor, mut archive) = (None, None, None);
+    let mut dlc_path = None;
     let mut extras = vec![];
     let mut textures = None;
     while let Some(arg) = args.next() {
@@ -37,6 +38,7 @@ pub fn run() -> Result<()> {
             continue;
         }
         match key {
+            "--dlc" => check("dlc", crate::dlc::select(&mut dlc_path, value))?,
             "--game" => game = Some(value),
             "--jp-donor" => donor = Some(value),
             "--add-example" => extras.push(value.to_string_lossy().into_owned()),
@@ -48,6 +50,9 @@ pub fn run() -> Result<()> {
     }
     println!("progress 0.05 Checking USA v2 game");
     check("game", base(game.as_deref()))?;
+    let dlc = dlc_path
+        .map(|path| check("dlc", crate::dlc::check(&path, "en")))
+        .transpose()?;
     if let Some(path) = &donor {
         println!("progress 0.45 Checking Japanese FINAL voices, cutscenes and text");
         check("jp-donor", mods::verify_donor(path))?;
@@ -67,6 +72,7 @@ pub fn run() -> Result<()> {
         &serde_json::json!({
             "version":env!("CARGO_PKG_VERSION"),
             "usa":engine::CODE_SHA,
+            "dlc":dlc.map(|p|serde_json::json!({"version":p.version,"contents":p.count})),
             "japanese":donor.is_some().then_some(engine::JP.code)
         }),
     )?;

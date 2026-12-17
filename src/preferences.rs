@@ -1308,13 +1308,33 @@ struct LocalGame {
     path: PathBuf,
 }
 pub fn remember(data: &Path, game: &Path) -> Result<()> {
+    remember_path(data, "game.toml", game)
+}
+pub fn remember_dlc(data: &Path, path: Option<&Path>) -> Result<()> {
+    if let Some(path) = path {
+        return remember_path(data, "dlc.toml", path);
+    }
+    match fs::remove_file(data.join("dlc.toml")) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.into()),
+    }
+}
+pub fn recalled_dlc(data: &Path) -> Result<Option<PathBuf>> {
+    match fs::read_to_string(data.join("dlc.toml")) {
+        Ok(s) => Ok(Some(toml::from_str::<LocalGame>(&s)?.path)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+fn remember_path(data: &Path, key: &str, game: &Path) -> Result<()> {
     let choice = LocalGame {
         path: std::path::absolute(game)?,
     };
     let mut tmp = tempfile::NamedTempFile::new_in(data)?;
     tmp.write_all(toml::to_string(&choice)?.as_bytes())?;
     tmp.as_file().sync_all()?;
-    tmp.persist(data.join("game.toml"))?;
+    tmp.persist(data.join(key))?;
     Ok(())
 }
 pub fn recalled(data: &Path) -> Option<PathBuf> {
@@ -1330,6 +1350,7 @@ pub fn select_game(locale: &str) -> Result<Option<PathBuf>> {
 }
 #[derive(Clone, Copy)]
 pub enum Picker {
+    Dlc,
     Game,
     Donor,
     Textures,
@@ -1358,6 +1379,7 @@ pub fn picker(
         sdl3::dialog::show_open_folder_dialog(None::<PathBuf>, false, window, callback);
     } else {
         let (name, pattern) = match kind {
+            Picker::Dlc => ("USA DLC", "cia"),
             Picker::Game => ("SMT IV: Apocalypse (USA v2)", "3ds;cci"),
             Picker::Donor => (donor_label.as_ref(), "cia;3ds;cci"),
             Picker::Textures => (zip_label.as_ref(), "zip"),

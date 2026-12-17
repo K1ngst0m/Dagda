@@ -8,6 +8,7 @@ mod database;
 mod desktop;
 mod dialogue;
 mod display;
+mod dlc;
 mod engine;
 mod film;
 mod fusion;
@@ -46,14 +47,16 @@ use zakuro_core::{replay::Replay, FrameOutcome};
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const HELP: &str = "dagda --game <USA v2 .3ds or .cci> [--data <directory>] [--resolution 1..4]
     [--aspect 5:3|16:9|21:9|16:10] [--no-interpolation] [--fullscreen] [--headless --frames N] [--console] [--trace] [--replay inputs.txt | --raw-replay inputs.txt] [--dump 100,200] [--clock milliseconds]
-    [--jp-donor FILE] [--voice-locale en|ja] [--movie-policy auto|en|ja]
+    [--dlc FILE | --no-dlc] [--jp-donor FILE] [--voice-locale en|ja] [--movie-policy auto|en|ja]
     [--text-locale LOCALE] [--ui-locale en|ja|zh-Hans]
     [--profile profile.toml | --safe-mode] [--manage-mods]
-    --prepare --game FILE [--jp-donor FILE] [--install-mod ZIP] [--install-textures ZIP_OR_FOLDER]
+    --prepare --game FILE [--dlc FILE] [--jp-donor FILE] [--install-mod ZIP] [--install-textures ZIP_OR_FOLDER]
     --backup | --list-backups | --restore <id>    Manage saves under --data
     --verify   Check title and code revision without opening saves";
 struct Options {
     game: PathBuf,
+    dlc: Option<dlc::Package>,
+    dlc_error: Option<String>,
     remember_game: bool,
     data: PathBuf,
     resolution: u32,
@@ -109,6 +112,8 @@ fn developer_env(key: &str) -> Option<std::ffi::OsString> {
 
 impl Options {
     fn parse() -> Result<Self> {
+        let mut dlc_path = None;
+        let mut no_dlc = false;
         let mut donor = None;
         let mut languages = std::collections::BTreeMap::new();
         let mut manage = None;
@@ -152,6 +157,9 @@ impl Options {
                         value()?.into_string().map_err(|_| "Invalid locale")?,
                     );
                 }
+                "--no-dlc" => no_dlc = true,
+                "--dlc" => dlc::select(&mut dlc_path, PathBuf::from(value()?))?,
+                s if s.starts_with("--dlc=") => dlc::select(&mut dlc_path, PathBuf::from(&s[6..]))?,
                 "--game" => game = Some(PathBuf::from(value()?)),
                 "--data" => data = Some(PathBuf::from(value()?)),
                 "--fullscreen" => fullscreen = true,
@@ -284,8 +292,46 @@ impl Options {
         if replay.is_some() && (!isolated || clock.is_some()) {
             return Err("Replay requires isolated --data and uses its recorded clock".into());
         }
+        if no_dlc && dlc_path.is_some() {
+            return Err("Use either --dlc or --no-dlc".into());
+        }
+        // Easy Setup owns its selection, including the absence of a selection.
+        let mut dlc_error = None;
+        let dlc = if let Some(path) = dlc_path {
+            Some(dlc::check(&path, &prefs.ui_locale)?)
+        } else if no_dlc
+            || headless
+            || console
+            || safe_mode
+            || verify
+            || replay.is_some()
+            || dlc::launcher()
+        {
+            None
+        } else {
+            match preferences::recalled_dlc(&data)
+                .and_then(|p| p.map(|p| dlc::check(&p, &prefs.ui_locale)).transpose())
+            {
+                Ok(package) => package,
+                Err(e) => {
+                    let catalog = i18n::Catalog::new(&prefs.ui_locale, Default::default());
+                    let message = format!("{e}\n{}", catalog.get(i18n::DLC_RECOVER));
+                    sdl3::messagebox::show_simple_message_box(
+                        sdl3::messagebox::MessageBoxFlag::WARNING,
+                        "Dagda",
+                        &message,
+                        None,
+                    )
+                    .map_err(|_| message)?;
+                    dlc_error = Some(e.to_string());
+                    None
+                }
+            }
+        };
         Ok(Self {
             game,
+            dlc,
+            dlc_error,
             remember_game,
             data,
             prefs,
@@ -368,6 +414,13 @@ fn play(
     let mut active = mods::Active::load(options)?;
     if options.verify {
         println!("Verified USA v2");
+        if let Some(package) = &options.dlc {
+            println!(
+                "Verified USA DLC v{} ({} add-ons)",
+                zakuro_fs::version_name(package.version),
+                package.count
+            );
+        }
         return Ok(None);
     }
     if options.console && !options.headless {
@@ -462,6 +515,10 @@ fn play(
         None
     };
     let mut observer = game::Game::default();
+    observer.dlc.package = options.dlc.clone();
+    observer.dlc.unavailable = options.dlc_error.clone();
+    observer.dlc.launcher = dlc::launcher();
+    observer.dlc.safe = options.safe_mode;
     let mut film = film::Film::default();
     let mut movie_pair = film::MoviePair::default();
     let mut uploaded_movie = None;
@@ -647,6 +704,22 @@ fn play(
             nav.apply(&observer, &mut input, frame);
             nav.prepare_grid_move(&observer, &mut system.memory, &mut input, frame);
             nav.title_services(&mut observer, &mut input);
+            if let Some(change) = observer.dlc.change.take() {
+                if let Some(host) = desktop.as_mut().filter(|_| replay.is_none()) {
+                    match host.change_dlc(&options.data, change) {
+                        Ok(None) if change == dlc::Change::Select => (),
+                        Ok(package) => {
+                            options.dlc = package;
+                            options.dlc_error = None;
+                            return Ok(Some((preferences::Restart::Game, host.menu.prefs.clone())));
+                        }
+                        Err(e) => {
+                            observer.dlc.error = Some(e.to_string());
+                            observer.view.revision += 1;
+                        }
+                    }
+                }
+            }
             let field = observer.view.page == game::Page::Field && observer.view.choice.is_none();
             look.update(
                 observer.map.as_ref().filter(|_| field),

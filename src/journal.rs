@@ -21,6 +21,9 @@ pub fn layout(width: f32, height: f32, scale: f32) -> (f32, f32, f32) {
 }
 pub const ROWS: usize = 10;
 fn name(m: &Memory, id: u16) -> Option<String> {
+    if let Some(row) = crate::dlc::record(m, 0x384, 0x134, 0, id) {
+        return Some(text(&m.text_codec, &words::<108>(m, row.checked_add(8)?)?));
+    }
     for slot in [0x1b, 0x1c] {
         let Some(t) = table(m, slot, 0) else { continue };
         if t.stride != 0x134 {

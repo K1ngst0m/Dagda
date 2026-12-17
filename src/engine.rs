@@ -92,6 +92,7 @@ pub fn boot(
         path,
         Config {
             data_dir: Some(data.to_owned()),
+            dlc: options.dlc.iter().map(|p| p.path.clone()).collect(),
             donor: active.donor.clone(),
             mod_data_dir: mod_root.clone(),
             clock,
@@ -107,6 +108,13 @@ pub fn boot(
             ..Default::default()
         },
     )?;
+    if let Some(p) = &options.dlc {
+        if !system.dlc.iter().any(|d| p.matches(d)) {
+            return Err(
+                "Could not mount the selected USA DLC. Check the file and try again.".into(),
+            );
+        }
+    }
     if !options.console {
         // Queue masked pipelines alongside code generation, including the
         // first F1 switch from an unfiltered desktop session.

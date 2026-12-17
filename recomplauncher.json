@@ -12,6 +12,15 @@
       "check": {"ids":["000400000019A200"]}
     },
     {
+      "id": "dlc",
+      "role": "dlc",
+      "optional": true,
+      "label": "USA add-on content (optional)",
+      "help": "Choose one decrypted USA DLC CIA for offline play. Keep it in place. Existing saves work with the same USA base game.",
+      "formats": [{"type":"file","extensions":["cia"]}],
+      "check": {"ids":["0004008C0019A200"]}
+    },
+    {
       "id": "jp-donor",
       "optional": true,
       "label": "Japanese FINAL base game (optional)",
@@ -38,7 +47,7 @@
   ],
   "start": {
     "program": ["dagda.exe","dagda","Dagda-x86_64.AppImage","Dagda.app"],
-    "args": ["--game","{input:game}","--jp-donor={input:jp-donor}"]
+    "args": ["--game","{input:game}","--dlc={input:dlc}","--jp-donor={input:jp-donor}"]
   },
   "saves": ["{data}/user"],
   "folders": {
@@ -266,7 +275,7 @@
   ],
   "prepare": {
     "program": ["dagda.exe","dagda","Dagda-x86_64.AppImage","Dagda.app"],
-    "args": ["--prepare","--game={input:game}","--jp-donor={input:jp-donor}","--install-mod={input:mod}","--install-textures={input:textures}"],
+    "args": ["--prepare","--game={input:game}","--dlc={input:dlc}","--jp-donor={input:jp-donor}","--install-mod={input:mod}","--install-textures={input:textures}"],
     "label": "Checking game files and installing mods and textures",
     "done": ["{data}/setup.json"],
     "options": [

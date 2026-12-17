@@ -48,6 +48,16 @@ dagda --game /path/to/smt4a-usa-v2.3ds \
 - Use `--safe-mode` to start without mods or donor overrides, or `--data DIR` for a portable profile folder.
 - For manual backups, keep `user/savedata` and `user/extdata` together.
 
+### Optional USA add-on content
+
+Use one decrypted USA DLC `.cia` (Title ID `0004008C0019A200`) with the USA v2 game. The 3DS shop is unavailable.
+
+- **Standalone** — Choose **Add-On Content → Choose CIA** at the title screen. Selecting a valid file restarts Dagda and remembers its location. Keep the CIA there. **Disconnect** clears the link and restarts without deleting files.
+- **RecompLauncher** — Choose **USA add-on content** in **Easy Setup**. Clear the input there to play without it.
+- **Command line** — Add `--dlc /path/to/usa-dlc.cia` for one launch or `--no-dlc` to skip the remembered file.
+
+Check the detected count under **Add-On Content**, then load your existing save. As the story progresses, check **Quests → Challenge quests** and your inbox. The count includes bonuses and difficulty options. One add-on can provide several quests.
+
 ### Fast-forward
 
 Hold **Left Shift** for 2× speed. Open **F1 or L3 → Fast-forward** to choose 1.5×, 2× or 3×, switch between Hold and Toggle, or assign RT/R2 to fast-forward in place of ZR. Opening settings returns to normal speed.
@@ -91,7 +101,7 @@ The Bonds route has been completed on Skirmish in recorded chapters, including t
 - Support bilingual subtitles.
 - Make community mods and translations easier to find and install.
 - Test alternate endings and optional quests.
-- Check DLC compatibility.
+- Test the remaining DLC quests and rewards.
 - Test on Windows PCs, Steam Deck, and Apple Silicon Macs.
 
 ## Building from Source

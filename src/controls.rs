@@ -669,6 +669,12 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
         }
     }
     if view.page == Page::Offline {
+        if view.mode == 3 {
+            return dlc_buttons(view).find_map(|(left, key, _)| {
+                ((left as f32..(left + 250) as f32).contains(&x) && (449.0..491.0).contains(&y))
+                    .then_some(Intent::Shortcut(key))
+            });
+        }
         return ((508.0..772.0).contains(&x) && (413.0..472.0).contains(&y))
             .then_some(Intent::Back);
     }
@@ -1113,6 +1119,28 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
     }
     None
 }
+pub fn dlc_buttons(v: View) -> impl Iterator<Item = (i32, Pad, &'static str)> {
+    use crate::i18n::*;
+    let keys = if v.confirming {
+        [
+            (Pad::A, APPLY_AND_RESTART),
+            (Pad::B, CANCEL),
+            (Pad::empty(), ""),
+        ]
+    } else if v.count == 3 {
+        [(Pad::A, DLC_REPLACE), (Pad::X, DLC_REMOVE), (Pad::B, CLOSE)]
+    } else if v.count == 2 {
+        [(Pad::A, DLC_CHOOSE), (Pad::B, CLOSE), (Pad::empty(), "")]
+    } else {
+        [(Pad::B, CLOSE), (Pad::empty(), ""), (Pad::empty(), "")]
+    };
+    let left = 515 - 135 * (i32::from(v.count) - 1);
+    keys.into_iter()
+        .take(v.count.into())
+        .enumerate()
+        .map(move |(i, (key, label))| (left + i as i32 * 270, key, label))
+}
+
 impl Navigation {
     /// A click selects. Confirming the same row requires a new command against the current view.
     pub fn command(&mut self, game: &Game, observed: View, intent: Intent, tick: u64) -> bool {
@@ -1167,7 +1195,7 @@ impl Navigation {
     // and the tail of a synthetic click. Console mode bypasses Navigation.
     pub fn title_services(&mut self, game: &mut Game, input: &mut InputState) {
         let v = game.view;
-        let held = input.buttons.intersects(Pad::A | Pad::B);
+        let held = input.buttons.intersects(Pad::A | Pad::B | Pad::X);
         if self.release_title {
             self.release_title = held;
             *input = InputState::default();
@@ -1175,7 +1203,23 @@ impl Navigation {
         }
         if v.page == Page::Offline {
             if held {
-                game.title_notice = None;
+                let dlc = &mut game.dlc;
+                if v.mode != 3 || v.count == 1 || input.buttons.contains(Pad::B) {
+                    if !dlc.confirming {
+                        game.title_notice = None;
+                    }
+                    dlc.confirming = false;
+                    dlc.error = None;
+                } else if input.buttons.contains(Pad::A) {
+                    dlc.change = Some(if dlc.confirming {
+                        crate::dlc::Change::Remove
+                    } else {
+                        crate::dlc::Change::Select
+                    });
+                } else if v.count == 3 && input.buttons.contains(Pad::X) {
+                    dlc.confirming = true;
+                    dlc.error = None;
+                }
                 self.release_title = true;
             }
             *input = InputState::default();
@@ -1618,6 +1662,45 @@ mod tests {
             Some(Intent::Confirm)
         ));
     }
+    #[test]
+    fn dlc_clicks_require_separate_confirmation_and_stay_local() {
+        let mut nav = Navigation::default();
+        let mut game = Game::default();
+        game.title_notice = Some(3);
+        game.view = View {
+            page: Page::Offline,
+            mode: 3,
+            count: 3,
+            ready: true,
+            ..Default::default()
+        };
+        for (tick, x, key) in [(1, 640., Pad::X), (15, 480., Pad::A)] {
+            let intent = hit_test(game.view, (x, 465.)).unwrap();
+            assert!(matches!(intent,Intent::Shortcut(k) if k==key));
+            assert!(nav.command(&game, game.view, intent, tick));
+            for t in tick..tick + 7 {
+                let mut input = InputState::default();
+                nav.apply(&game, &mut input, t);
+                nav.title_services(&mut game, &mut input);
+                assert!(input.buttons.is_empty());
+                assert!(game.dlc.confirming);
+                game.view.confirming = true;
+                game.view.count = 2;
+            }
+            if key == Pad::X {
+                assert!(game.dlc.change.is_none());
+            }
+        }
+        assert_eq!(game.dlc.change, Some(crate::dlc::Change::Remove));
+        game.view.confirming = false;
+        game.view.count = 1;
+        assert!(hit_test(game.view, (360., 465.)).is_none());
+        assert!(matches!(
+            hit_test(game.view, (640., 465.)),
+            Some(Intent::Shortcut(Pad::B))
+        ));
+    }
+
     #[test]
     fn title_services_capture_clicks_and_wait_for_release() {
         for row in [3, 4] {

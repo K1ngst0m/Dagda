@@ -652,6 +652,11 @@ impl Ui {
             return;
         }
         if list.mode == crate::journal::MODE {
+            // The acceptance question paints across the full screen before
+            // the guest publishes Yes/No. Leave its first line unobstructed.
+            if !list.ready {
+                return;
+            }
             let height = h * list.entries.len() as i32;
             self.panel(x - 14, y - 50, w + 34, height + 62);
             self.scroll_rail(

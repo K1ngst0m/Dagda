@@ -470,20 +470,78 @@ impl Ui {
             );
         }
     }
-    fn offline(&mut self, row: u8) {
-        let (title, reason, detail) = if row == 3 {
-            (
-                crate::i18n::ADD_ON_CONTENT,
-                crate::i18n::THE_NINTENDO_3DS_SHOP_IS,
-                crate::i18n::THE_BASE_GAME_IS_PLAYABLE_OFFLINE,
-            )
-        } else {
-            (
-                crate::i18n::IMPORT_SMTIV_SAVE,
-                crate::i18n::SMT_IV_SAVE_BONUSES_REQUIRE,
-                crate::i18n::THIS_PORT_CANNOT_READ_A,
-            )
+    fn add_ons(&mut self, game: &Game) {
+        use crate::i18n::{
+            ADD_ON_CONTENT, DLC_CLEAR, DLC_COUNT, DLC_FILE, DLC_HELP, DLC_NONE, DLC_RESTART,
+            DLC_SAFE, DLC_SETUP,
         };
+        let p = &game.dlc;
+        self.panel(182, 174, 916, 350);
+        self.rect(183, 174, 914, 3, AQUA);
+        self.center(210, 228, 860, 36., AQUA, ADD_ON_CONTENT);
+        self.shade(212, 249, 856, 74, 0x183956, 155);
+        if let Some(pkg) = &p.package {
+            let label = format!(
+                "{}    {} / {}",
+                self.strings.get(DLC_COUNT),
+                p.detected,
+                pkg.count
+            );
+            self.label(238, 295, 29., LIGHT, true, &label, 616);
+            self.center(
+                849,
+                294,
+                193,
+                24.,
+                AQUA,
+                &format!("USA   v{}", zakuro_fs::version_name(pkg.version)),
+            );
+        } else {
+            self.center(228, 296, 824, 28., LIGHT, DLC_NONE);
+        }
+        let detail = if p.confirming {
+            DLC_CLEAR
+        } else if p.package.is_some() {
+            DLC_HELP
+        } else {
+            DLC_FILE
+        };
+        self.center(210, 368, 860, 25., LIGHT, detail);
+        if let Some(err) = p
+            .error
+            .as_ref()
+            .or_else(|| p.unavailable.as_ref().filter(|_| !p.confirming))
+        {
+            self.center(210, 412, 860, 23., 0xffbc47, err);
+        } else if !p.confirming {
+            self.center(
+                210,
+                412,
+                860,
+                23.,
+                PALE,
+                if p.launcher {
+                    DLC_SETUP
+                } else if p.safe {
+                    DLC_SAFE
+                } else {
+                    DLC_RESTART
+                },
+            );
+        }
+        for (x, key, label) in crate::controls::dlc_buttons(game.view) {
+            self.key_hint(x, 479, 250, &self.binding(key), label, true);
+        }
+    }
+    fn offline(&mut self, game: &Game) {
+        if game.view.mode == 3 {
+            return self.add_ons(game);
+        }
+        let (title, reason, detail) = (
+            crate::i18n::IMPORT_SMTIV_SAVE,
+            crate::i18n::SMT_IV_SAVE_BONUSES_REQUIRE,
+            crate::i18n::THIS_PORT_CANNOT_READ_A,
+        );
         self.panel(226, 220, 828, 276);
         self.rect(227, 220, 826, 3, AQUA);
         self.center(246, 273, 788, 36., AQUA, title);
@@ -1561,7 +1619,7 @@ impl Ui {
             Page::Audio | Page::Difficulty => self.settings(game, hover),
             Page::Battle => self.battle(game, hover),
             Page::Title => self.title(game, hover),
-            Page::Offline => self.offline(game.view.mode),
+            Page::Offline => self.offline(game),
             Page::Field if game.choices.is_none() => self.field(game),
             Page::Load | Page::Save => self.slots(game, hover),
             Page::Camp
