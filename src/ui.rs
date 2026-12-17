@@ -288,6 +288,9 @@ impl Ui {
             }
             return;
         }
+        if theme::shade_grid(&mut self.canvas, [x, y, w, h], col, 255) {
+            return;
+        }
         if let Some(r) = Rect::from_xywh(x as f32, y as f32, w as f32, h as f32) {
             let mut paint = Paint::default();
             paint.set_color(color(col));
@@ -1186,6 +1189,9 @@ impl Ui {
                     40,
                 ];
                 self.art("list", [128, 33, 22, 22], dest, 0xffffff, 1.);
+                // The notice pulses even on an unselected command, and can
+                // overlap the selected tile's glow.
+                self.damage.track(&mut self.canvas, dest, false);
                 self.art(
                     "list",
                     [128, 55, 22, 22],

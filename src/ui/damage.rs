@@ -516,14 +516,14 @@ impl Ui {
         })
     }
 
-    fn patchable(&self, game: &Game) -> bool {
+    fn patchable(motion: &anim::Motion, game: &Game) -> bool {
         let v = game.view;
         if v.field_prompt
             || game.choices.is_some()
             || game.skill_change.is_some()
             || game.partner_offer.is_some()
-            || self.motion.closing_effects()
-            || !self.motion.steady()
+            || motion.closing_effects()
+            || !motion.steady()
         {
             return false;
         }
@@ -543,6 +543,22 @@ impl Ui {
                             && b.impacts.iter().all(|&v| v == 0)
                     })
             }
+            Page::Camp => {
+                // The rail moves and fades independently of the party. Only
+                // retain its background once both transforms have settled.
+                // A Smirk intro can change the number of rotating icons.
+                crate::controls::camp_sidebar(v)
+                    && motion.reveal() == 1.
+                    && game
+                        .camp
+                        .as_ref()
+                        .is_some_and(|c| (1..=6).contains(&c.state))
+                    && game
+                        .roster
+                        .iter()
+                        .flatten()
+                        .all(|u| motion.smirk_intro(u.id).is_none())
+            }
             Page::Load | Page::Save => !matches!(v.mode, 10 | 11 | 21),
             Page::Dialogue | Page::Level => {
                 v.mode != crate::dialogue::BATTLE_TUTORIAL
@@ -556,7 +572,7 @@ impl Ui {
     }
 
     pub(super) fn start_paint(&mut self, game: &Game, same: bool, keyboard: bool) -> bool {
-        let track = !keyboard && self.patchable(game);
+        let track = !keyboard && Self::patchable(&self.motion, game);
         let damage = &mut self.damage;
         damage.replay = track && damage.tracking && same;
         // The initial coverage may omit a fully transparent highlight. Keep
@@ -698,6 +714,36 @@ impl Ui {
         }
         true
     }
+}
+
+#[test]
+fn camp_repaints_through_entry_navigation_and_confirmation() {
+    let mut game = Game::default();
+    game.view.page = Page::Camp;
+    game.view.mode = 1;
+    game.camp = Some(crate::menu::Camp {
+        state: 1,
+        ..Default::default()
+    });
+    let mut motion = anim::Motion::default();
+    for tick in 1..=24 {
+        if tick == 10 {
+            game.view.row = 1;
+        }
+        motion.tick(&game, tick, tick == 16);
+        assert_eq!(
+            Ui::patchable(&motion, &game),
+            matches!(tick, 8 | 9 | 15 | 23..=24),
+            "tick {tick}"
+        );
+    }
+    game.view.mode = 9;
+    motion.tick(&game, 25, false);
+    assert!(!Ui::patchable(&motion, &game));
+    motion.tick(&game, 32, false);
+    assert!(Ui::patchable(&motion, &game));
+    game.camp.as_mut().unwrap().state = 23;
+    assert!(!Ui::patchable(&motion, &game));
 }
 
 #[test]

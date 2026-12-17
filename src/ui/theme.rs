@@ -604,7 +604,7 @@ fn portrait_tints_follow_ailments_and_preserve_transparency() {
 
 // Match tiny-skia's low precision SrcOver for a constant colour. Do not
 // replace the rounded division by an ordinary division by 255.
-fn shade_grid(canvas: &mut Pixmap, [x, y, w, h]: [i32; 4], rgb: u32, a: u8) -> bool {
+pub(super) fn shade_grid(canvas: &mut Pixmap, [x, y, w, h]: [i32; 4], rgb: u32, a: u8) -> bool {
     let sx = canvas.width() as f32 / W as f32;
     let sy = canvas.height() as f32 / H as f32;
     let edges = [
@@ -615,13 +615,13 @@ fn shade_grid(canvas: &mut Pixmap, [x, y, w, h]: [i32; 4], rgb: u32, a: u8) -> b
     ];
     let fractional = edges.iter().any(|v| v.fract() != 0.);
     if fractional
-        && !(w == 1
-            && h >= 4
+        && !(w > 0
+            && h > 0
             && sx >= 1.
             && sy >= 1.
             && x >= 0
             && y >= 0
-            && x < W as i32
+            && x + w <= W as i32
             && y + h <= H as i32
             && canvas.width().max(canvas.height()) < 8192)
     {
@@ -640,23 +640,33 @@ fn shade_grid(canvas: &mut Pixmap, [x, y, w, h]: [i32; 4], rgb: u32, a: u8) -> b
     let factor = 255 - u16::from(a);
     let pixels = canvas.data_mut().as_chunks_mut::<4>().0;
     if fractional {
-        // A lit bar consists of many adjacent one-unit columns. Match
-        // tiny-skia's transformed rectangle on its 4x4 coverage grid
-        // without constructing a separate path and pipeline per column.
+        // Transform on the same 4x4 subpixel grid as tiny-skia. At least
+        // one device pixel of width separates the two fractional edges.
         let [l, t, r, b] = edges.map(|v| ((v * 256.) as usize + 32) >> 6);
-        for x in l / 4..r.div_ceil(4) {
-            let columns = r.min(4 * x + 4) - l.max(4 * x);
-            for y in t / 4..b.div_ceil(4) {
-                let end = b.min(4 * y + 4);
-                let rows = end - t.max(4 * y);
-                // A complete horizontal run contributes 63 instead of
-                // 64 on its final subscanline, summing to 255.
-                let coverage =
-                    (columns * rows * 16 - usize::from(columns == 4 && end % 4 == 0)) as u16;
-                let color = src.map(|c| (c * coverage + 255) >> 8);
-                let at = y * stride + x;
-                shade_tail(&mut pixels[at..=at], color, 255 - color[3]);
+        let first = l.div_ceil(4);
+        let last = r / 4;
+        for y in t / 4..b.div_ceil(4) {
+            let end = b.min(4 * y + 4);
+            let rows = end - t.max(4 * y);
+            let row = &mut pixels[y * stride..][..stride];
+            if l % 4 != 0 {
+                shade_span(&mut row[first - 1..first], src, (4 - l % 4) * rows * 16);
             }
+            if last > first {
+                // Only whole columns contribute 63 instead of 64 on
+                // the final subscanline of a device row.
+                let coverage = rows * 64 - usize::from(end % 4 == 0);
+                shade_span(&mut row[first..last], src, coverage);
+            }
+            if r % 4 != 0 {
+                shade_span(&mut row[last..last + 1], src, r % 4 * rows * 16);
+            }
+        }
+        return true;
+    }
+    if a == 255 {
+        for y in t..end_y {
+            pixels[y * stride + l..y * stride + end_x].fill([red, green, blue, a]);
         }
         return true;
     }
@@ -670,6 +680,36 @@ fn shade_grid(canvas: &mut Pixmap, [x, y, w, h]: [i32; 4], rgb: u32, a: u8) -> b
         shade_tail(&mut pixels[y * stride + l..y * stride + end_x], src, factor);
     }
     true
+}
+
+#[inline]
+fn shade_span(pixels: &mut [[u8; 4]], src: [u16; 4], coverage: usize) {
+    let c = coverage as u16;
+    if src[3] == 255 {
+        // For opaque paint the rasterizer uses Source and rounds once
+        // after interpolation. SrcOver rounds the source separately.
+        if c == 255 {
+            pixels.fill(src.map(|v| v as u8));
+        } else {
+            let scaled = src.map(|v| v * c + 255);
+            for dst in pixels {
+                for i in 0..4 {
+                    dst[i] = ((u16::from(dst[i]) * (255 - c) + scaled[i]) >> 8) as u8;
+                }
+            }
+        }
+    } else {
+        let color = src.map(|v| (v * c + 255) >> 8);
+        let factor = 255 - color[3];
+        #[cfg(target_arch = "x86_64")]
+        if pixels.len() >= 8 && std::is_x86_feature_detected!("avx2") {
+            let n = pixels.len();
+            // SAFETY: a single in-bounds row on an AVX2-capable CPU.
+            unsafe { shade_rows(pixels, n, [0, 0, n, 1], color, factor) };
+            return;
+        }
+        shade_tail(pixels, color, factor);
+    }
 }
 
 #[inline]
@@ -786,6 +826,67 @@ fn fractional_gradient_matches_each_painted_column() {
                     dst.data()[at],
                     reference.data()[at]
                 );
+            }
+        }
+    }
+}
+
+#[test]
+fn fractional_fills_match_the_painter() {
+    for (w, h) in [
+        (3456, 1944),
+        (1728, 972),
+        (1601, 901),
+        (2048, 1152),
+        (2560, 1457),
+        (1281, 721),
+        (1440, 810),
+    ] {
+        let mut dst = Pixmap::new(w, h).unwrap();
+        dst.fill(tiny_skia::Color::from_rgba8(23, 61, 102, 154));
+        let mut reference = dst.clone();
+        let tf = Transform::from_scale(w as f32 / W as f32, h as f32 / H as f32);
+        for i in 0..1536 {
+            let a = if i % 2 == 0 {
+                255
+            } else {
+                (1 + i / 2 % 254) as u8
+            };
+            let (width, height) = match i % 7 {
+                0 => (1, 1),
+                1 => (1, 97),
+                2 => (171, 1),
+                3 => (28, 2),
+                _ => (1 + i % 171, 1 + i % 36),
+            };
+            let x = (i * 443) % (W as i32 - width + 1);
+            let y = (i * 113) % (H as i32 - height + 1);
+            let rgb = (i * 7919) as u32;
+            assert!(shade_grid(&mut dst, [x, y, width, height], rgb, a));
+            let mut paint = Paint::default();
+            paint.set_color_rgba8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, a);
+            reference.fill_rect(
+                Rect::from_xywh(x as f32, y as f32, width as f32, height as f32).unwrap(),
+                &paint,
+                tf,
+                None,
+            );
+            if i % 256 == 255 {
+                if let Some(at) = dst
+                    .data()
+                    .iter()
+                    .zip(reference.data())
+                    .position(|(a, b)| a != b)
+                {
+                    panic!(
+                        "{w}x{h} {i} pixel {} {} component {} got {} wanted {}",
+                        at / 4 % w as usize,
+                        at / 4 / w as usize,
+                        at % 4,
+                        dst.data()[at],
+                        reference.data()[at]
+                    );
+                }
             }
         }
     }
