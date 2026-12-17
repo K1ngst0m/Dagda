@@ -160,8 +160,8 @@ impl Hardware {
         self.af = self.af_limit;
         log::info!("3D anisotropy {}x", self.af);
     }
-    pub(super) fn ensure_layer(&mut self, index: usize, twin: bool) -> Result<(), String> {
-        if self.surfaces[index].layers[twin as usize].is_some() {
+    pub(super) fn ensure_layer(&mut self, index: usize, sample: usize) -> Result<(), String> {
+        if self.surfaces[index].layers[sample].is_some() {
             return Ok(());
         }
         self.end_rendering();
@@ -179,7 +179,9 @@ impl Hardware {
                 &[range],
             );
         }
-        self.surfaces[index].layers[twin as usize] = Some(image);
+        self.surfaces[index].layers[sample] = Some(image);
+        // A newly cleared layer can be copied into a partner before any draw.
+        self.unfenced = true;
         self.uploads = true;
         Ok(())
     }
@@ -191,6 +193,9 @@ impl Hardware {
         between: bool,
         params: &crate::DisplayParams<'_>,
     ) -> Result<Option<&[u8]>, String> {
+        self.extra_ready = None;
+        let next = self.show_extra.take();
+        let second = self.second.take();
         let grid_needed = params.style != 0 && params.mask != 0;
         let filtered = grid_needed || (params.mask != 0 && (params.gain != 1. || params.sharpness > 0.));
         if filtered && !self.layered {
@@ -215,11 +220,20 @@ impl Hardware {
         let target = &self.surfaces[index];
         let twin = between && target.twinned && (target.pending_screen == Some((screen.batch, true))
             || target.twin_upright.as_ref().is_some_and(|u| u.batch == screen.batch));
-        let source = self.surface_view(index, twin);
+        // A second sample may replace the endpoint only after its
+        // matching first sample was shown. Never carry it over a cut.
+        let pair = target.extra_batch.filter(|&(batch, _)| batch == screen.batch && target.twinned);
+        let follow = next == Some(screen.batch) || (!between && second == Some(screen.batch));
+        let sample = if follow && pair.is_some() { 2 } else { usize::from(twin) };
+        let source = if sample == 2 {
+            target.extra.as_ref().unwrap().view
+        } else {
+            self.surface_view(index, twin)
+        };
         // Both bindings are read-only rgba8. With the filter off the shader
         // ignores the role value, so no coverage attachment or grid is needed.
         let tag = if filtered {
-            let Some(layer) = self.surfaces[index].layers[twin as usize].as_ref() else { return Ok(None) };
+            let Some(layer) = self.surfaces[index].layers[sample].as_ref() else { return Ok(None) };
             layer.view
         } else {
             source
@@ -242,6 +256,13 @@ impl Hardware {
             || ui_bytes > 128 << 20
         {
             return Err("invalid display size".into());
+        }
+        if let Some((batch, third)) = pair.filter(|_| sample == 1) {
+            if third {
+                self.extra_ready = Some(batch);
+            } else {
+                self.second = Some(batch);
+            }
         }
         use vk::DescriptorType as D;
         let target = params.target.as_ref().filter(|t| std::ptr::eq(t.device, &*self._shared) && t.size == [w, h]);

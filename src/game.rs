@@ -230,6 +230,7 @@ pub struct Game {
     pub map: Option<crate::map::Map>,
     pub area: String,
     pub atlas: Option<crate::map::Atlas>,
+    pub pending_atlas: crate::map::PendingAtlas,
     pub roster: Vec<Option<crate::battle::Unit>>,
     pub unit_source: Option<usize>,
     pub source_skills: Vec<(String, Option<u8>)>,
@@ -474,10 +475,11 @@ impl Game {
                 }) {
                     self.area = info.name(mem);
                     if info.world.is_none() && self.atlas.as_ref().is_none_or(|a| a.id != info.id) {
-                        self.atlas = sys
-                            .title
-                            .as_ref()
-                            .and_then(|t| crate::map::Atlas::load(t, info.id));
+                        self.atlas = self.pending_atlas.take(info.id).or_else(|| {
+                            sys.title
+                                .as_ref()
+                                .and_then(|t| crate::map::Atlas::load(t, info.id))
+                        });
                     }
                 }
             }

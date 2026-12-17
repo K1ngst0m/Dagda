@@ -545,6 +545,27 @@ fn pulse_matches_bilinear_on_translucent_and_opaque_pixels() {
 }
 
 #[test]
+fn moving_district_preview_matches_bilinear_on_each_draw() {
+    let mut src = Pixmap::new(256, 192).unwrap();
+    let dest = [892, 26, 322, 190];
+    for height in [800, 1080, 1920, 2160] {
+        let mut dst = Pixmap::new(height * 16 / 9, height).unwrap();
+        dst.fill(tiny_skia::Color::from_rgba8(5, 9, 20, 255));
+        let mut reference = dst.clone();
+        let mut scaled = Scaled::default();
+        for (frame, alpha) in [0.33, 0.615, 1.].into_iter().enumerate() {
+            for (i, pixel) in src.data_mut().as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                let n = (i * 31 + frame * 19) as u8;
+                *pixel = [n, n / 4, 255 - n, 255];
+            }
+            Ui::blit(&mut reference, src.as_ref(), dest, alpha);
+            assert!(scaled.paint(&mut dst, &src, None, dest, alpha, None));
+            assert!(dst.data() == reference.data(), "{height} {alpha}");
+        }
+    }
+}
+
+#[test]
 fn blend_matches_single_pixel_math_at_each_pulse_phase() {
     for width in [1, 2, 3, 7, 32, 513] {
         let image: Vec<_> = (0..width)

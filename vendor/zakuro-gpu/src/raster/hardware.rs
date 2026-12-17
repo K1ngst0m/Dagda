@@ -635,7 +635,7 @@ enum SurfaceRead {
 /// a color or depth buffer of the guest's, kept on the GPU w/ its rows bottom first, the other way from memory, see draw
 struct Surface {
     // Display-only coverage, real and interpolated. Never copied into guest memory.
-    layers: [Option<Image>; 2],
+    layers: [Option<Image>; 3],
     image: Image,
     addr: u32,
     width: u32,
@@ -678,6 +678,10 @@ struct Surface {
     generation: u64,
     /// the buffer as frame interpolation's in between picture has it, kept made for next time once it no longer differs
     twin: Option<Image>,
+    // Only allocated for a frame that spans three display refreshes.
+    extra: Option<Image>,
+    extra_epoch: u64,
+    extra_batch: Option<(u64, bool)>,
     /// the twin holds the buffer in between, which differs from the image
     twinned: bool,
     /// counts the changes to the twin, as generation does the image's
@@ -829,6 +833,7 @@ impl Surface {
     /// the image holds something new, the copies of it are old
     fn replaced(&mut self) {
         self.pending_screen = None;
+        self.extra_batch = None;
         self.generation += 1;
         for capture in [&mut self.capture, &mut self.screen].into_iter().flatten() {
             capture.current = false;
@@ -846,6 +851,8 @@ impl Surface {
     /// the buffer is the same in between as it is, all of it was cleared or memory gave it
     fn untwin(&mut self) {
         self.twinned = false;
+        self.extra_epoch = 0;
+        self.extra_batch = None;
     }
 
     /// something was drawn into the twin
@@ -1878,6 +1885,18 @@ pub struct Hardware {
     /// draws waiting to go into twins after the rendering they follow ends,
     /// so each run of draws into the same buffers renders into their twins once instead of once a draw
     twin_draws: Vec<Recorded>,
+    extra_draws: Vec<Recorded>,
+    extra_copies: QuickMap<DrawnTexture, Copied>,
+    pub(crate) request_extra: bool,
+    pub(crate) next_phase: Option<f32>,
+    pub(crate) phase: f32,
+    third: bool,
+    second: Option<u64>,
+    extra_pass: bool,
+    pub(crate) split: bool,
+    epoch: u64,
+    pub(crate) extra_ready: Option<u64>,
+    pub(crate) show_extra: Option<u64>,
     /// textures copied from twins, as copies has those from surfaces
     twin_copies: QuickMap<DrawnTexture, Copied>,
     /// the batch the draw a draw in between follows staged its vertices and indices in, and where, the one in between reads them too
@@ -2165,6 +2184,18 @@ impl Hardware {
                 pass: Pass::Real,
                 twins: false,
                 twin_draws: Vec::new(),
+                extra_draws: Vec::new(),
+                extra_copies: QuickMap::default(),
+                request_extra: false,
+                next_phase: None,
+                phase: 0.,
+                third: false,
+                second: None,
+                extra_pass: false,
+                split: false,
+                epoch: 0,
+                extra_ready: None,
+                show_extra: None,
                 twin_copies: QuickMap::default(),
                 twinned_inputs: None,
                 batch: 0,
@@ -2502,14 +2533,18 @@ impl Hardware {
             unsafe { self.device.cmd_end_rendering(self.commands) };
         }
         if !self.twin_draws.is_empty() {
-            self.draw_twins();
+            self.draw_twins(false);
+        }
+        if !self.extra_draws.is_empty() {
+            self.barrier();
+            self.draw_twins(true);
         }
     }
 
     /// records the draws waiting to go into twins, each run of them into the same buffers in a rendering of its own
     /// what they read was made b4 the rendering they follow, behind its barrier, and nothing else wrote the twins since
-    fn draw_twins(&mut self) {
-        let draws = std::mem::take(&mut self.twin_draws);
+    fn draw_twins(&mut self, extra: bool) {
+        let mut draws = std::mem::take(if extra { &mut self.extra_draws } else { &mut self.twin_draws });
         let mut into = None;
         for recorded in &draws {
             let buffers = (recorded.color, recorded.depth);
@@ -2520,7 +2555,10 @@ impl Hardware {
                     self.unfenced = true;
                     self.barrier();
                 }
-                let twin = |index: usize| self.surfaces[index].twin.as_ref().map(|twin| twin.view);
+                let twin = |index: usize| {
+                    let s = &self.surfaces[index];
+                    (if extra { &s.extra } else { &s.twin }).as_ref().map(|image| image.view)
+                };
                 let Some(color) = twin(recorded.color) else { continue };
                 let depth = match recorded.depth {
                     Some(index) => match twin(index) {
@@ -2529,7 +2567,7 @@ impl Hardware {
                     },
                     None => None,
                 };
-                self.begin_rendering_into(recorded.color, color, depth);
+                self.begin_rendering_into(recorded.color, color, depth, if extra { 2 } else { 1 });
                 into = Some(buffers);
             }
             self.record(recorded);
@@ -2539,8 +2577,12 @@ impl Hardware {
             unsafe { self.device.cmd_end_rendering(self.commands) };
         }
         self.unfenced = true;
-        self.twin_draws = draws;
-        self.twin_draws.clear();
+        draws.clear();
+        if extra {
+            self.extra_draws = draws;
+        } else {
+            self.twin_draws = draws;
+        }
     }
 
     /// room for size bytes in the ring, where it starts
@@ -2594,6 +2636,14 @@ impl Hardware {
         // and in between, where it has a twin
         if self.surfaces[index].twinned {
             self.clear_rows_of(index, self.surface_view(index, true), rows, pixel);
+            if let Some(view) = self.extra_view(index) {
+                self.clear_rows_of(index, view, rows, pixel);
+                if self.layered {
+                    if let Some(layer) = self.surfaces[index].layers[2].as_ref().map(|a| a.view) {
+                        self.clear_rows_of(index, layer, rows, &[0; 4]);
+                    }
+                }
+            }
         }
         self.uploads = true;
         Ok(())
@@ -2713,7 +2763,10 @@ impl Hardware {
                     pending_screen: None,
                     generation: 0,
                     twin: None,
-                    layers: [None, None],
+                    extra: None,
+                    extra_epoch: 0,
+                    extra_batch: None,
+                    layers: [None, None, None],
                     twinned: false,
                     twin_generation: 0,
                     twin_upright: None,
@@ -2794,6 +2847,15 @@ impl Hardware {
         }
     }
 
+    // Immediate vertices carry the interpolated colour themselves.
+    // Uniform-only twins may reuse the inputs of the original draw.
+    pub(crate) fn sample_pass(&mut self, extra: bool, reuse_inputs: bool) {
+        self.extra_pass = extra;
+        if !reuse_inputs {
+            self.twinned_inputs = None;
+        }
+    }
+
     /// do draws go into twins
     pub(crate) fn twins(&self) -> bool {
         self.twins
@@ -2807,11 +2869,32 @@ impl Hardware {
                 self.end_rendering();
             }
             self.twin_draws.clear();
+            self.extra_draws.clear();
+            self.second = None;
+            self.show_extra = None;
+            self.extra_ready = None;
             for surface in &mut self.surfaces {
                 surface.untwin();
             }
         }
         self.twins = twins;
+        self.split = twins && self.next_phase.is_some();
+        self.third = self.split && self.request_extra;
+        self.phase = if self.third { 1. } else { self.next_phase.unwrap_or_default().fract() };
+        if self.split {
+            self.epoch += 1;
+        }
+    }
+
+    // A moving draw may be part of a cut, an offscreen pass or a
+    // discarded eye. Only reserve the additional refresh for a smooth
+    // transfer that the compositor can actually sample.
+    pub(crate) fn offered_transfer(&mut self, batch: u64) {
+        if self.request_extra && self.surfaces.iter().any(|s| {
+            s.extra_batch == Some((batch, true)) && !s.tiled && s.width >= 240 && s.height >= 400
+        }) {
+            self.request_extra = false;
+        }
     }
 
     /// is a texture rows of a surface w/ a twin
@@ -2821,28 +2904,52 @@ impl Hardware {
 
     /// gives a surface a twin holding what the surface does, b4 a draw in between goes into it
     fn make_twin(&mut self, index: usize) -> Result<(), String> {
-        if self.surfaces[index].twinned {
-            return Ok(());
+        if !self.surfaces[index].twinned {
+            self.seed_partner(index, false)?;
         }
+        if self.split && self.surfaces[index].extra_epoch != self.epoch {
+            self.seed_partner(index, true)?;
+        }
+        Ok(())
+    }
+
+    fn extra_view(&self, index: usize) -> Option<vk::ImageView> {
+        let s = &self.surfaces[index];
+        (self.split && s.extra_epoch == self.epoch).then_some(())?;
+        Some(s.extra.as_ref()?.view)
+    }
+
+    // Start the second sample from exactly the same background and depth
+    // as the first, even if the guest only cleared a subset of the rows.
+    fn seed_partner(&mut self, index: usize, extra: bool) -> Result<(), String> {
         self.begin()?;
         self.end_rendering();
         let (width, height, kind) = {
             let s = &self.surfaces[index];
             (s.width * self.scale, s.height * self.scale, s.kind)
         };
-        if self.surfaces[index].twin.is_none() {
+        let s = &self.surfaces[index];
+        if (if extra { &s.extra } else { &s.twin }).is_none() {
             let (format, usage, aspect) = surface_image(kind, self.depth_format);
             let image = self.image(width, height, format, usage, aspect)?;
-            self.surfaces[index].twin = Some(image);
+            if extra {
+                self.surfaces[index].extra = Some(image);
+            } else {
+                self.surfaces[index].twin = Some(image);
+            }
         }
         if self.layered && matches!(kind, Kind::Color(_)) {
-            self.ensure_layer(index, false)?;
-            self.ensure_layer(index, true)?;
+            self.ensure_layer(index, 0)?;
+            self.ensure_layer(index, 1)?;
+            if extra {
+                self.ensure_layer(index, 2)?;
+            }
         }
         self.mark(Work::Copy, false);
         self.barrier();
         let s = &self.surfaces[index];
-        let Some(twin) = &s.twin else { unreachable!("made above") };
+        let twin = s.twin.as_ref().unwrap();
+        let (from, to) = if extra { (twin, s.extra.as_ref().unwrap()) } else { (&s.image, twin) };
         let aspect = match kind {
             Kind::Color(_) => vk::ImageAspectFlags::COLOR,
             Kind::Depth(_) => vk::ImageAspectFlags::DEPTH | vk::ImageAspectFlags::STENCIL,
@@ -2856,9 +2963,10 @@ impl Hardware {
         // between two images of the same size and format in the general layout made for transfers
         unsafe {
             self.unfenced = true;
-            self.device.cmd_copy_image(self.commands, s.image.image, vk::ImageLayout::GENERAL, twin.image, vk::ImageLayout::GENERAL, &region);
+            self.device.cmd_copy_image(self.commands, from.image, vk::ImageLayout::GENERAL, to.image, vk::ImageLayout::GENERAL, &region);
             if self.layered {
-                if let [Some(a), Some(b)] = &s.layers {
+                let n = usize::from(extra);
+                if let (Some(a), Some(b)) = (&s.layers[n], &s.layers[n + 1]) {
                     self.device.cmd_copy_image(
                         self.commands,
                         a.image,
@@ -2872,6 +2980,10 @@ impl Hardware {
         }
         self.uploads = true;
         let s = &mut self.surfaces[index];
+        if extra {
+            s.extra_epoch = self.epoch;
+            s.extra_batch = None;
+        }
         s.twinned = true;
         s.twin_changed();
         Ok(())
@@ -3181,7 +3293,10 @@ impl Hardware {
         let size = picture.texels.len() as u64;
         let (source, start, staging) = if let Some(buffer) = self.take_staged(picture) {
             (buffer.buffer, 0, Some(buffer))
-        } else if size <= RING_PICTURE && self.used + size <= RING_FLUSH {
+        } else if self.used + size + 16 <= RING_FLUSH {
+            // A racing first use can arrive before the private staging
+            // buffer. Use free space in this batch instead of faulting in
+            // another large transfer allocation on the display thread.
             let offset = self.stage(size, 16)?;
             self.ring(offset, size).copy_from_slice(&picture.texels);
             (self.ring.buffer, offset, None)
@@ -4047,10 +4162,12 @@ impl Hardware {
         kept.then_some(starts)
     }
 
-    pub(super) fn draw<M: GpuMemory>(&mut self, memory: &mut M, draw: &Draw) -> Result<(), String> {
+    /// False requests CPU vertex placement before any attachment changes.
+    /// Rasterization and the fragment stages stay on this device.
+    pub(super) fn draw<M: GpuMemory>(&mut self, memory: &mut M, draw: &Draw) -> Result<bool, String> {
         let pass = self.pass;
         if pass == Pass::Twin && !self.twins {
-            return Ok(());
+            return Ok(true);
         }
         if pass != Pass::Twin {
             self.twinned_inputs = None;
@@ -4063,164 +4180,18 @@ impl Hardware {
             Geometry::Shaded(shading) => shading.primitives.triangles() == 0,
         };
         if empty || right <= left || top <= bottom {
-            return Ok(());
+            return Ok(true);
         }
-        // blocks used again add nothing to the ring, so a batch can run on past where it used to get handed over,
-        // which moves when that happens but not what's drawn
-        // Keep the original and interpolated draw together while there is room.
-        if self.used > RING_FLUSH || (self.used > UPLOAD_BATCH && pass != Pass::Twin) {
-            self.submit()?;
-        }
-        if self.arrays.len() > MOST_ARRAYS {
-            self.arrays.retain(|_, seen| seen.at.is_some());
-        }
-        // the batches reading the heap finish b4 it starts over, which takes way more frames than are in flight
-        if self.heap_used > HEAP_FLUSH || self.arrays.len() > MOST_ARRAYS / 2 {
-            self.submit()?;
-            self.wait()?;
-            self.heap_used = 0;
-            self.arrays.clear();
-        }
-        self.begin()?;
-
-        // the rows of memory the draw can touch, window rows run up from the bottom of the buffer
-        let rows = ((draw.height as i32 - top) as u32, (draw.height as i32 - bottom) as u32);
-        // titles draw both screens into one buffer, the bottom one into the start of the top one's memory
-        // a taller buffer over the same memory takes the draw, its first rows of memory are the window's top rows,
-        // so the window goes up by the rows it lacks
-        let height = self.taller(draw.target, Kind::Color(draw.format), draw.width, draw.height);
-        let height = match draw.depth {
-            Some((addr, bytes)) if self.taller(addr, Kind::Depth(bytes), draw.width, draw.height) != height => draw.height,
-            _ => height,
-        };
-        let raise = (height - draw.height) as i32;
-        // a flush looking one of them up drops what the other had checked
-        let (color, depth) = loop {
-            let size = (draw.width, height);
-            let color = self.surface(memory, draw.target, size, Kind::Color(draw.format), true, SurfaceRead::Rows(rows))?;
-            let depth = match draw.depth {
-                Some((addr, bytes)) => Some(self.surface(memory, addr, size, Kind::Depth(bytes), true, SurfaceRead::Rows(rows))?),
-                None => None,
-            };
-            if self.surfaces[color].checked && depth.is_none_or(|d| self.surfaces[d].checked) {
-                break (color, depth);
-            }
-        };
-        let (bottom, top) = (bottom + raise, top + raise);
-        if self.layered {
-            self.ensure_layer(color, false)?;
-            if self.surfaces[color].twinned {
-                self.ensure_layer(color, true)?;
-            }
-        }
-
-        // frame interpolation draws it into the twins of its buffers too, the draw in between where it moved,
-        // as is where its buffers or what it reads have twins, which hold the in between picture
-        let twinned = self.twins
-            && match pass {
-                Pass::Real => {
-                    self.surfaces[color].twinned
-                        || depth.is_some_and(|depth| self.surfaces[depth].twinned)
-                        || draw.textures.iter().flatten().filter_map(|bound| bound.drawn).any(|drawn| self.reads_twin(&drawn))
-                }
-                Pass::Twinned | Pass::Twin => true,
-            };
-        if twinned {
-            // what the buffers hold b4 the draw, the title's own goes into them first
-            let made = self.make_twin(color).and_then(|()| depth.map_or(Ok(()), |depth| self.make_twin(depth)));
-            if let Err(error) = made {
-                log::error!("the GPU could not draw the pictures in between, {error}");
-                self.set_twins(false);
-                if pass == Pass::Twin {
-                    return Ok(());
-                }
-            }
-        }
-        let twinned = twinned && self.twins;
-        // drawn here like the title made it, and into the twins here or in the draw in between that follows
-        let real = pass != Pass::Twin;
-        let twin = twinned && pass != Pass::Twinned;
-
-        let ortho = match draw.geometry {
-            Geometry::Shaded(g) => g.unit.float_uniforms[1] == [-0.005, 0., 0., 1.],
-            Geometry::Placed { .. } => draw.depth.is_none(),
-        };
-        let layer = if self.layered { draw.textures.iter().flatten().map(|b| b.layer).max().filter(|id| *id != 0).unwrap_or(1) } else { 0 };
-        let mut views = [self.blank.view; 3];
-        let mut twin_views = [self.blank.view; 3];
-        let mut samplers = [vk::Sampler::null(); 3];
-        let mut enabled = 0;
-        for (unit, bound) in draw.textures.iter().enumerate() {
-            match bound {
-                Some(bound) => {
-                    let filtering = match bound.drawn {
-                        Some(drawn) => {
-                            if real {
-                                views[unit] = self.copy_texture(&drawn, bound, false)?;
-                            }
-                            if twin {
-                                twin_views[unit] = self.copy_texture(&drawn, bound, true)?;
-                            }
-                            Filtering::of(bound)
-                        }
-                        None => {
-                            let (view, picture) = self.texture(bound)?;
-                            (views[unit], twin_views[unit]) = (view, view);
-                            match picture {
-                                Some(smallest) => Filtering::picture(bound, smallest),
-                                None => Filtering::of(bound),
-                            }
-                        }
-                    };
-                    let anisotropic = self.af > 1.0
-                        && !ortho
-                        && bound.drawn.is_none()
-                        && filtering.minify
-                        && (draw.depth.is_some() || draw.lighting.is_some());
-                    samplers[unit] = self.sampler(Filtering { anisotropic, ..filtering })?;
-                    enabled |= 1 << unit;
-                }
-                None => samplers[unit] = self.sampler(Filtering::OFF)?,
-            }
-        }
-        let read = Read { light: draw.lighting.map_or(0, Lighting::tables_read), procedural: draw.proctex, fog: draw.fog };
-        let tables = match draw.lighting.is_some() || draw.proctex || draw.fog {
-            true => self.tables(draw.tables, draw.proctex_tables, draw.fog_table, read)?,
-            false => 0,
-        };
-
-        let (width, height) = (draw.width as f32, draw.height as f32);
-        let depth_map = draw.depth_map;
         self.collect();
-        let (vertex_count, (vertex_offset, index_offset), mut shaded, (vertex, translating)) = match draw.geometry {
-            Geometry::Placed { vertices, indices } => {
-                let offsets = self.place(vertices, indices, (width, height), depth_map)?;
-                (indices.len(), offsets, None, (VertexStage::Placed, false))
-            }
-            Geometry::Shaded(shading) => {
-                let staged = self.stage_shading(memory, shading, depth_map)?;
-                (shading.primitives.count(), (0, 0), Some(staged), self.vertex_stage(shading))
-            }
+        let (vertex, translating) = match draw.geometry {
+            Geometry::Shaded(shading) => self.vertex_stage(shading),
+            Geometry::Placed { .. } => (VertexStage::Placed, false),
         };
-        let topology = match draw.geometry {
-            Geometry::Shaded(shading) => shading.primitives.topology(),
-            Geometry::Placed { .. } => vk::PrimitiveTopology::TRIANGLE_LIST,
-        };
-
-
         let r = draw.registers;
-        let mut block = std::mem::take(&mut self.uniforms);
-        let words = &mut block.words;
-        words.clear();
-        for base in STAGE_REGISTERS {
-            words.extend([r[base], r[base + 1], r[base + 2], r[base + 3], r[base + 4], 0, 0, 0]);
-        }
+        let depth_map = draw.depth_map;
+        let enabled = draw.textures.iter().enumerate().fold(0, |mask, (unit, t)| mask | ((t.is_some() as u32) << unit));
         let texture_config = (r[REG_TEXTURE_CONFIG] & !7) | enabled;
-        words.extend([r[REG_UPDATE_BUFFER], r[REG_BUFFER_COLOR], r[REG_ALPHA_TEST], texture_config]);
-        for base in TEXTURE_UNIT_BASES {
-            words.extend([r[base + 2], r[base], 0, 0]);
-        }
-        let depth_flags = depth_map.w_buffer as u32 | (shaded.is_some() as u32) << 1;
+        let depth_flags = depth_map.w_buffer as u32 | (matches!(draw.geometry, Geometry::Shaded(_)) as u32) << 1;
         // the depth map goes thru the viewport where it fits,
         // and what the CPU placed carries its depth in its position,
         // so the fragment shader leaves depth alone and the GPU skips what's hidden b4 shading it
@@ -4232,26 +4203,6 @@ impl Hardware {
             Geometry::Shaded(_) if [mapped.0, mapped.1].iter().all(|d| (0.0..=1.0).contains(d)) => (false, mapped),
             Geometry::Shaded(_) => (true, (0.0, 1.0)),
         };
-        words.extend([depth_flags, draw.lighting.is_some() as u32, depth_map.scale.to_bits(), depth_map.offset.to_bits()]);
-        match draw.lighting {
-            Some(lighting) => lighting.pack(words),
-            None => words.resize(UNIFORM_WORDS - PROCTEX_WORDS - FOG_WORDS, 0),
-        }
-        let procedural = [
-            proctex::REG_CONFIG,
-            proctex::REG_CONFIG + 1,
-            proctex::REG_CONFIG + 2,
-            proctex::REG_CONFIG + 3,
-            proctex::REG_CONFIG + 4,
-            proctex::REG_CONFIG + 5,
-        ];
-        words.extend(procedural.map(|register| r[register]));
-        words.extend([0, 0]);
-        words.extend([r[fog::REG_COLOR], layer as u32, 0, 0]);
-        let uniform_offset = self.stage_block(&mut block, UNIFORM_SIZE, self.uniform_alignment);
-        self.uniforms = block;
-        let uniform_offset = uniform_offset?;
-
         // what the draw may change
         let color_mask = if r[REG_COLOR_BUFFER_WRITE] != 0 { (r[REG_DEPTH_COLOR_MASK] >> 8) & 0xF } else { 0 };
         let mask = r[REG_DEPTH_COLOR_MASK];
@@ -4296,11 +4247,219 @@ impl Hardware {
             blend: blend.filter(|_| !dynamic.blend),
             logic_op: logic_op.filter(|_| !dynamic.logic_op),
             mask: if dynamic.blend { 0xF } else { color_mask },
-            depth: depth.is_some(),
+            depth: draw.depth.is_some(),
             vertex,
             fragment,
         };
-        let (pipeline, selected) = self.pipeline_for(key, translating)?;
+        let (mut pipeline, mut selected) = self.pipeline_for(key, translating)?;
+        // A model preview may use the same vertex program as the next
+        // area but with different flags, lighting and texture stages.
+        // Compile one variant that reads those flags at draw time and
+        // use it until the specialized pipelines are available.
+        if self.next_phase.is_some() && !self.generic && self.translates && !self.waits {
+            if let Geometry::Shaded(g) = &draw.geometry {
+                if g.primitives.count() >= 128 {
+                    let program = (g.unit.fingerprint(), g.unit.entry_point, g.semantics, None);
+                    if let Translation::Done(module) = self.translation(g.unit, program) {
+                        let fallback = PipelineKey {
+                            vertex: VertexStage::Translated(module),
+                            fragment: generic(&fragment),
+                            ..key
+                        };
+                        if let Some(&ready) = self.pipelines.get(&fallback) {
+                            if selected == VertexStage::Interpreted {
+                                (pipeline, selected) = (ready, fallback.vertex);
+                            }
+                        } else if self.compiler.asked.insert(fallback) {
+                            self.compiler.send_generic(Job::Compile(fallback, module));
+                        }
+                    }
+                    // Interpreting a large mesh on the device can take
+                    // longer than two refreshes. Keep compiling, but use
+                    // CPU placement while both pipelines are pending.
+                    if selected == VertexStage::Interpreted
+                        && (translating || matches!(vertex, VertexStage::Translated(_)))
+                    {
+                        return Ok(false);
+                    }
+                }
+            }
+        }
+        // blocks used again add nothing to the ring, so a batch can run on past where it used to get handed over,
+        // which moves when that happens but not what's drawn
+        // Keep the original and interpolated draw together while there is room.
+        if self.used > RING_FLUSH || (self.used > UPLOAD_BATCH && pass != Pass::Twin) {
+            self.submit()?;
+        }
+        if self.arrays.len() > MOST_ARRAYS {
+            self.arrays.retain(|_, seen| seen.at.is_some());
+        }
+        // the batches reading the heap finish b4 it starts over, which takes way more frames than are in flight
+        if self.heap_used > HEAP_FLUSH || self.arrays.len() > MOST_ARRAYS / 2 {
+            self.submit()?;
+            self.wait()?;
+            self.heap_used = 0;
+            self.arrays.clear();
+        }
+        self.begin()?;
+
+        // the rows of memory the draw can touch, window rows run up from the bottom of the buffer
+        let rows = ((draw.height as i32 - top) as u32, (draw.height as i32 - bottom) as u32);
+        // titles draw both screens into one buffer, the bottom one into the start of the top one's memory
+        // a taller buffer over the same memory takes the draw, its first rows of memory are the window's top rows,
+        // so the window goes up by the rows it lacks
+        let height = self.taller(draw.target, Kind::Color(draw.format), draw.width, draw.height);
+        let height = match draw.depth {
+            Some((addr, bytes)) if self.taller(addr, Kind::Depth(bytes), draw.width, draw.height) != height => draw.height,
+            _ => height,
+        };
+        let raise = (height - draw.height) as i32;
+        // a flush looking one of them up drops what the other had checked
+        let (color, depth) = loop {
+            let size = (draw.width, height);
+            let color = self.surface(memory, draw.target, size, Kind::Color(draw.format), true, SurfaceRead::Rows(rows))?;
+            let depth = match draw.depth {
+                Some((addr, bytes)) => Some(self.surface(memory, addr, size, Kind::Depth(bytes), true, SurfaceRead::Rows(rows))?),
+                None => None,
+            };
+            if self.surfaces[color].checked && depth.is_none_or(|d| self.surfaces[d].checked) {
+                break (color, depth);
+            }
+        };
+        let (bottom, top) = (bottom + raise, top + raise);
+        if self.layered {
+            self.ensure_layer(color, 0)?;
+            if self.surfaces[color].twinned {
+                self.ensure_layer(color, 1)?;
+            }
+        }
+
+        // frame interpolation draws it into the twins of its buffers too, the draw in between where it moved,
+        // as is where its buffers or what it reads have twins, which hold the in between picture
+        let twinned = self.twins
+            && match pass {
+                Pass::Real => {
+                    self.surfaces[color].twinned
+                        || depth.is_some_and(|depth| self.surfaces[depth].twinned)
+                        || draw.textures.iter().flatten().filter_map(|bound| bound.drawn).any(|drawn| self.reads_twin(&drawn))
+                }
+                Pass::Twinned | Pass::Twin => true,
+            };
+        if twinned {
+            // what the buffers hold b4 the draw, the title's own goes into them first
+            let made = self.make_twin(color).and_then(|()| depth.map_or(Ok(()), |depth| self.make_twin(depth)));
+            if let Err(error) = made {
+                log::error!("the GPU could not draw the pictures in between, {error}");
+                self.set_twins(false);
+                if pass == Pass::Twin {
+                    return Ok(true);
+                }
+            }
+        }
+        let twinned = twinned && self.twins;
+        // drawn here like the title made it, and into the twins here or in the draw in between that follows
+        let real = pass != Pass::Twin;
+        let twin = twinned && pass != Pass::Twinned;
+
+        let ortho = match draw.geometry {
+            Geometry::Shaded(g) => g.unit.float_uniforms[1] == [-0.005, 0., 0., 1.],
+            Geometry::Placed { .. } => draw.depth.is_none(),
+        };
+        let layer = if self.layered { draw.textures.iter().flatten().map(|b| b.layer).max().filter(|id| *id != 0).unwrap_or(1) } else { 0 };
+        let mut views = [self.blank.view; 3];
+        let mut twin_views = [self.blank.view; 3];
+        let mut extra_views = twin_views;
+        let mut samplers = [vk::Sampler::null(); 3];
+        for (unit, bound) in draw.textures.iter().enumerate() {
+            match bound {
+                Some(bound) => {
+                    let filtering = match bound.drawn {
+                        Some(drawn) => {
+                            if real {
+                                views[unit] = self.copy_texture(&drawn, bound, false)?;
+                            }
+                            if twin {
+                                if !self.extra_pass {
+                                    twin_views[unit] = self.copy_texture(&drawn, bound, true)?;
+                                }
+                                if self.split && (real || self.extra_pass) {
+                                    extra_views[unit] = self.copy_extra_texture(&drawn, bound)?;
+                                }
+                            }
+                            Filtering::of(bound)
+                        }
+                        None => {
+                            let (view, picture) = self.texture(bound)?;
+                            (views[unit], twin_views[unit], extra_views[unit]) = (view, view, view);
+                            match picture {
+                                Some(smallest) => Filtering::picture(bound, smallest),
+                                None => Filtering::of(bound),
+                            }
+                        }
+                    };
+                    let anisotropic = self.af > 1.0
+                        && !ortho
+                        && bound.drawn.is_none()
+                        && filtering.minify
+                        && (draw.depth.is_some() || draw.lighting.is_some());
+                    samplers[unit] = self.sampler(Filtering { anisotropic, ..filtering })?;
+                }
+                None => samplers[unit] = self.sampler(Filtering::OFF)?,
+            }
+        }
+        let read = Read { light: draw.lighting.map_or(0, Lighting::tables_read), procedural: draw.proctex, fog: draw.fog };
+        let tables = match draw.lighting.is_some() || draw.proctex || draw.fog {
+            true => self.tables(draw.tables, draw.proctex_tables, draw.fog_table, read)?,
+            false => 0,
+        };
+
+        let (width, height) = (draw.width as f32, draw.height as f32);
+        let (vertex_count, (vertex_offset, index_offset), mut shaded) = match draw.geometry {
+            Geometry::Placed { vertices, indices } => {
+                let offsets = self.place(vertices, indices, (width, height), depth_map)?;
+                (indices.len(), offsets, None)
+            }
+            Geometry::Shaded(shading) => {
+                let staged = self.stage_shading(memory, shading, depth_map)?;
+                (shading.primitives.count(), (0, 0), Some(staged))
+            }
+        };
+        let topology = match draw.geometry {
+            Geometry::Shaded(shading) => shading.primitives.topology(),
+            Geometry::Placed { .. } => vk::PrimitiveTopology::TRIANGLE_LIST,
+        };
+
+
+        let mut block = std::mem::take(&mut self.uniforms);
+        let words = &mut block.words;
+        words.clear();
+        for base in STAGE_REGISTERS {
+            words.extend([r[base], r[base + 1], r[base + 2], r[base + 3], r[base + 4], 0, 0, 0]);
+        }
+        words.extend([r[REG_UPDATE_BUFFER], r[REG_BUFFER_COLOR], r[REG_ALPHA_TEST], texture_config]);
+        for base in TEXTURE_UNIT_BASES {
+            words.extend([r[base + 2], r[base], 0, 0]);
+        }
+        words.extend([depth_flags, draw.lighting.is_some() as u32, depth_map.scale.to_bits(), depth_map.offset.to_bits()]);
+        match draw.lighting {
+            Some(lighting) => lighting.pack(words),
+            None => words.resize(UNIFORM_WORDS - PROCTEX_WORDS - FOG_WORDS, 0),
+        }
+        let procedural = [
+            proctex::REG_CONFIG,
+            proctex::REG_CONFIG + 1,
+            proctex::REG_CONFIG + 2,
+            proctex::REG_CONFIG + 3,
+            proctex::REG_CONFIG + 4,
+            proctex::REG_CONFIG + 5,
+        ];
+        words.extend(procedural.map(|register| r[register]));
+        words.extend([0, 0]);
+        words.extend([r[fog::REG_COLOR], layer as u32, 0, 0]);
+        let uniform_offset = self.stage_block(&mut block, UNIFORM_SIZE, self.uniform_alignment);
+        self.uniforms = block;
+        let uniform_offset = uniform_offset?;
+
         if let (VertexStage::Interpreted, Geometry::Shaded(shading), Some(staged)) = (selected, &draw.geometry, &mut shaded) {
             staged.ranges[0].0 = self.stage_program(shading.unit)?;
         }
@@ -4406,10 +4565,13 @@ impl Hardware {
         if real {
             self.record(&recorded);
         }
-        if twin {
+        if twin && !self.extra_pass {
             self.twin_draws.push(Recorded { views: twin_views, ..recorded });
         }
-        Ok(())
+        if twin && self.split && (real || self.extra_pass) {
+            self.extra_draws.push(Recorded { views: extra_views, ..recorded });
+        }
+        Ok(true)
     }
 
     /// records a draw inside the rendering into its buffers or their twins
@@ -4563,12 +4725,12 @@ impl Hardware {
 
     fn begin_rendering(&mut self, color: usize, depth: Option<usize>) {
         let views = (self.surfaces[color].image.view, depth.map(|d| self.surfaces[d].image.view));
-        self.begin_rendering_into(color, views.0, views.1);
+        self.begin_rendering_into(color, views.0, views.1, 0);
         self.rendering = Some((color, depth));
     }
 
     /// begins rendering into views the size of a color surface, its own image and its depth surface's or their twins
-    fn begin_rendering_into(&mut self, color: usize, color_view: vk::ImageView, depth_view: Option<vk::ImageView>) {
+    fn begin_rendering_into(&mut self, color: usize, color_view: vk::ImageView, depth_view: Option<vk::ImageView>, sample: usize) {
         self.renderings += 1;
         let surface = &self.surfaces[color];
         let area = vk::Rect2D {
@@ -4582,10 +4744,9 @@ impl Hardware {
                 .load_op(vk::AttachmentLoadOp::LOAD)
                 .store_op(vk::AttachmentStoreOp::STORE)
         };
-        let twin = color_view != surface.image.view;
         let mut colors = [attachment(color_view); 2];
         let n = if self.layered {
-            colors[1] = attachment(surface.layers[twin as usize].as_ref().unwrap().view);
+            colors[1] = attachment(surface.layers[sample].as_ref().unwrap().view);
             2
         } else {
             1
@@ -4750,21 +4911,25 @@ impl Hardware {
                     false
                 }
             };
+        let extra = twinned && self.extra_view(source).is_some();
         let views = (self.surfaces[source].image.view, self.surfaces[target].image.view);
         let size = (t.copy.0 * self.scale, t.copy.1 * self.scale);
         self.dispatch_transfer(views, constants, size)?;
         if twinned {
             self.dispatch_transfer((self.surface_view(source, true), self.surface_view(target, true)), constants, size)?;
+            if extra {
+                self.dispatch_transfer((self.extra_view(source).unwrap(), self.extra_view(target).unwrap()), constants, size)?;
+            }
             self.surfaces[target].twin_changed();
         }
         if self.layered {
             let mut tag = constants;
             tag[7] = 0;
             tag[8] = 0;
-            for between in 0..=usize::from(twinned) {
+            for between in 0..=usize::from(twinned) + usize::from(extra) {
                 let src = if self.surfaces[source].twinned { between } else { 0 };
-                self.ensure_layer(source, src != 0)?;
-                self.ensure_layer(target, between != 0)?;
+                self.ensure_layer(source, src)?;
+                self.ensure_layer(target, between)?;
                 let a = self.surfaces[source].layers[src].as_ref().unwrap().view;
                 let b = self.surfaces[target].layers[between].as_ref().unwrap().view;
                 self.dispatch_transfer((a, b), tag, size)?;
@@ -4781,6 +4946,7 @@ impl Hardware {
         }
         if self.direct && self.display.composed && !self.display.playing {
             self.surfaces[target].pending_screen = Some((self.batch, twinned));
+            self.surfaces[target].extra_batch = extra.then_some((self.batch, self.third));
         } else {
             self.capture_screen(target)?;
             if twinned && self.direct {
@@ -4897,6 +5063,11 @@ impl Hardware {
         let mut copies = vec![(image(&self.surfaces[source], false), image(&self.surfaces[target], false))];
         if twinned {
             copies.push((image(&self.surfaces[source], true), image(&self.surfaces[target], true)));
+            if self.split {
+                let a = &self.surfaces[source];
+                let src = a.extra.as_ref().filter(|_| a.extra_epoch == self.epoch).map_or(image(a, true), |i| i.image);
+                copies.push((src, self.surfaces[target].extra.as_ref().unwrap().image));
+            }
         }
         for (from, to) in copies {
             // safe bc we're recording, outside rendering, between two color images in the general layout,
@@ -5026,6 +5197,23 @@ impl Hardware {
         let mut now = vec![0u8; len as usize];
         memory.read(at, &mut now);
         surface.shadows(range, &now)
+    }
+
+    fn copy_extra_texture(&mut self, texture: &DrawnTexture, bound: &BoundTexture) -> Result<vk::ImageView, String> {
+        let Some((source, _)) = self.texture_source(texture).filter(|&(i, _)| self.extra_view(i).is_some()) else {
+            return self.copy_texture(texture, bound, true);
+        };
+        self.end_rendering();
+        // The copy code also handles depth, row offsets and partial texture
+        // reads. Keep its cache independent, even on the same generation.
+        let s = &mut self.surfaces[source];
+        std::mem::swap(&mut s.extra, &mut s.twin);
+        std::mem::swap(&mut self.extra_copies, &mut self.twin_copies);
+        let result = self.copy_texture(texture, bound, true);
+        std::mem::swap(&mut self.extra_copies, &mut self.twin_copies);
+        let s = &mut self.surfaces[source];
+        std::mem::swap(&mut s.extra, &mut s.twin);
+        result
     }
 
     /// the image of a texture copied from the surface it's part of, copied again whenever the surface changed
@@ -5822,13 +6010,13 @@ impl Hardware {
                 self.destroy_image(&texture.image);
             }
         }
-        for twin in [false, true] {
-            let stale: Vec<DrawnTexture> = self.copies(twin).iter().filter(|(_, c)| batch - c.used > 600).map(|(&k, _)| k).collect();
-            for key in stale {
-                if let Some(copy) = self.copies(twin).remove(&key) {
-                    self.destroy_image(&copy.image);
-                }
-            }
+        let mut retired = Vec::new();
+        for copies in [&mut self.copies, &mut self.twin_copies, &mut self.extra_copies] {
+            let stale: Vec<DrawnTexture> = copies.iter().filter(|(_, c)| batch - c.used > 600).map(|(&k, _)| k).collect();
+            retired.extend(stale.into_iter().filter_map(|key| copies.remove(&key)));
+        }
+        for copy in retired {
+            self.destroy_image(&copy.image);
         }
         self.replacing = (std::time::Duration::ZERO, 0);
         self.let_go_of_pictures();
@@ -6225,7 +6413,7 @@ impl Drop for Hardware {
             for texture in self.textures.values() {
                 self.destroy_image(&texture.image);
             }
-            for copy in self.copies.values().chain(self.twin_copies.values()) {
+            for copy in self.copies.values().chain(self.twin_copies.values()).chain(self.extra_copies.values()) {
                 self.destroy_image(&copy.image);
             }
             for replaced in self.replaced.values() {
@@ -6241,7 +6429,7 @@ impl Drop for Hardware {
                     self.destroy_image(layer);
                 }
                 let uprights = [&surface.upright, &surface.twin_upright].into_iter().flatten().map(|upright| &upright.image);
-                for image in [&surface.native, &surface.twin].into_iter().flatten().chain(uprights) {
+                for image in [&surface.native, &surface.twin, &surface.extra].into_iter().flatten().chain(uprights) {
                     self.destroy_image(image);
                 }
             }
@@ -6352,6 +6540,13 @@ fn repeated_pixel(bytes: &[u8], bpp: usize) -> bool {
 fn stage_depth(out: &mut [u8], values: &[u32], stencil: &[u8], width: usize, scale: usize, floats: bool) {
     let row = width * scale;
     let (depth, mask) = out.split_at_mut(values.len() * scale * scale * 4);
+    if scale == 1 {
+        for (word, &z) in depth.as_chunks_mut::<4>().0.iter_mut().zip(values) {
+            *word = if floats { float_depth(z).to_le_bytes() } else { z.to_le_bytes() };
+        }
+        mask.copy_from_slice(stencil);
+        return;
+    }
     let mut expanded = vec![0u8; row * 5];
     let (words, bytes) = expanded.split_at_mut(row * 4);
     for (y, (src, flags)) in values.chunks_exact(width).zip(stencil.chunks_exact(width)).enumerate() {
@@ -6472,6 +6667,17 @@ pub(crate) fn render_device(
     let queues = [vk::DeviceQueueCreateInfo::default().queue_family_index(family).queue_priorities(&priorities)];
     let mut extensions = vec![ash::khr::push_descriptor::NAME.as_ptr()];
     extensions.extend_from_slice(extra);
+    // The bundled Linux presenter can phase submissions against actual
+    // scanout timestamps. A headless device needs no swapchain extensions.
+    #[cfg(target_os = "linux")]
+    if !extra.is_empty() {
+        let timing = ash::google::display_timing::NAME;
+        // SAFETY: the physical device was selected from this instance.
+        let advertised = unsafe { instance.enumerate_device_extension_properties(physical) }.unwrap_or_default();
+        if advertised.iter().any(|ext| ext.extension_name_as_c_str() == Ok(timing)) {
+            extensions.push(timing.as_ptr());
+        }
+    }
     extensions.extend(crate::instance::portability_subset(instance, physical).map(std::ffi::CStr::as_ptr));
     // safe bc the physical device came from this instance
     let supported = unsafe { instance.get_physical_device_features(physical) };
@@ -6700,7 +6906,10 @@ mod tests {
                 pending_screen: None,
                 generation: 0,
                 twin: None,
-                layers: [None, None],
+                extra: None,
+                extra_epoch: 0,
+                extra_batch: None,
+                layers: [None, None, None],
                 twinned: false,
                 twin_generation: 0,
                 twin_upright: None,

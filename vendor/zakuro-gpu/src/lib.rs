@@ -481,7 +481,9 @@ impl Gpu {
             match hardware.display_transfer(memory, &transfer) {
                 Ok(true) => {
                     if let (Some(i), Some(batch)) = (&mut self.interpolation, hardware.last_submission()) {
-                        i.transferred(batch);
+                        if i.transferred(batch, input_paddr) {
+                            hardware.offered_transfer(batch);
+                        }
                     }
                     self.transfers += 1;
                     return;
@@ -846,6 +848,33 @@ impl Gpu {
         let _ = twins;
     }
 
+    pub fn phase_sampling(&self) -> bool {
+        #[cfg(feature = "vulkan")]
+        if let Some(hardware) = &self.resources.hardware {
+            return hardware.next_phase.is_some();
+        }
+        false
+    }
+
+    /// Arm only at a frame boundary. A draw list can span guest ticks.
+    #[cfg(feature = "vulkan")]
+    pub fn display_phase(&mut self, phase: Option<f32>, request: Option<bool>) {
+        if let Some(hardware) = &mut self.resources.hardware {
+            hardware.next_phase = phase;
+            if let Some(extra) = request {
+                hardware.request_extra = extra;
+            }
+        }
+    }
+
+    /// Consume the second sample once and only for the same transfer.
+    #[cfg(feature = "vulkan")]
+    pub fn next_sample(&mut self) -> bool {
+        let Some(hardware) = &mut self.resources.hardware else { return false };
+        hardware.show_extra = hardware.extra_ready.take();
+        hardware.show_extra.is_some()
+    }
+
     /// A title may supply better predictions than the previous session.
     pub fn prewarming_pack(&self) -> Option<&std::sync::Arc<pack::Pack>> {
         self.resources.textures.pack.as_ref().filter(|p| p.prewarming())
@@ -855,6 +884,7 @@ impl Gpu {
     pub fn stage_replacements(&mut self) {
         #[cfg(feature = "vulkan")]
         if let (Some(hardware), Some(pack)) = (&mut self.resources.hardware, &self.resources.textures.pack) {
+            pack.advance_preview();
             hardware.stage_replacements(pack);
         }
     }
@@ -1288,20 +1318,40 @@ impl Gpu {
             handed,
         );
         if let Some(mut between) = between {
-            self.swap_uniforms(&mut between);
+            #[cfg(feature = "vulkan")]
+            let phase = self.resources.hardware.as_ref().filter(|h| h.split).map(|h| h.phase);
+            #[cfg(not(feature = "vulkan"))]
+            let phase = None;
+            let mut later = phase.and_then(|f| {
+                Some(self.interpolation.as_mut()?.split(&mut between, &self.vertex_shader.float_uniforms, f))
+            });
             self.resources.set_pass(raster::Pass::Twin);
-            raster::draw(
-                &self.internal,
-                &self.vertex_shader,
-                &self.geometry_shader,
-                &self.fixed_attributes,
-                memory,
-                &mut self.resources,
-                indexed,
-                None,
-            );
-            self.swap_uniforms(&mut between);
+            for (_index, uniforms) in std::iter::once(&mut between).chain(later.iter_mut()).enumerate() {
+                #[cfg(feature = "vulkan")]
+                if let Some(hardware) = self.resources.hardware.as_mut() {
+                    hardware.sample_pass(_index == 1, true);
+                }
+                self.swap_uniforms(uniforms);
+                raster::draw(
+                    &self.internal,
+                    &self.vertex_shader,
+                    &self.geometry_shader,
+                    &self.fixed_attributes,
+                    memory,
+                    &mut self.resources,
+                    indexed,
+                    None,
+                );
+                self.swap_uniforms(uniforms);
+            }
+            #[cfg(feature = "vulkan")]
+            if let Some(hardware) = self.resources.hardware.as_mut() {
+                hardware.sample_pass(false, true);
+            }
             if let Some(interpolation) = &mut self.interpolation {
+                if let Some(later) = later {
+                    interpolation.give_back(later);
+                }
                 interpolation.give_back(between);
             }
         }
@@ -1333,6 +1383,16 @@ impl Gpu {
         if let Some((factor, transform)) = self.immediate_transform {
             transform(factor, &self.internal, &self.vertex_shader, &mut vertices);
         }
+        #[cfg(feature = "vulkan")]
+        let fades = self.resources.hardware.as_ref().filter(|h| h.next_phase.is_some()).and_then(|h| {
+            let scale = self.immediate_transform.map_or(1., |(inverse, _)| inverse.min(1.));
+            self.interpolation.as_mut()?.fade(&self.internal, &self.vertex_shader, &vertices, h.split.then_some(h.phase), scale)
+        });
+        #[cfg(not(feature = "vulkan"))]
+        let fades: Option<[[f32; 3]; 2]> = None;
+        if fades.is_some() {
+            self.resources.set_pass(raster::Pass::Twinned);
+        }
         raster::draw_immediate(
             &self.internal,
             &self.vertex_shader,
@@ -1341,6 +1401,27 @@ impl Gpu {
             &mut self.resources,
             &vertices,
         );
+        if let Some(samples) = fades {
+            self.resources.set_pass(raster::Pass::Twin);
+            for (_index, [x, y, alpha]) in samples.into_iter().enumerate() {
+                let [left, top, ..] = vertices[0][0];
+                for v in &mut vertices {
+                    v[0][0] += x - left;
+                    v[0][1] += y - top;
+                    v[1][3] = alpha;
+                }
+                #[cfg(feature = "vulkan")]
+                if let Some(hardware) = &mut self.resources.hardware {
+                    hardware.sample_pass(_index == 1, false);
+                }
+                raster::draw_immediate(&self.internal, &self.vertex_shader, &self.geometry_shader, memory, &mut self.resources, &vertices);
+            }
+            #[cfg(feature = "vulkan")]
+            if let Some(hardware) = &mut self.resources.hardware {
+                hardware.sample_pass(false, false);
+            }
+            self.resources.set_pass(raster::Pass::Real);
+        }
     }
 
     fn write_internal<M: GpuMemory>(

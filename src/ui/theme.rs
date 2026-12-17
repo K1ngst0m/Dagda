@@ -613,7 +613,18 @@ fn shade_grid(canvas: &mut Pixmap, [x, y, w, h]: [i32; 4], rgb: u32, a: u8) -> b
         (x + w) as f32 * sx,
         (y + h) as f32 * sy,
     ];
-    if edges.iter().any(|v| v.fract() != 0.) {
+    let fractional = edges.iter().any(|v| v.fract() != 0.);
+    if fractional
+        && !(w == 1
+            && h >= 4
+            && sx >= 1.
+            && sy >= 1.
+            && x >= 0
+            && y >= 0
+            && x < W as i32
+            && y + h <= H as i32
+            && canvas.width().max(canvas.height()) < 8192)
+    {
         return false;
     }
     let stride = canvas.width() as usize;
@@ -628,6 +639,27 @@ fn shade_grid(canvas: &mut Pixmap, [x, y, w, h]: [i32; 4], rgb: u32, a: u8) -> b
     let src = [premul(red), premul(green), premul(blue), u16::from(a)];
     let factor = 255 - u16::from(a);
     let pixels = canvas.data_mut().as_chunks_mut::<4>().0;
+    if fractional {
+        // A lit bar consists of many adjacent one-unit columns. Match
+        // tiny-skia's transformed rectangle on its 4x4 coverage grid
+        // without constructing a separate path and pipeline per column.
+        let [l, t, r, b] = edges.map(|v| ((v * 256.) as usize + 32) >> 6);
+        for x in l / 4..r.div_ceil(4) {
+            let columns = r.min(4 * x + 4) - l.max(4 * x);
+            for y in t / 4..b.div_ceil(4) {
+                let end = b.min(4 * y + 4);
+                let rows = end - t.max(4 * y);
+                // A complete horizontal run contributes 63 instead of
+                // 64 on its final subscanline, summing to 255.
+                let coverage =
+                    (columns * rows * 16 - usize::from(columns == 4 && end % 4 == 0)) as u16;
+                let color = src.map(|c| (c * coverage + 255) >> 8);
+                let at = y * stride + x;
+                shade_tail(&mut pixels[at..=at], color, 255 - color[3]);
+            }
+        }
+        return true;
+    }
     #[cfg(target_arch = "x86_64")]
     if end_x - l >= 8 && std::is_x86_feature_detected!("avx2") {
         // SAFETY: AVX2 is available and the clipped rows are within the canvas.
@@ -710,5 +742,51 @@ fn translucent_fills_match_the_painter() {
             &reference.data()[..15 * W as usize * 4],
             "alpha={a}"
         );
+    }
+}
+
+#[test]
+fn fractional_gradient_matches_each_painted_column() {
+    for (w, h) in [
+        (3456, 1944),
+        (1728, 972),
+        (1601, 901),
+        (2048, 1152),
+        (2560, 1457),
+    ] {
+        let mut dst = Pixmap::new(w, h).unwrap();
+        dst.fill(tiny_skia::Color::from_rgba8(23, 61, 102, 154));
+        let mut reference = dst.clone();
+        let tf = Transform::from_scale(w as f32 / W as f32, h as f32 / H as f32);
+        for y in 0..9 {
+            for i in 0..254 {
+                let a = (1 + (i + 79 * y) % 254) as u8;
+                let x = 10 + i;
+                assert!(shade_grid(&mut dst, [x, y, 1, 17 + y], 0x00acec, a));
+                let mut paint = Paint::default();
+                paint.set_color_rgba8(0, 172, 236, a);
+                reference.fill_rect(
+                    Rect::from_xywh(x as f32, y as f32, 1., (17 + y) as f32).unwrap(),
+                    &paint,
+                    tf,
+                    None,
+                );
+            }
+            if let Some(at) = dst
+                .data()
+                .iter()
+                .zip(reference.data())
+                .position(|(a, b)| a != b)
+            {
+                panic!(
+                    "{w}x{h} row {y}, pixel {} {} component {} got {} wanted {}",
+                    at / 4 % w as usize,
+                    at / 4 / w as usize,
+                    at % 4,
+                    dst.data()[at],
+                    reference.data()[at]
+                );
+            }
+        }
     }
 }

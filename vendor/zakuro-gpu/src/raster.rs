@@ -1495,6 +1495,11 @@ impl Resources {
     pub(crate) fn set_pass(&mut self, pass: Pass) {
         #[cfg(feature = "vulkan")]
         if let Some(hardware) = self.hardware.as_mut() {
+            if pass != Pass::Twin {
+                if let Some(scratch) = &mut self.scratch {
+                    scratch.decoded_at = None;
+                }
+            }
             hardware.pass = pass;
         }
         #[cfg(not(feature = "vulkan"))]
@@ -1531,6 +1536,9 @@ struct Scratch {
     /// the arrays a draw hands the GPU to decode
     #[cfg(feature = "vulkan")]
     raw: hardware::RawInputs,
+    /// Only the immediately following uniform-only samples of the same draw.
+    #[cfg(feature = "vulkan")]
+    decoded_at: Option<u64>,
 }
 
 impl Scratch {
@@ -2821,6 +2829,19 @@ pub fn draw<M: GpuMemory>(
 
     // an index buffer names most vertices several times, fetch and shade each of them once
     let mut scratch = resources.scratch.take().unwrap_or_default();
+    // During translation the CPU can place a mesh three times. Only
+    // the uniforms differ. Retain its decoded index order and attributes
+    // across those calls unless a write intervened (e.g. a readback).
+    #[cfg(feature = "vulkan")]
+    if scratch.decoded_at.is_some_and(|stamp| memory.writes() == Some(stamp))
+        && resources.hardware.as_ref().is_some_and(|gpu| gpu.pass == Pass::Twin)
+    {
+        let order = indexed.then_some(&scratch.order[..]);
+        let vertices = Vertices::Unshaded { vertex_shader, geometry_shader, inputs: &scratch.inputs, order };
+        rasterize(registers, memory, resources, vertices);
+        resources.scratch = Some(scratch);
+        return vertex_count;
+    }
     read_indices(registers, memory, &mut scratch, indexed);
     let plan = scratch.plans.update(registers, fixed_attributes);
     log::trace!(
@@ -2864,6 +2885,10 @@ pub fn draw<M: GpuMemory>(
         }
     }
     fetch(registers, memory, &mut scratch, indexed);
+    #[cfg(feature = "vulkan")]
+    if resources.hardware.as_ref().is_some_and(|gpu| gpu.split && gpu.pass != Pass::Real) {
+        scratch.decoded_at = memory.writes();
+    }
     let order = indexed.then_some(&scratch.order[..]);
     let vertices = Vertices::Unshaded { vertex_shader, geometry_shader, inputs: &scratch.inputs, order };
     rasterize(registers, memory, resources, vertices);
@@ -3192,7 +3217,8 @@ fn rasterize<M: GpuMemory>(registers: &[u32], memory: &mut M, resources: &mut Re
             let triangles = primitives.triangles() as u32;
             resources.triangles = assembled;
             match drawn {
-                Ok(()) => return Some(triangles),
+                Ok(true) => return Some(triangles),
+                Ok(false) => {}
                 Err(error) => log::error!("the GPU could not shade, {error}, shading on the CPU"),
             }
         }
@@ -3226,7 +3252,7 @@ fn rasterize<M: GpuMemory>(registers: &[u32], memory: &mut M, resources: &mut Re
         if let Some(blend_func) = fixed_blend.filter(|_| target.buffer_width.is_multiple_of(8) && target.buffer_height.is_multiple_of(8)) {
             let geometry = hardware::Geometry::Placed { vertices: placed, indices };
             match hardware.draw(memory, &state.hardware(registers, blend_func, geometry)) {
-                Ok(()) => return Some(triangle_count as u32),
+                Ok(_) => return Some(triangle_count as u32),
                 Err(error) => log::error!("the GPU could not draw, {error}, drawing in software"),
             }
         }
@@ -6885,6 +6911,70 @@ mod tests {
                 let composed = scene(-1.0, offset, scale, true).unwrap();
                 assert!(composed == eager, "standalone views at {scale}x with twin {offset:?}");
             }
+        }
+    }
+
+    #[cfg(feature = "vulkan")]
+    #[test]
+    fn pictures_in_between_follow_their_display_transfer() {
+        use crate::format::ColorFormat::Rgba8;
+        const OUTPUT: u32 = 0x10_0000;
+        let Ok(device) = hardware::own_device() else { return };
+        let mut gpu = hardware::Hardware::with_device(std::sync::Arc::new(device), true, None).unwrap();
+        gpu.compose_transfers();
+        gpu.next_phase = Some(0.5);
+        let mut resources = Resources { hardware: Some(gpu), ..Default::default() };
+        let mut memory = ConsoleMemory::default();
+        let mut r = target_registers();
+        r[REG_VIEWPORT_WIDTH] = float24(120.);
+        r[REG_VIEWPORT_HEIGHT] = float24(200.);
+        r[REG_DEPTH_BUFFER_ADDRESS] = 0x20_0000 >> 3;
+        r[REG_FRAMEBUFFER_DIMENSIONS] = 240 | (399 << 12) | 1 << 24;
+        let transfer = hardware::Transfer {
+            input: COLOR, output: OUTPUT, input_width: 240, output_width: 240, output_height: 400,
+            copy: (240, 400), scale: (1, 1), flip: false, input_linear: false, output_tiled: false,
+            input_format: Rgba8, output_format: Rgba8,
+        };
+        let params = crate::DisplayParams {
+            size: [400, 240], canvas: [0; 2], pixels: &[], damage: None, revision: 0, target: None,
+            offset: [0.; 2], column_gap: [0.; 2], gap: 0., opacity: 1., style: 0, mask: 0, gain: 1., sharpness: 0.,
+        };
+        // First an ordinary pair, then a three-sample refresh and a cut
+        // that reuses the address before the pending sample is consumed.
+        for step in 0..4 {
+            let gpu = resources.hardware.as_mut().unwrap();
+            gpu.request_extra = step == 1;
+            gpu.set_twins(true);
+            for (pass, extra, color) in [(Pass::Twinned, false, RED), (Pass::Twin, false, GREEN), (Pass::Twin, true, BLUE)] {
+                let gpu = resources.hardware.as_mut().unwrap();
+                gpu.pass = pass;
+                gpu.sample_pass(extra, false);
+                rasterize_shaded(&r, &mut memory, &mut resources, &cover(0., color));
+            }
+            let gpu = resources.hardware.as_mut().unwrap();
+            gpu.sample_pass(false, false);
+            gpu.pass = Pass::Real;
+            assert!(gpu.display_transfer(&mut memory, &transfer).unwrap());
+            let screen = gpu.screen(OUTPUT, (240, 400), 240, Rgba8, &[]).unwrap();
+            let check = |gpu: &mut hardware::Hardware, between, channel: usize| {
+                let data = gpu.display(screen, None, between, &params).unwrap().unwrap();
+                let pixel = &data[(120 * 400 + 200) * 4..][..4];
+                assert_eq!(pixel[channel], 255, "step {step}: {pixel:?}");
+                assert_eq!(pixel[(channel + 1) % 3], 0);
+            };
+            if step != 3 {
+                check(gpu, true, 1);
+                if step == 1 {
+                    gpu.show_extra = gpu.extra_ready.take();
+                    assert_eq!(gpu.show_extra, Some(screen.batch));
+                }
+                if step != 2 {
+                    check(gpu, step == 1, 2);
+                } else {
+                    continue;
+                }
+            }
+            check(gpu, false, 0);
         }
     }
 }

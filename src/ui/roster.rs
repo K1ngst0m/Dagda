@@ -76,65 +76,69 @@ impl Ui {
     }
 
     pub(super) fn party_preview(&mut self, game: &Game) {
+        for i in 0..12 {
+            self.preview_slot(&game.roster, i, Some(game));
+        }
+    }
+
+    pub(super) fn preview_slot(&mut self, roster: &[Option<Unit>], i: usize, game: Option<&Game>) {
         let x = PARTY_PREVIEW;
         let width = crate::controls::PARTY_RIGHT - x;
         let step = width / 4;
-        for i in 0..12 {
-            let row = i as i32 / 4;
-            let top = [74, 216, 322][row as usize];
-            if i == 0 || i == 4 {
-                self.metal_row(x, top - 36, width, 33);
-                self.label(
-                    x + 15,
-                    top - 11,
-                    24.,
-                    LIGHT,
-                    true,
-                    if i == 0 { i18n::PARTY } else { i18n::STOCK },
-                    width - 130,
-                );
-                if i == 4 {
-                    self.stock_counter(game, x + width - 100, top - 34);
-                }
-            }
-            let left = x + 2 + i as i32 % 4 * step;
-            let w = step - 3;
-            let Some(u) = game.roster.get(i).and_then(Option::as_ref) else {
-                self.shade(left, top, w, 102, 0x05090c, 202);
-                self.outline(left, top, w, 102, 1, 0x596977);
-                self.rect(left + w / 2 - 10, top + 50, 20, 2, 0x75919f);
-                continue;
-            };
-            self.party_frame(left, top, w, 102, false);
-            self.bust(u.portrait, u.ailments, left + 2, top + 2, 43);
-            let badge = if u.ailments != 0 {
-                self.condition_tile(u, left + w - 22, top + 4, 20);
-                24
-            } else {
-                0
-            };
+        let row = i / 4;
+        let top = [74, 216, 322][row];
+        if i == 0 || i == 4 {
+            self.metal_row(x, top - 36, width, 33);
             self.label(
-                left + 50,
-                top + 31,
-                25.,
+                x + 15,
+                top - 11,
+                24.,
                 LIGHT,
                 true,
-                &u.name,
-                w - 53 - badge,
+                if i == 0 { i18n::PARTY } else { i18n::STOCK },
+                width - 130,
             );
-            self.gauges(left + 10, top + 47, w - 21, u);
-            let deployed = i >= 4 && game.roster.iter().take(4).flatten().any(|a| a.id == u.id);
-            if u.lost() || deployed {
-                self.shade(left + 2, top + 2, w - 4, 98, 0x06101c, 183);
-                self.center(
-                    left,
-                    top + 52,
-                    w,
-                    27.,
-                    LIGHT,
-                    if u.lost() { i18n::LOST } else { i18n::PARTY },
-                );
-            }
+        }
+        if let Some(game) = game.filter(|_| i == 4) {
+            self.stock_counter(game, x + width - 100, top - 34);
+        }
+        let left = x + 2 + i as i32 % 4 * step;
+        let w = step - 3;
+        let Some(u) = roster.get(i).and_then(Option::as_ref) else {
+            self.shade(left, top, w, 102, 0x05090c, 202);
+            self.outline(left, top, w, 102, 1, 0x596977);
+            self.rect(left + w / 2 - 10, top + 50, 20, 2, 0x75919f);
+            return;
+        };
+        self.party_frame(left, top, w, 102, false);
+        self.bust(u.portrait, u.ailments, left + 2, top + 2, 43);
+        let badge = if u.ailments != 0 {
+            self.condition_tile(u, left + w - 22, top + 4, 20);
+            24
+        } else {
+            0
+        };
+        self.label(
+            left + 50,
+            top + 31,
+            25.,
+            LIGHT,
+            true,
+            &u.name,
+            w - 53 - badge,
+        );
+        self.gauges(left + 10, top + 47, w - 21, u);
+        let deployed = i >= 4 && roster.iter().take(4).flatten().any(|a| a.id == u.id);
+        if u.lost() || deployed {
+            self.shade(left + 2, top + 2, w - 4, 98, 0x06101c, 183);
+            self.center(
+                left,
+                top + 52,
+                w,
+                27.,
+                LIGHT,
+                if u.lost() { i18n::LOST } else { i18n::PARTY },
+            );
         }
     }
 

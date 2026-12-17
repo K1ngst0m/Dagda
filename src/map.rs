@@ -62,8 +62,66 @@ pub struct Atlas {
     height: u32,
     pixels: Vec<[u8; 4]>,
 }
+// The travel controller publishes the map before the first field HUD.
+// Speculate only on immutable artwork. Coordinates, discovery and the
+// choice of which atlas to show still come from the live field record.
+#[derive(Default)]
+pub struct PendingAtlas {
+    requested: Option<u32>,
+    worker: Option<std::thread::JoinHandle<Option<Atlas>>>,
+}
+
+impl PendingAtlas {
+    pub fn prepare(&mut self, system: &zakuro_core::System, current: Option<&Atlas>) {
+        if self.worker.as_ref().is_some_and(|job| !job.is_finished()) {
+            return;
+        }
+        let m = &system.memory;
+        let Some(base) = m
+            .plain_read32(0x587f28)
+            .filter(|a| (0x100000..0x40000000).contains(a))
+        else {
+            return;
+        };
+        let Some(id) = m.plain_read32(base + 40).filter(|i| (1..100).contains(i)) else {
+            return;
+        };
+        if self.requested == Some(id)
+            || current.is_some_and(|a| a.id == id)
+            || m.plain_read32(base + 12) != Some(id)
+        {
+            return;
+        }
+        self.requested = Some(id);
+        self.worker = system.title.as_ref().and_then(|title| {
+            let bytes = Atlas::source(title, id)?.into_owned();
+            std::thread::Builder::new()
+                .name("map atlas".into())
+                .spawn(move || Atlas::decode(&bytes, id))
+                .ok()
+        });
+    }
+
+    pub fn take(&mut self, id: u32) -> Option<Atlas> {
+        if self.requested != Some(id) || !self.worker.as_ref()?.is_finished() {
+            return None;
+        }
+        self.requested = None;
+        self.worker
+            .take()?
+            .join()
+            .ok()
+            .flatten()
+            .filter(|a| a.id == id)
+    }
+}
+
 impl Atlas {
     pub fn load(title: &Title, id: u32) -> Option<Self> {
+        Self::decode(&Self::source(title, id)?, id)
+    }
+
+    fn source(title: &Title, id: u32) -> Option<std::borrow::Cow<'_, [u8]>> {
         if !(1..100).contains(&id) {
             return None;
         }
@@ -72,12 +130,14 @@ impl Atlas {
             .layered
             .as_ref()
             .and_then(|l| l.modded_files(|p| p.eq_ignore_ascii_case(&path)).pop());
-        let bytes = if let Some((_, ref replacement)) = override_bytes {
-            replacement.as_slice()
-        } else {
-            let file = title.romfs.as_ref()?.lookup(&path).ok()?;
-            title.read_romfs(&file, 0, file.data_size as usize)?
-        };
+        if let Some((_, replacement)) = override_bytes {
+            return Some(replacement.into());
+        }
+        let file = title.romfs.as_ref()?.lookup(&path).ok()?;
+        Some(title.read_romfs(&file, 0, file.data_size as usize)?.into())
+    }
+
+    fn decode(bytes: &[u8], id: u32) -> Option<Self> {
         let data = decompress(bytes)?;
         if data.len() < 128 || &data[0..4] != b"STEX" || word(&data, 20) != 0x8034 {
             return None;

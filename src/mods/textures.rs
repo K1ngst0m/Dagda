@@ -248,6 +248,11 @@ pub fn anticipate(data: &Path, pack: &mut Pack, scale: u32) {
         0xDD32DECE5573268E,
         0x329AB6F3C8A05953,
         0xDBEFBDDA6038E981,
+        // Shared field prompts, dialogue backing and font page. These
+        // sheets are read at boot, well before their first visible use.
+        0xB8BD44587BF0924F,
+        0xFA087B54112D604D,
+        0x71B5988C6C5BB384,
         0xCC218EAA2D21D4D1,
         0x9792C340645884B9,
         0x5DA27C3D428252F7,

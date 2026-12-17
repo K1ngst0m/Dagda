@@ -34,7 +34,11 @@ impl Hardware {
         // A smaller buffer or an oversized transfer keeps the CPU path.
         if self.samples.is_none() {
             let n = u64::from(self.scale);
-            let size = 512 * 256 * 5 * (n * n + 1);
+            // A square off-screen depth target otherwise has to be
+            // expanded on the CPU on first use. Stay within the same
+            // descriptor limit as depth_pass on high scaling factors.
+            let rows = if 512 * 512 * 5 * n * n <= 128 << 20 { 512 } else { 256 };
+            let size = 512 * rows * 5 * (n * n + 1);
             if let Err(error) = self.samples(size) {
                 log::warn!("could not reserve depth scaling storage: {error}");
             }

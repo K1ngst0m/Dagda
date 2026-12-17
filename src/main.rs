@@ -463,6 +463,7 @@ fn play(
     };
     let mut observer = game::Game::default();
     let mut film = film::Film::default();
+    let mut movie_pair = film::MoviePair::default();
     let mut uploaded_movie = None;
     let mut nav = controls::Navigation::default();
     let mut ui = if !options.console && (!options.headless || !options.dump.is_empty()) {
@@ -683,6 +684,16 @@ fn play(
             layered = needed;
         }
         let started = std::time::Instant::now();
+        if let Some(host) = &mut desktop {
+            host.request_sample(&mut system.gpu);
+            let files = matches!(
+                observer.view.page,
+                game::Page::Title | game::Page::Load | game::Page::Save
+            );
+            if files || matches!(observer.view.page, game::Page::Camp | game::Page::List) {
+                host.expect_navigation(&input, files);
+            }
+        }
         system.set_input(input);
         let faults = system.memory.fault_summary().len();
         let outcome = system.run_frame();
@@ -795,6 +806,9 @@ fn play(
         {
             system.track_top();
         }
+        if !movie || !draw || !desktop.as_ref().is_some_and(|h| h.sampling()) {
+            movie_pair.clear();
+        }
         if !options.console && draw {
             let ui = ui.as_mut().unwrap();
             let pointer = desktop.as_ref().and_then(|d| d.pointer);
@@ -809,6 +823,7 @@ fn play(
                     && observer.view.page == game::Page::Hidden
                     && keyboard.is_none()
                 {
+                    ui.fit = ui::layout::Fit::for_view(observer.view, host.menu.prefs.ui_scale);
                     ui.prepare_title(host.canvas.output_size()?, options.aspect);
                 }
                 // A movie with no overlay need not recreate a 4K canvas
@@ -823,6 +838,9 @@ fn play(
                     ui.resize(host.canvas.output_size()?, options.aspect);
                 }
                 ui.input_source(&host.menu);
+                if !ui.active && observer.view.page == game::Page::Hidden && host.ready_for_art() {
+                    ui.prepare_static_art();
+                }
             }
             composed = bench.then(std::time::Instant::now);
             ui.prepare(&observer, system.title.as_ref().unwrap());
@@ -908,6 +926,36 @@ fn play(
                         size.1,
                     )?;
                 }
+                if let Some(host) = &mut desktop {
+                    if host.sample_due() && system.gpu.next_sample() {
+                        let creator = creator.as_ref().unwrap();
+                        let target = host.target(creator, &mut texture, size)?;
+                        if let Some(pixels) = display::render(
+                            &mut system,
+                            ui,
+                            size,
+                            options.aspect,
+                            filter,
+                            layers,
+                            gain,
+                            sharpness,
+                            target,
+                        )? {
+                            host.additional_sample();
+                            host.present(
+                                creator,
+                                &mut texture,
+                                &mut overlay,
+                                ui,
+                                true,
+                                pixels,
+                                size.0,
+                                size.1,
+                                options.aspect,
+                            )?;
+                        }
+                    }
+                }
             } else if !dump && source.is_some() && source == previous && texture.has_movie_surface()
             {
                 uploaded_movie = previous;
@@ -923,12 +971,19 @@ fn play(
                     options.aspect,
                 )?;
             } else {
+                // The disabled LCD is transparent black at every scale.
+                // Never grow and stream an entire image for that constant.
+                let blank = !dump
+                    && !movie
+                    && (system.lcd_force_black || system.gpu.framebuffers[0].address_left() == 0);
                 let direct = match source {
                     Some(((screen, between), _, _)) => system.gpu.movie_view(screen, between),
                     None => None,
                 };
                 let fallback;
-                let (pixels, w, h) = if let Some((pixels, scale)) = direct {
+                let (pixels, w, h) = if blank {
+                    (&[0u8; 4][..], 1, 1)
+                } else if let Some((pixels, scale)) = direct {
                     uploaded_movie = source;
                     (
                         pixels,
@@ -951,6 +1006,24 @@ fn play(
                     (pixels, w, h)
                 };
                 if let Some(host) = &mut desktop {
+                    if smooth && movie && source.is_some() && host.sampling() {
+                        if let Some(mid) = movie_pair.push(pixels, (w, h), host.sample_due()) {
+                            host.present(
+                                creator.as_ref().unwrap(),
+                                &mut texture,
+                                &mut overlay,
+                                ui,
+                                false,
+                                mid,
+                                w,
+                                h,
+                                options.aspect,
+                            )?;
+                            host.additional_sample();
+                        }
+                    } else {
+                        movie_pair.clear();
+                    }
                     host.present(
                         creator.as_ref().unwrap(),
                         &mut texture,
@@ -984,11 +1057,28 @@ fn play(
             party_preview.update(&system);
         }
         system.gpu.stage_replacements();
+        if desktop.is_some() && observer.view.page == game::Page::Hidden {
+            observer
+                .pending_atlas
+                .prepare(&system, observer.atlas.as_ref());
+        }
+        if observer.view.page == game::Page::Field
+            && desktop
+                .as_ref()
+                .is_some_and(|host| host.spare_time() > std::time::Duration::from_millis(5))
+        {
+            if let Some(ui) = &mut ui {
+                ui.prepare_party_tile(&system);
+            }
+        }
         // The field stays visible while Camp is opening. Use the same
         // preparation time as a load from the actual menu request onward.
         let transition = observer.view.page == game::Page::Hidden
+            || observer.file_busy
             || (observer.view.page == game::Page::Field
-                && input.buttons.contains(zakuro_core::services::hid::PadState::Y)
+                && input
+                    .buttons
+                    .contains(zakuro_core::services::hid::PadState::Y)
                 && observer.map.as_ref().is_some_and(|m| {
                     !m.open && matches!(m.keys, map::FieldKeys::Walking | map::FieldKeys::World)
                 }));
