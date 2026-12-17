@@ -1053,9 +1053,7 @@ fn play(
                 save_ppm(&capture.join(format!("{name}-{frame}.ppm")), &pixels, w, h)?;
             }
         }
-        if matches!(observer.view.page, game::Page::Field | game::Page::Camp) {
-            party_preview.update(&system);
-        }
+        party_preview.update(&system, &observer);
         system.gpu.stage_replacements();
         if desktop.is_some() && observer.view.page == game::Page::Hidden {
             observer

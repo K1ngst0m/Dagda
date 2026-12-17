@@ -319,35 +319,70 @@ pub fn anticipate(data: &Path, pack: &mut Pack, scale: u32) {
 pub(crate) struct PartyPreview {
     pack: Weak<Pack>,
     hashes: BTreeMap<u16, Option<u64>>,
-    requested: [Option<u16>; 4],
+    requested: Option<(bool, [Option<u16>; 4])>,
 }
 
 impl PartyPreview {
-    pub fn update(&mut self, system: &zakuro_core::System) {
-        let Some(pack) = system.gpu.prewarming_pack() else {
-            return;
-        };
-        let Some(title) = system.title.as_ref() else {
-            return;
-        };
-        let mem = &system.memory;
-        let Some(root) = mem
-            .plain_read32(0x57f69c)
-            .filter(|&v| (0x100000..0x40000000).contains(&v))
-        else {
-            return;
-        };
-        let Some(slots) = crate::game::words::<4>(mem, root + 0x1d14 + 24) else {
-            return;
-        };
-        if !(1..=24).contains(&slots[3]) {
-            return;
+    fn summon_preview(
+        roster: &[Option<crate::battle::Unit>],
+        row: usize,
+        source: Option<u8>,
+    ) -> [Option<u16>; 4] {
+        let mut next = [None; 4];
+        // Once a reserve is selected, the cursor moves to the deployed
+        // party. Prepare the destination first, then the other targets.
+        if let Some(source) = source {
+            let first = if (1..4).contains(&row) { row } else { 1 };
+            let slots = (first..4).chain(1..first).chain([usize::from(source)]);
+            for (out, slot) in next.iter_mut().zip(slots) {
+                *out = roster
+                    .get(slot)
+                    .and_then(Option::as_ref)
+                    .map(|unit| unit.portrait)
+                    .filter(|&id| id != u16::MAX);
+            }
+            return next;
         }
-        if !std::ptr::eq(self.pack.as_ptr(), Arc::as_ptr(pack)) {
-            *self = Self {
-                pack: Arc::downgrade(pack),
-                ..Self::default()
-            };
+        // The stock includes deployed units. Skip those when predicting
+        // the first eligible reserve before the guest positions its cursor.
+        let mut index = 0;
+        let start = if (4..roster.len()).contains(&row) {
+            row
+        } else {
+            4
+        };
+        for unit in roster
+            .iter()
+            .skip(start)
+            .chain(roster.iter().take(start).skip(4))
+            .flatten()
+        {
+            if unit.portrait == u16::MAX
+                || unit.lost()
+                || unit.hp == 0
+                || roster.iter().take(4).flatten().any(|u| u.id == unit.id)
+                || next.contains(&Some(unit.portrait))
+            {
+                continue;
+            }
+            next[index] = Some(unit.portrait);
+            index += 1;
+            // Leave headroom for the UI and the next file read.
+            if index == 2 {
+                break;
+            }
+        }
+        next
+    }
+
+    fn deployed(system: &zakuro_core::System) -> Option<[Option<u16>; 4]> {
+        let mem = &system.memory;
+        let root = mem
+            .plain_read32(0x57f69c)
+            .filter(|&v| (0x100000..0x40000000).contains(&v))?;
+        let slots = crate::game::words::<4>(mem, root + 0x1d14 + 24)?;
+        if !(1..=24).contains(&slots[3]) {
+            return None;
         }
         let mut party = [Some(0), None, None, None];
         for (out, &slot) in party[1..].iter_mut().zip(&slots[..3]) {
@@ -363,7 +398,47 @@ impl PartyPreview {
             };
             *out = crate::battle::demon_model(mem, id).and_then(|model| model.checked_add(1));
         }
-        if self.requested == party {
+        Some(party)
+    }
+
+    pub fn update(&mut self, system: &zakuro_core::System, game: &crate::game::Game) {
+        use crate::game::Page;
+        let reserve = match game.view.page {
+            Page::Units if game.view.mode == 4 => Some(game.view.row),
+            Page::Camp => game
+                .camp
+                .as_ref()
+                .filter(|c| {
+                    c.group == 4
+                        && c.entries
+                            .get(usize::from(c.row))
+                            .is_some_and(|e| e.id == 15)
+                })
+                .map(|_| 4),
+            Page::Field => None,
+            _ => return,
+        };
+        let Some(pack) = system.gpu.prewarming_pack() else {
+            return;
+        };
+        let Some(title) = system.title.as_ref() else {
+            return;
+        };
+        if !std::ptr::eq(self.pack.as_ptr(), Arc::as_ptr(pack)) {
+            *self = Self {
+                pack: Arc::downgrade(pack),
+                ..Self::default()
+            };
+        }
+        let summon = reserve.is_some();
+        let party = if let Some(row) = reserve {
+            Self::summon_preview(&game.roster, usize::from(row), game.view.stock_source)
+        } else if let Some(deployed) = Self::deployed(system) {
+            deployed
+        } else {
+            return;
+        };
+        if self.requested == Some((summon, party)) {
             return;
         }
         // Spread RomFS reads over successive refreshes. PNG decode and
@@ -384,7 +459,12 @@ impl PartyPreview {
             ids.extend(self.hashes[&member]);
         }
         if complete {
-            self.requested = party;
+            self.requested = Some((summon, party));
+        }
+        if summon {
+            ids.extend([0x0432363775C9B309, 0x0E1DCFCB983DB893]);
+            pack.prioritize(&ids);
+            return;
         }
         // Camp draws these sheets and the party together. Include both
         // font pages and the shared art so they don't evict one another.
@@ -400,6 +480,52 @@ impl PartyPreview {
         ]);
         pack.prioritize(&ids);
     }
+}
+
+#[test]
+fn summon_preview_follows_stock_after_the_deployed_units() {
+    let demon = |id, hp, ailments| {
+        Some(crate::battle::Unit {
+            id,
+            portrait: id + 7,
+            hp,
+            ailments,
+            ..Default::default()
+        })
+    };
+    let roster = [
+        demon(0, 10, 0),
+        None,
+        demon(1, 5, 0),
+        None,
+        demon(1, 5, 0),
+        demon(2, 0, 0),
+        demon(3, 5, 1 << 10),
+        None,
+        demon(4, 5, 0),
+        demon(5, 5, 0),
+        demon(6, 5, 0),
+    ];
+    assert_eq!(
+        PartyPreview::summon_preview(&roster, 0, None),
+        [Some(11), Some(12), None, None]
+    );
+    assert_eq!(
+        PartyPreview::summon_preview(&roster, 10, None),
+        [Some(13), Some(11), None, None]
+    );
+    assert_eq!(
+        PartyPreview::summon_preview(&roster[..4], 0, None),
+        [None; 4]
+    );
+    assert_eq!(
+        PartyPreview::summon_preview(&roster, 2, Some(8)),
+        [Some(8), None, None, Some(11)]
+    );
+    assert_eq!(
+        PartyPreview::summon_preview(&roster, 3, Some(8)),
+        [None, None, Some(8), Some(11)]
+    );
 }
 
 #[derive(Default)]
