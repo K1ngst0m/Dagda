@@ -92,7 +92,6 @@ std::thread_local! {
     static BOOK_BUST: std::cell::Cell<Option<[f32;4]>> = const { std::cell::Cell::new(None) };
     static QUEST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static PARTNER_TEXT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    static PARTNER_DETAILS: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
     static PARTNERS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static INHERITANCE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static BOOK: std::cell::Cell<BookPage> = const { std::cell::Cell::new(BookPage::Closed) };
@@ -216,9 +215,8 @@ pub fn journal(active: bool) {
 pub fn partner_text(redraw: bool) {
     PARTNER_TEXT.set(redraw);
 }
-pub fn partners(active: bool, details: bool) {
+pub fn partners(active: bool) {
     PARTNERS.set(active);
-    PARTNER_DETAILS.set(details);
 }
 pub fn inheritance(active: bool) {
     INHERITANCE.set(active);
@@ -487,9 +485,6 @@ fn partner_quad(
             v[0][1] = 240. + (v[0][1] - 240.) * scale / inverse;
         }
         return true;
-    }
-    if !PARTNER_DETAILS.get() {
-        return false;
     }
     let scale = inverse.min(BASE / WIDE) / inverse * INTERFACE.get() / 3.;
     let (inset, ui) = crate::controls::partner_layout(400. / inverse, 240., scale);

@@ -312,7 +312,9 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
     } else if view.compendium() && view.choice.is_some() {
         (42, 376, BOOK_STATS_X - 42 - 36, 51)
     } else if partner_prompt(view) {
-        (352, 650, 288, 53)
+        // Use the vacated roster column. The guest question and Choose
+        // badge below it have a different scale from the native panel.
+        (PARTNER_LEFT, 423, PARTNER_WIDTH / 2, 53)
     } else if view.page == Page::Stats && view.choice.is_some() {
         // Between Nanashi's face and the two-line confirmation message.
         (824, 338, 394, 64)
@@ -539,7 +541,7 @@ pub fn prompt_keys(view: View) -> impl Iterator<Item = (i32, i32, Pad, &'static 
     } else if across {
         (
             if view.reading_question() {
-                l - 22
+                l + 2 * w
             } else {
                 l + 2 * w + 148
             },
@@ -1779,6 +1781,8 @@ mod tests {
                 }
             }
             if partner_prompt(v) {
+                assert!(l >= PARTNER_LEFT && l + 2 * w <= PARTNER_LEFT + PARTNER_WIDTH);
+                assert!(t >= 280 && t + h <= PARTNER_HELP);
                 for i in 0..2 {
                     let hit = hit_test(v, ((l + i * w + w / 2) as f32, (t + h / 2) as f32));
                     assert!(matches!(hit, Some(Intent::Row(r)) if i == i32::from(r)));
@@ -3185,9 +3189,10 @@ mod tests {
             ..game.view
         };
         assert!(matches!(
-            hit_test(prompt, (705., 675.)),
+            hit_test(prompt, (470., 447.)),
             Some(Intent::Row(1))
         ));
+        assert!(hit_test(prompt, (705., 675.)).is_none());
         assert!(hit_test(prompt, (1000., 244.)).is_none());
         assert!(matches!(
             hit_test(game.view, (140., 503.)),

@@ -75,7 +75,6 @@ impl Fit {
             data: view.demon_data,
             journal: view.page == Page::List && view.mode == crate::journal::MODE,
             partners: view.page == Page::List
-                && view.choice.is_none()
                 && matches!(
                     view.mode,
                     crate::camp::PARTNER | crate::database::PARTNER_SKILLS

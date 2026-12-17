@@ -398,7 +398,7 @@ impl Ui {
         let Some(list) = &game.list else {
             return;
         };
-        if let Some(key) = list.partner_bio.filter(|_| game.view.choice.is_none()) {
+        if let Some(key) = list.partner_bio {
             self.partner_bio(key);
         }
         if crate::database::is_page(list.mode) {

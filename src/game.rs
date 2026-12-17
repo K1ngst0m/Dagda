@@ -1138,7 +1138,6 @@ impl Game {
                         next.mode,
                         crate::camp::PARTNER | crate::database::PARTNER_SKILLS
                     ),
-            next.choice.is_none(),
         );
         crate::projection::journal(next.page == Page::List && next.mode == crate::journal::MODE);
         crate::projection::compendium(next);

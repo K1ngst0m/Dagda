@@ -287,9 +287,9 @@ impl Motion {
                 v.page == Page::List
                     && matches!(v.mode, crate::fusion::INHERIT | crate::fusion::PARENTS)
             };
+            // The bio stays on screen while the partner question opens.
             let partner_tab = |v: crate::game::View| {
                 v.page == Page::List
-                    && v.choice.is_none()
                     && matches!(
                         v.mode,
                         crate::camp::PARTNER | crate::database::PARTNER_SKILLS

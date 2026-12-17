@@ -1346,9 +1346,6 @@ impl Ui {
     fn prompt(&mut self, game: &Game, hover: Option<u8>) {
         let c = game.choices.as_ref().unwrap();
         let (l, t, w, h) = crate::controls::geometry(game.view);
-        if crate::controls::partner_prompt(game.view) && !game.view.reading_question() {
-            self.rect(0, 642, 1280, 78, 0x070b12);
-        }
         if game.view.prompt_controls() {
             for (x, y, key, label) in crate::controls::prompt_keys(game.view) {
                 if crate::actions::implicit_hint(label)
@@ -1538,7 +1535,14 @@ impl Ui {
                 }
             }
             Page::List if game.choices.is_none() => self.inventory(game, hover),
-            Page::List if game.view.mode == crate::results::REPLACE => self.inventory(game, None),
+            Page::List
+                if matches!(
+                    game.view.mode,
+                    crate::results::REPLACE | crate::camp::PARTNER
+                ) =>
+            {
+                self.inventory(game, None)
+            }
             Page::Units
                 if matches!(
                     game.view.mode,

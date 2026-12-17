@@ -141,7 +141,7 @@ impl Ui {
                         let w = step - 4;
                         let bar = (h / 5).clamp(5, 10);
                         let bh = h - bar - 6;
-                        let fw = (w * 42 / 100).min(bh * 2);
+                        let fw = (w * 36 / 100).min(bh);
                         self.rect(x, top, w, h - 2, 0x020509);
                         self.art(
                             "result",
@@ -179,29 +179,39 @@ impl Ui {
                         let ink = if g.raised { 0xffe084 } else { LIGHT };
                         let tx = x + fw + 6;
                         let tw = w - fw - 9;
-                        let lv = format!("Lv. {}", g.unit.level);
-                        let xp = format!("+{}", g.xp);
-                        if bh >= 32 {
+                        // Keep the name and the full award, including when the
+                        // last rows must fit below a large stock.
+                        let compact = bh < 42;
+                        let line = bh / if compact { 2 } else { 3 };
+                        self.figures(
+                            tx,
+                            top + line - 1,
+                            (line + 2).min(19) as f32,
+                            LIGHT,
+                            &g.unit.name,
+                            tw,
+                        );
+                        let award = if compact {
+                            format!("Lv.{} +{}", g.unit.level, g.xp)
+                        } else {
                             self.figures(
                                 tx,
-                                top + bh / 2 - 1,
-                                (bh / 2).min(23) as f32,
+                                top + 2 * line - 1,
+                                line as f32,
                                 ink,
-                                &lv,
+                                &format!("Lv. {}", g.unit.level),
                                 tw,
                             );
-                            self.figures(tx, top + bh - 3, (bh / 2).min(20) as f32, LIGHT, &xp, tw);
-                        } else {
-                            self.figures(tx, top + bh - 2, (bh - 2).min(20) as f32, ink, &lv, tw);
-                            self.figures(
-                                x + 2,
-                                top + bh - 2,
-                                (bh - 1).min(18) as f32,
-                                LIGHT,
-                                &xp,
-                                fw,
-                            );
-                        }
+                            format!("+{}", g.xp)
+                        };
+                        self.figures(
+                            tx,
+                            top + bh - 2,
+                            (line + 1).min(18) as f32,
+                            if compact { ink } else { AQUA },
+                            &award,
+                            tw,
+                        );
                         let bx = x + bar * 3 + 5;
                         let by = top + bh + 2;
                         let bw = x + w - bx - 2;
@@ -326,7 +336,7 @@ impl Ui {
 }
 
 #[test]
-fn reserve_xp_keeps_its_last_digit_at_every_row_count() -> crate::Result<()> {
+fn reserve_cards_keep_names_and_last_xp_digit_at_every_row_count() -> crate::Result<()> {
     use crate::{battle::Unit, results::Gain};
     let Some(path) = crate::developer_env("TEST_GAME") else {
         return Ok(());
@@ -354,10 +364,12 @@ fn reserve_xp_keeps_its_last_digit_at_every_row_count() -> crate::Result<()> {
     for scale in [1, 2] {
         ui.resize((W * scale, H * scale), 16. / 9.);
         for rows in 1_usize..=9 {
-            let mut render = |xp| {
+            let mut render = |xp, name: &str| {
                 let stock = rows.saturating_sub(2).min(6);
                 let mut partners: Vec<_> = (0..4 * (rows - stock)).map(|_| gain(0)).collect();
-                partners.last_mut().unwrap().xp = xp;
+                let last = partners.last_mut().unwrap();
+                last.xp = xp;
+                last.unit.name = name.into();
                 let summary = Summary::Stock {
                     entrance: 21,
                     entries: (0..4 * stock).map(|_| gain(0)).collect(),
@@ -379,10 +391,13 @@ fn reserve_xp_keeps_its_last_digit_at_every_row_count() -> crate::Result<()> {
                     )
                     .unwrap()
             };
-            assert!(
-                render(215046).data() != render(215047).data(),
-                "{rows} rows, {scale}x"
-            );
+            let card = render(215046, "Hallelujah");
+            for (xp, name) in [(215047, "Hallelujah"), (215046, "Asahi")] {
+                assert!(
+                    card.data() != render(xp, name).data(),
+                    "{rows} rows, {scale}x, {name} +{xp}"
+                );
+            }
         }
     }
     Ok(())
