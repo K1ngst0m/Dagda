@@ -16,6 +16,20 @@ use crate::shader::{ShaderUnit, Vec4, FLOAT_UNIFORMS};
 /// the vertex shader's float uniforms at a draw
 pub(crate) type Uniforms = [Vec4; FLOAT_UNIFORMS];
 
+// The physical display samples the trajectory earlier by a fraction
+// of a refresh. Advance both samples by that fraction of the distance
+// from midpoint to endpoint. The original guest image stays untouched.
+pub(crate) fn samples(mid: &mut Uniforms, later: &mut Uniforms, end: &Uniforms, phase: f32) {
+    *later = *end;
+    for ((early, late), last) in mid.as_flattened_mut().iter_mut().zip(later.as_flattened_mut()).zip(end.as_flattened()) {
+        if *early != *last && early.is_finite() && last.is_finite() {
+            let shift = (*last - *early) * phase;
+            *early -= shift;
+            *late -= shift;
+        }
+    }
+}
+
 /// how much a component's move from one frame to the next may differ from its move the frame b4,
 /// past that the draw counts as a different one, a jump instead of a move, drawn as is
 /// a model in the distance or the camera going on like it went moves like it did however fast,
@@ -42,6 +56,53 @@ fn model_motion(uniform: usize, before: &Vec4, now: &Vec4, velocity: &Vec4, jump
             && (now[3] - before[3] - velocity[3]).abs() <= JUMP_PART * velocity[3].abs(),
         _ => false,
     }
+}
+
+// For a rotating camera, a static point far from the world origin can
+// move thousands of units in the translation column. Compare the eye and
+// the point in front of it at the field camera's working distance instead.
+type ViewStep = [[f32; 3]; 2];
+
+fn view_step(before: &Uniforms, now: &Uniforms) -> ViewStep {
+    [before, now].map(|m| [m[3][3], m[4][3], m[5][3]])
+}
+
+fn camera_turn(before: &Uniforms, now: &Uniforms, previous_view: Option<ViewStep>) -> (bool, bool) {
+    let dot = |a: &Vec4, b: &Vec4| a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
+    for base in [3, 90] {
+        for i in base..base + 3 {
+            for m in [before, now] {
+                if !((dot(&m[i], &m[i]) - 1.).abs() < 0.004 && m[i][3].is_finite()) {
+                    return (false, false);
+                }
+                for j in base..i {
+                    if dot(&m[i], &m[j]).abs() > 0.004 {
+                        return (false, false);
+                    }
+                }
+            }
+            if dot(&before[i], &now[i]) < std::f32::consts::FRAC_1_SQRT_2 {
+                return (false, false);
+            }
+        }
+    }
+    let displacement = |distance: f32| {
+        let point = |m: &Uniforms, axis: usize| {
+            -(90..93).map(|i| m[i][axis] * m[i][3]).sum::<f32>() - distance * m[92][axis]
+        };
+        (0..3).map(|axis| (point(before, axis) - point(now, axis)).powi(2)).sum::<f32>()
+    };
+    let scenery = [before, now].iter().all(|m| (3..6).all(|i| (m[i][3] - m[i + 87][3]).abs() < 2.));
+    let nearby = displacement(0.) < 96. * 96.;
+    if scenery {
+        let follows = nearby || displacement(400.) < 96. * 96.;
+        return (follows, follows);
+    }
+    // The actor pass can lag the scenery by one draw list. In that
+    // case c90 is a different transform, check its own motion too.
+    let step = (3..6).map(|i| (before[i][3] - now[i][3]).powi(2)).sum::<f32>();
+    let follows = previous_view == Some(view_step(before, now)) || step < 96. * 96.;
+    (nearby && follows, false)
 }
 
 /// how many draws of the frame b4 drawn the same way a draw's match gets looked for among, around its own place among them
@@ -94,6 +155,160 @@ fn nearest(drawn: &Drawn, place: usize, now: &Uniforms, placing: u128) -> Option
     own.into_iter().chain(others).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(i, _)| i)
 }
 
+// Some pictures are entirely immediate-mode quads. The title sends
+// fades as vertex colours, with no change to the projection uniforms.
+// Keep identity separate from the 3D vote so a fading HUD cannot turn
+// a camera cut into motion.
+#[derive(Clone, PartialEq)]
+struct Quad {
+    state: [u32; 5],
+    projection: [Vec4; 2],
+    attributes: [[Vec4; 3]; 4],
+}
+
+#[derive(Default)]
+struct Fades {
+    copied: bool,
+    horizontal_scale: f32,
+    slide: Option<f32>,
+    last: Vec<(Quad, [f32; 3], bool)>,
+    now: Vec<(Quad, [f32; 3], bool)>,
+    matched: u32,
+    moved: u32,
+}
+
+impl Fades {
+    fn draw(&mut self, r: &[u32], shader: &ShaderUnit, vertices: &[[Vec4; 16]], phase: Option<f32>) -> Option<[[f32; 3]; 2]> {
+        // Both uploads execute the same top-screen sprite shader. Entry
+        // 7 calls words 0..6 and ends at 11. The different fingerprints
+        // come from unused words after 12 and descriptors after 7.
+        if vertices.len() != 4 || shader.entry_point != 7
+            || shader.float_uniforms[1] != [-0.005, 0., 0., 1.]
+            || !matches!(shader.fingerprint(), 0x3761_3487_73df_614d | 0xc915_d32f_0d4c_77b2) {
+            return None;
+        }
+        let alpha = vertices[0][1][3];
+        if !(0.0..=1.0).contains(&alpha) || !vertices.iter().all(|v| v[1][3] == alpha) {
+            return None;
+        }
+        let [x, y, ..] = vertices[0][0];
+        let quad = Quad {
+            state: [REG_COLOR_BUFFER_ADDRESS, REG_TEXTURE_CONFIG, REG_TEXTURE0_DIMENSIONS, REG_TEXTURE0_ADDRESS, REG_BLEND_FUNC].map(|i| r[i]),
+            projection: [shader.float_uniforms[0], shader.float_uniforms[1]],
+            attributes: std::array::from_fn(|i| {
+                let v = &vertices[i];
+                let mut color = v[1];
+                color[3] = 0.;
+                let mut position = v[0];
+                position[0] -= x;
+                position[1] -= y;
+                [position, color, v[2]]
+            }),
+        };
+        self.record(quad, [x, y, alpha], phase)
+    }
+
+    fn record(&mut self, quad: Quad, point: [f32; 3], phase: Option<f32>) -> Option<[[f32; 3]; 2]> {
+        // Collect the preceding draw even as the title resumes its
+        // two-tick rhythm after a cut. Only count motion when a partner
+        // is actually being drawn.
+        let Some(phase) = phase else {
+            self.now.push((quad, point, false));
+            return None;
+        };
+        self.sample(quad, point, phase)
+    }
+
+    fn sample(&mut self, quad: Quad, point: [f32; 3], phase: f32) -> Option<[[f32; 3]; 2]> {
+        let index = self.now.len();
+        self.now.push((quad, point, false));
+        let (before, prev, moved) = self.last.get(index)?;
+        let current = &self.now[index].0;
+        let mut prev = *prev;
+        let dx = point[0] - prev[0];
+        let horizontal = prev[1] == point[1] && point[2] == prev[2] && dx != 0. && dx.abs() <= 96.;
+        // The area banner and its underline move with the lettering.
+        // Widescreen anchoring changes their width at the left clip
+        // edge. Interpolate the visible right edge of those solid bars.
+        let bar = horizontal && current.state[1] & 7 == 0
+            && point[0].max(prev[0]) <= 0.
+            && matches!((point[1], current.attributes[1][0][1]), (0., 22.) | (19., 2.))
+            && current.attributes[2][0][0] > 32.;
+        if bar {
+            let mut aligned = before.clone();
+            let growth = current.attributes[2][0][0] - before.attributes[2][0][0];
+            for vertex in &mut aligned.attributes[2..] {
+                vertex[0][0] += growth;
+            }
+            if aligned != *current || growth.abs() > dx.abs() * 0.5 || prev[0] - growth > 0. {
+                return None;
+            }
+            prev[0] -= growth;
+            if point[1] == 0. {
+                self.slide = Some(dx * self.horizontal_scale);
+            }
+        } else if before != current {
+            return None;
+        }
+        self.matched += 1;
+        // Solid vertices stop scaling at the viewport boundary. Letters
+        // keep their scale even after the background has gone offscreen.
+        let glyph = horizontal && point[1] == 0. && current.state[1] & 1 != 0
+            && self.slide.is_some_and(|shift| (dx - shift).abs() < 0.001);
+        // The loading wash and the field fade can overlap. When the
+        // first black layer reaches zero the remaining one moves into
+        // its slot. Continue from their combined source-over opacity.
+        if *moved && prev[0..2] == [0., 0.] && point[0..2] == [0., 0.]
+            && point[2] - prev[2] > 0.2 && prev[2] <= 0.1
+            && current.state[1] & 7 == 0 && current.state[4] == 0x7676_0000
+            && current.attributes[3][0][0..2] == [400., 240.]
+            && current.attributes.iter().all(|v| v[1] == [0.; 4])
+        {
+            if let Some((next, [0., 0., alpha], true)) = self.last.get(index + 1) {
+                if next == current && *alpha > point[2] && *alpha - point[2] <= 0.1 {
+                    prev[2] += (1. - prev[2]) * alpha;
+                }
+            }
+        }
+        let delta = [0, 1, 2].map(|i| point[i] - prev[i]);
+        let fading = delta[2] != 0. && delta[2].abs() <= 0.2 && delta[0].abs() <= 16. && delta[1].abs() <= 16.;
+        if !fading && !((bar || glyph) && point[0].max(prev[0]) + current.attributes[2][0][0] > 0.) {
+            return None;
+        }
+        self.moved += 1;
+        self.now[index].2 = true;
+        let late = 1. - phase * 0.5;
+        let times = if *moved {
+            [late - 0.5, late]
+        } else if phase == 1. {
+            // No preceding subframe at the start of a fade. Sampling
+            // t=0 here would hold its first image for three refreshes.
+            [1. / 3., 2. / 3.]
+        } else {
+            [late * 0.5, late]
+        };
+        Some(times.map(|t| std::array::from_fn(|i| prev[i] + delta[i] * t)))
+    }
+
+    fn begin_scene(&mut self) {
+        // A second sprite pass can still belong to the same image
+        // (e.g. a logo). A new geometry list after the completed copy
+        // instead starts a new scene under the next set of sprites.
+        if self.copied {
+            self.finish();
+        }
+    }
+
+    fn finish(&mut self) {
+        std::mem::swap(&mut self.now, &mut self.last);
+        self.now.clear();
+        self.copied = false;
+        self.slide = None;
+        self.matched = 0;
+        self.moved = 0;
+    }
+}
+
 /// what frame interpolation keeps of the draws of a frame and the one b4
 #[derive(Default)]
 pub(crate) struct Interpolation {
@@ -103,6 +318,7 @@ pub(crate) struct Interpolation {
     now: HashMap<u64, Drawn>,
     /// uniforms in between given back, for the next ones instead of allocating
     spare: Option<Box<Uniforms>>,
+    later: Option<Box<Uniforms>>,
     /// the uniforms each program places its vertices w/, by its fingerprint, its entry point,
     /// the outputs that place them and those of the textures' coords (see ShaderUnit::uniforms_feeding),
     /// the ones it may read for the coords too second
@@ -111,6 +327,9 @@ pub(crate) struct Interpolation {
     // The guest can finish another picture before flipping the screen.
     // Include both eyes and the bottom screen across buffered frames.
     transfers: std::collections::VecDeque<(u64, Matches)>,
+    previous_view: Option<ViewStep>,
+    current_view: Option<ViewStep>,
+    fades: Fades,
     /// this frame's counts, see Matches
     draws: u32,
     matched: u32,
@@ -147,6 +366,9 @@ impl Interpolation {
     /// the draw's own are kept for the next frame's to match, a draw thru a geometry shader is left as is
     /// give the uniforms back once drawn w/
     pub(crate) fn draw(&mut self, registers: &[u32], vertex: &ShaderUnit, geometry: Option<&ShaderUnit>, between: bool) -> Option<Box<Uniforms>> {
+        if self.draws == 0 {
+            self.fades.begin_scene();
+        }
         self.draws += 1;
         let key = key(registers, vertex, geometry);
         let drawn = self.now.entry(key).or_default();
@@ -183,6 +405,14 @@ impl Interpolation {
         // its first row group (not shared with the texture coordinates).
         // c10 is a discrete switch. The view and projection still vote on cuts.
         let skinned = vertex.fingerprint() == 0x956a_fb65_0394_cdc3;
+        let mut turn = false;
+        if skinned {
+            let (follows, scenery) = camera_turn(before, now, self.previous_view);
+            turn = follows;
+            if scenery {
+                self.current_view = Some(view_step(before, now));
+            }
+        }
         let placed = |uniform: usize| !(skinned && uniform == 10) && (placing | shared) & (1 << uniform) != 0;
         let shared = |uniform: usize| shared & (1 << uniform) != 0;
         // what moves, the components that changed of the vertex placing uniforms, except steps of those the coords may read
@@ -210,7 +440,8 @@ impl Interpolation {
         for (uniform, (((out, before), now), moved_before)) in uniforms.enumerate() {
             let moving: [bool; 4] = std::array::from_fn(|i| moves(uniform, before[i], now[i]));
             let jumping: [bool; 4] = std::array::from_fn(|i| moving[i] && jumps(before[i], now[i], moved_before[i]));
-            if jumping.contains(&true) && !(skinned && model_motion(uniform, before, now, moved_before, jumping)) {
+            let turning = turn && matches!(uniform, 3..=5 | 90..=92);
+            if jumping.contains(&true) && !turning && !(skinned && model_motion(uniform, before, now, moved_before, jumping)) {
                 // one that only places the vertices says the draw is another than the one b4
                 if !shared(uniform) {
                     jumped = true;
@@ -254,21 +485,45 @@ impl Interpolation {
         Some(between)
     }
 
+    pub(crate) fn split(&mut self, mid: &mut Uniforms, end: &Uniforms, phase: f32) -> Box<Uniforms> {
+        let mut later = self.later.take().unwrap_or_else(|| Box::new([[0.; 4]; FLOAT_UNIFORMS]));
+        samples(mid, &mut later, end, phase);
+        later
+    }
+
     /// takes back the uniforms draw gave
     pub(crate) fn give_back(&mut self, uniforms: Box<Uniforms>) {
+        self.later = self.spare.take();
         self.spare = Some(uniforms);
     }
 
+    pub(crate) fn fade(&mut self, r: &[u32], vertex: &ShaderUnit, vertices: &[[Vec4; 16]], phase: Option<f32>, scale: f32) -> Option<[[f32; 3]; 2]> {
+        self.fades.horizontal_scale = scale;
+        self.fades.draw(r, vertex, vertices, phase)
+    }
+
     fn counts(&self) -> Matches {
+        if self.draws == 0 && !self.fades.now.is_empty() {
+            let fades = &self.fades;
+            return Matches { draws: fades.now.len() as u32, matched: fades.matched, moved: fades.moved, ..Matches::default() };
+        }
         Matches { draws: self.draws, matched: self.matched, moved: self.moved, jumped: self.jumped, jumping: self.jumping }
     }
 
     #[cfg(feature = "vulkan")]
-    pub(crate) fn transferred(&mut self, batch: u64) {
+    pub(crate) fn transferred(&mut self, batch: u64, source: u32) -> bool {
+        // Two top-screen lists can be completed before the next flip.
+        // Start a new set of quads only after the previous colour
+        // buffer was copied. Repeated copies alone have no effect.
+        self.fades.copied |= self.fades.now.last().is_some_and(|(q, _, _)| {
+            (q.state[0] & 0x0FFF_FFFF) << 3 == source
+        });
         if self.transfers.len() == 16 {
             self.transfers.pop_front();
         }
-        self.transfers.push_back((batch, self.counts()));
+        let counts = self.counts();
+        self.transfers.push_back((batch, counts));
+        counts.smooth()
     }
 
     pub(crate) fn displayed(&self, batch: u64) -> Option<Matches> {
@@ -278,6 +533,8 @@ impl Interpolation {
     /// the frame's done, its draws are the ones the next frame's match, plus how they matched the frame b4's
     pub(crate) fn frame_done(&mut self) -> Matches {
         let matches = self.counts();
+        self.previous_view = self.current_view.take();
+        self.fades.finish();
         let mut older = std::mem::replace(&mut self.before, std::mem::take(&mut self.now));
         for drawn in self.before.values_mut() {
             drawn.taken.clear();
@@ -328,19 +585,187 @@ mod tests {
 
     #[cfg(feature = "vulkan")]
     #[test]
+    fn another_sprite_pass_after_the_copy_stays_in_the_same_list() {
+        let mut i = Interpolation::default();
+        let q = Quad {
+            state: [0x3000000, 0, 0, 0, 0],
+            projection: [[0.; 4]; 2],
+            attributes: [[[0.; 4]; 3]; 4],
+        };
+        for (batch, alpha) in [(1, 0.5), (2, 0.375)] {
+            i.fades.record(q.clone(), [0., 0., alpha], Some(0.));
+            i.transferred(batch, 0x18000000);
+            i.fades.record(q.clone(), [0., 0., 1.], Some(0.));
+            assert_eq!(i.frame_done().draws, 2);
+        }
+        assert!(i.displayed(2).unwrap().smooth());
+    }
+
+    #[cfg(feature = "vulkan")]
+    #[test]
+    fn fades_match_the_last_completed_list_before_a_flip() {
+        let mut i = Interpolation::default();
+        let q = Quad {
+            state: [0x3000000, 0, 0, 0, 0],
+            projection: [[0.; 4]; 2],
+            attributes: [[[0.; 4]; 3]; 4],
+        };
+        i.fades.record(q.clone(), [0., 0., 0.5], None);
+        i.transferred(1, 0x19000000);
+        assert!(!i.fades.copied);
+        for batch in 2..=3 {
+            i.transferred(batch, 0x18000000);
+        }
+        i.fades.begin_scene();
+        let next = i.fades.record(q.clone(), [0., 0., 0.375], Some(0.));
+        assert_eq!(next.unwrap()[0][2], 0.4375);
+        assert!(i.transferred(4, 0x18000000));
+        i.fades.begin_scene();
+        let last = i.fades.record(q, [0., 0., 0.25], Some(0.));
+        assert_eq!(last.unwrap()[0][2], 0.3125);
+        assert_eq!(i.frame_done().draws, 1);
+        assert!(!i.displayed(3).unwrap().smooth());
+        assert!(i.displayed(4).unwrap().smooth());
+    }
+
+    #[test]
+    fn overlapping_black_fades_keep_their_combined_opacity() {
+        let mut wash = Quad {
+            state: [0, 0, 0, 0, 0x7676_0000],
+            projection: [[0.; 4]; 2],
+            attributes: [[[0.; 4]; 3]; 4],
+        };
+        wash.attributes[3][0] = [400., 240., 0., 1.];
+        let mut f = Fades::default();
+        for pair in [[0.125, 0.4375], [0.0625, 0.375]] {
+            for alpha in pair {
+                f.sample(wash.clone(), [0., 0., alpha], 0.);
+            }
+            f.finish();
+        }
+        let pair = f.sample(wash, [0., 0., 0.3125], 0.).unwrap();
+        assert_eq!(pair[0][2], (0.0625 + 0.9375 * 0.375 + 0.3125) / 2.);
+        assert_eq!(pair[1][2], 0.3125);
+    }
+
+    #[test]
+    fn banner_tracks_the_visible_edge_and_only_its_own_letters() {
+        let quad = |texture, width| {
+            let mut q = Quad {
+                state: [0, texture, 0, texture, 0],
+                projection: [[0.; 4]; 2],
+                attributes: [[[0.; 4]; 3]; 4],
+            };
+            q.attributes[1][0][1] = 22.;
+            for v in &mut q.attributes[2..] {
+                v[0][0] = width;
+            }
+            q
+        };
+        let mut f = Fades { horizontal_scale: 15. / 16., ..Default::default() };
+        f.sample(quad(0, 175.), [-22., 0., 1.], 0.);
+        for _ in 0..3 {
+            f.sample(quad(1, 10.), [80., 0., 1.], 0.);
+        }
+        f.finish();
+        let bar = f.sample(quad(0, 177.5), [-62., 0., 1.], 0.).unwrap();
+        let letter = f.sample(quad(1, 10.), [42.5, 0., 1.], 0.).unwrap();
+        assert_eq!(bar[0][0] + 177.5, 134.25);
+        assert_eq!(letter[0][0], 61.25);
+        assert_eq!(f.sample(quad(1, 10.), [40., 0., 1.], 0.), None);
+        assert_eq!(f.sample(quad(3, 10.), [42.5, 0., 1.], 0.), None);
+        f.finish();
+        assert_eq!(f.sample(quad(0, 177.5), [-180., 0., 1.], 0.), None);
+        assert_eq!(f.sample(quad(1, 10.), [5., 0., 1.], 0.), None);
+    }
+
+    #[test]
+    fn fades_follow_only_the_same_quad_and_do_not_outvote_a_cut() {
+        let quad = |texture| Quad {
+            state: [0, 0, 0, texture, 0],
+            projection: [[0.; 4]; 2],
+            attributes: [[[0.; 4]; 3]; 4],
+        };
+        let mut i = Interpolation::default();
+        assert_eq!(i.fades.sample(quad(1), [0., 0., 0.25], 0.), None);
+        assert!(!i.frame_done().smooth());
+        let pair = i.fades.sample(quad(1), [0., 8., 0.375], 0.5);
+        assert_eq!(pair, Some([[0., 3., 0.296875], [0., 6., 0.34375]]));
+        assert!(i.counts().smooth());
+        i.draws = 1;
+        i.jumped = 1;
+        assert!(!i.frame_done().smooth());
+        assert_eq!(i.fades.sample(quad(2), [0., 8., 0.5], 0.), None);
+        i.frame_done();
+        assert_eq!(i.fades.sample(quad(2), [0., 8., 1.], 0.), None);
+        i.frame_done();
+        let pair = i.fades.sample(quad(2), [0., 8., 0.875], 1.).unwrap();
+        assert!(pair[0][2] < 1. && pair[0][2] > pair[1][2] && pair[1][2] > 0.875);
+        i.frame_done();
+        assert_eq!(i.fades.sample(quad(2), [0., 8., 0.75], 1.), Some([[0., 8., 0.875], [0., 8., 0.8125]]));
+        i.frame_done();
+        assert_eq!(i.fades.sample(quad(2), [0., 90., 0.625], 0.), None);
+        i.frame_done();
+        i.frame_done();
+        assert_eq!(i.fades.sample(quad(2), [0., 90., 0.5], 0.), None);
+    }
+
+    #[test]
+    fn samples_preserve_flags_and_only_move_accepted_components() {
+        let mut end = [[0.; 4]; FLOAT_UNIFORMS];
+        end[3] = [10., 0., -0., f32::from_bits(0x7fc01234)];
+        let mut early = end;
+        early[3][0] = 7.;
+        let mut late = end;
+        samples(&mut early, &mut late, &end, 1. / 3.);
+        assert_eq!(early[3][0], 6.);
+        assert_eq!(late[3][0], 9.);
+        for i in 1..4 {
+            assert_eq!(early[3][i].to_bits(), end[3][i].to_bits());
+            assert_eq!(late[3][i].to_bits(), end[3][i].to_bits());
+        }
+    }
+
+    #[test]
+    fn camera_can_turn_around_a_nearby_pivot_but_not_teleport() {
+        let view = |angle: f32, x: f32| {
+            let mut m = [[0.; 4]; FLOAT_UNIFORMS];
+            let (s, c) = angle.sin_cos();
+            for start in [3, 90] {
+                m[start] = [c, 0., -s, -x * c];
+                m[start + 1] = [0., 1., 0., 0.];
+                m[start + 2] = [s, 0., c, -400. - x * s];
+            }
+            m
+        };
+        let a = view(0., 3500.);
+        let b = view(0.68, 3500.);
+        assert_eq!(camera_turn(&a, &b, None), (true, true));
+        assert!(!camera_turn(&a, &view(0.68, 5000.), None).0);
+        assert!(!camera_turn(&a, &view(1.2, 3500.), None).0);
+        let mut actor = b;
+        actor[90..93].copy_from_slice(&a[90..93]);
+        assert!(!camera_turn(&a, &actor, None).0);
+        assert!(camera_turn(&a, &actor, Some(view_step(&a, &b))).0);
+        actor[90][0] = f32::NAN;
+        assert!(!camera_turn(&a, &actor, Some(view_step(&a, &b))).0);
+    }
+
+    #[cfg(feature = "vulkan")]
+    #[test]
     fn cut_belongs_to_the_transferred_picture_even_after_a_later_draw() {
         let mut i = Interpolation { draws: 4, matched: 4, moved: 4, ..Default::default() };
-        i.transferred(100);
+        i.transferred(100, 0);
         i.frame_done();
         i.draws = 4;
         i.matched = 4;
         i.jumped = 4;
-        i.transferred(103);
+        i.transferred(103, 0);
         assert!(i.displayed(100).unwrap().smooth());
         assert!(!i.displayed(103).unwrap().smooth());
         assert_eq!(i.displayed(101), None);
         for batch in 104..120 {
-            i.transferred(batch);
+            i.transferred(batch, 0);
         }
         assert_eq!(i.displayed(100), None);
     }

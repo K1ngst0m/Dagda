@@ -207,17 +207,23 @@ impl Pack {
     }
 
     /// Promote a newly read file without displacing the active party hints.
-    /// Only the latest file can evict unused startup predictions.
     pub fn preview_file(&self, ids: &[u64]) {
-        self.queue(ids, true);
+        self.queue(ids, true, false);
+    }
+
+    /// Consecutive compressed sheets can be layers of one scene. The
+    /// foreground may already be waiting to draw the first one while the
+    /// decoder starts the next one. Give that first draw a bounded grace.
+    pub fn preview_layer(&self, ids: &[u64]) {
+        self.queue(ids, true, true);
     }
 
     /// Replace the party hints, keeping the same memory window as startup.
     pub fn prioritize(&self, ids: &[u64]) {
-        self.queue(ids, false);
+        self.queue(ids, false, false);
     }
 
-    fn queue(&self, ids: &[u64], file: bool) {
+    fn queue(&self, ids: &[u64], file: bool, layered: bool) {
         let Some(history) = &self.history else { return };
         let mut priority = Vec::new();
         for id in ids.iter().take(16) {
@@ -233,6 +239,12 @@ impl Pack {
             if priority.is_empty() {
                 return;
             }
+            if layered && plan.grace > 0 {
+                plan.previous = std::mem::take(&mut plan.file);
+            } else {
+                plan.previous.clear();
+            }
+            plan.grace = if layered { 4 } else { 0 };
             plan.file.clone_from(&priority);
         } else {
             let previous = std::mem::replace(&mut plan.priority, priority.clone());
@@ -244,6 +256,20 @@ impl Pack {
         }
         drop(plan);
         Plan::resume(&history.plan, 0);
+    }
+
+    #[cfg(any(feature = "vulkan", test))]
+    pub(crate) fn advance_preview(&self) {
+        let Some(history) = &self.history else { return };
+        let Ok(mut plan) = history.plan.try_lock() else { return };
+        if plan.grace > 0 {
+            plan.grace -= 1;
+            if plan.grace == 0 && !plan.previous.is_empty() {
+                plan.previous.clear();
+                drop(plan);
+                Plan::resume(&history.plan, 0);
+            }
+        }
     }
 
     #[cfg(feature = "vulkan")]
@@ -308,7 +334,9 @@ impl Pack {
 struct Plan {
     priority: Vec<std::sync::Weak<Material>>,
     file: Vec<std::sync::Weak<Material>>,
-    ahead: Vec<std::sync::Weak<Material>>,
+    previous: Vec<std::sync::Weak<Material>>,
+    grace: u8,
+    ahead: Vec<(std::sync::Weak<Material>, usize)>,
     ready: std::collections::VecDeque<std::sync::Weak<Picture>>,
     jobs: std::collections::VecDeque<std::sync::Weak<Material>>,
     kept: u32,
@@ -316,10 +344,11 @@ struct Plan {
     remaining: usize,
 }
 
-struct Reservation(Arc<Mutex<Plan>>, usize);
+struct Reservation(Arc<Mutex<Plan>>, usize, std::sync::Weak<Material>);
 
 impl Drop for Reservation {
     fn drop(&mut self) {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).ahead.retain(|(m, _)| !m.ptr_eq(&self.2));
         Plan::resume(&self.0, self.1);
     }
 }
@@ -344,16 +373,23 @@ impl Plan {
                 q.remaining -= bytes;
                 return true;
             }
-            let protected = |m| q.priority.iter().chain(&q.file).any(|p| p.ptr_eq(m));
+            let protected = |m| q.priority.iter().chain(&q.file).chain(&q.previous).any(|p| p.ptr_eq(m));
+            // An oversized party portrait can remain blocked by the
+            // active roster. Do not clear the whole window on a request
+            // that still would not fit after evicting every unused hint.
             let evict = protected(job).then(|| {
-                q.ahead.iter().rposition(|m| !protected(m))
+                let available = q.ahead.iter().filter(|(m, _)| !protected(m)).map(|(_, n)| n).sum::<usize>();
+                if bytes > q.remaining + available {
+                    return None;
+                }
+                q.ahead.iter().rposition(|(m, _)| !protected(m))
             }).flatten();
             let Some(index) = evict else {
                 q.jobs.push_front(job.clone());
                 q.running = false;
                 return false;
             };
-            let old = q.ahead.remove(index);
+            let (old, _) = q.ahead.remove(index);
             drop(q);
             if let Some(m) = old.upgrade() {
                 let mut state = m.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -386,7 +422,7 @@ impl Plan {
             if !Self::reserve(&plan, &job, bytes) {
                 return;
             }
-            let ticket = Reservation(plan.clone(), bytes);
+            let ticket = Reservation(plan.clone(), bytes, job.clone());
             // Lock one material only. A racing draw either wins and loads
             // synchronously, or waits for this PNG without any fallback pop.
             let mut state = material.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -395,8 +431,7 @@ impl Plan {
                     if image.texels.capacity() <= bytes {
                         let image = Arc::new(image);
                         let mut q = plan.lock().unwrap_or_else(|e| e.into_inner());
-                        q.ahead.retain(|m| m.strong_count() > 0 && !m.ptr_eq(&job));
-                        q.ahead.push(job);
+                        q.ahead.push((job, bytes));
                         q.ready.push_back(Arc::downgrade(&image));
                         *state = State::Ahead { image, kept, _reservation: ticket };
                     }
@@ -422,7 +457,7 @@ impl Material {
             w = (w / 2).max(1);
             h = (h / 2).max(1);
         }
-        let bytes = (w * h * 6) as usize + 128;
+        let bytes = (w * h * 4) as usize + mip_bytes(w, h);
         (bytes <= 128 << 20).then_some(bytes)
     }
 
@@ -944,7 +979,14 @@ fn read_png(path: &Path, flipped: bool, kept: u32) -> Result<Picture, String> {
         return Err(format!("it is {width}x{height}"));
     }
     let size = reader.output_buffer_size().ok_or("it is too big")?;
-    let mut buffer = vec![0; size];
+    // Allocate the mip chain with the base surface. Growing a large
+    // allocation after the PNG has filled it can copy the entire image.
+    let mut buffer = Vec::with_capacity(if width <= kept && height <= kept && size == (width * height * 4) as usize {
+        size + mip_bytes(width, height)
+    } else {
+        size
+    });
+    buffer.resize(size, 0);
     let info = reader.next_frame(&mut buffer).map_err(|error| error.to_string())?;
     let channels = match info.color_type {
         png::ColorType::Grayscale => 1,
@@ -954,8 +996,14 @@ fn read_png(path: &Path, flipped: bool, kept: u32) -> Result<Picture, String> {
         png::ColorType::Indexed => return Err("its palette was not expanded".to_owned()),
     };
     let (w, h) = (width as usize, height as usize);
-    let mut texels = if channels == 4 && !flipped && info.line_size == w * 4 {
+    let mut texels = if channels == 4 && info.line_size == w * 4 {
         buffer.truncate(w * h * 4);
+        if flipped {
+            let (top, bottom) = buffer.split_at_mut(h / 2 * w * 4);
+            for (first, last) in top.chunks_exact_mut(w * 4).zip(bottom.rchunks_exact_mut(w * 4)) {
+                first.swap_with_slice(last);
+            }
+        }
         buffer
     } else {
         let mut texels = Vec::with_capacity(w * h * 4);
@@ -979,19 +1027,22 @@ fn read_png(path: &Path, flipped: bool, kept: u32) -> Result<Picture, String> {
     }
     // Exact reservation keeps a 4096x2048 picture below 43 MiB.
     // Narrow font sheets can have more than one third of a level of mips.
-    let (mut x, mut y) = (top.width, top.height);
-    let mut extra = 0;
-    while x > 1 || y > 1 {
-        x = (x / 2).max(1);
-        y = (y / 2).max(1);
-        extra += (x * y * 4) as usize;
-    }
-    texels.reserve_exact(extra);
+    texels.reserve_exact(mip_bytes(top.width, top.height));
     let mut levels = vec![top];
     while let Some(&above) = levels.last().filter(|level| level.width > 1 || level.height > 1) {
         levels.push(halve(&mut texels, above));
     }
     Ok(Picture { width: top.width, height: top.height, texels, levels })
+}
+
+fn mip_bytes(mut w: u32, mut h: u32) -> usize {
+    let mut extra = 0;
+    while w > 1 || h > 1 {
+        w = (w / 2).max(1);
+        h = (h / 2).max(1);
+        extra += (w * h * 4) as usize;
+    }
+    extra
 }
 
 /// adds the level half the size of above to texels, each of its texels the average of 2x2 of above's,
@@ -1003,7 +1054,28 @@ fn halve(texels: &mut Vec<u8>, above: Level) -> Level {
     for y in 0..level.height as usize {
         // a level one texel high or wide takes the same texel twice
         let rows = [(2 * y).min(above_height - 1), (2 * y + 1).min(above_height - 1)];
+        // Constant alpha reduces the weighted mean to the arithmetic
+        // mean, including a fully transparent block. Treat channels as
+        // separate 16-bit lanes so the four sums never carry into a neighbour.
+        let pair = |row: usize| above.offset + row * above_width * 4;
         for x in 0..level.width as usize {
+            if above_width > 1 {
+                let pixels = |row| {
+                    let at = pair(row) + 8 * x;
+                    u64::from_le_bytes(texels[at..at + 8].try_into().unwrap())
+                };
+                let (a, b) = (pixels(rows[0]), pixels(rows[1]));
+                if (a ^ b | a ^ a.rotate_left(32)) & 0xff00_0000_ff00_0000 == 0 {
+                    let average = |p: u64, q: u64| {
+                        let mask = 0x00ff_00ff_00ff_00ff;
+                        let total = (p & mask) + (q & mask);
+                        (((total & 0xffff_ffff) + (total >> 32) + 0x0002_0002) >> 2) as u32 & 0x00ff_00ff
+                    };
+                    let rgba = average(a, b) | (average(a >> 8, b >> 8) << 8);
+                    texels.extend_from_slice(&rgba.to_le_bytes());
+                    continue;
+                }
+            }
             let columns = [(2 * x).min(above_width - 1), (2 * x + 1).min(above_width - 1)];
             let (mut weighed, mut plain, mut alpha) = ([0u32; 3], [0u32; 3], 0u32);
             for row in rows {
@@ -1352,6 +1424,48 @@ mod tests {
     }
 
     #[test]
+    fn blocked_portrait_keeps_ready_layers_and_unused_predictions() {
+        let dir = std::env::temp_dir().join(format!("zakuro-pack-layers-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for key in [1, 2, 3] {
+            let w = if key == 3 { 16 } else { 8 };
+            write_png(&dir.join(format!("tex1_{w}x8_{key:016X}_0.png")), w, 8, &[30, 60, 90, 255].repeat(w as usize * 8));
+        }
+        let mut pack = Pack::open_with(&dir, &Rules { exclude: vec![], prewarm: true }).unwrap();
+        pack.anticipate(&[], 16, |_| {});
+        let plan = &pack.history.as_ref().unwrap().plan;
+        let budget = pack.materials[&1].estimate(16).unwrap();
+        {
+            let mut q = plan.lock().unwrap();
+            q.remaining = budget;
+            q.running = true;
+            q.jobs.push_back(Arc::downgrade(&pack.materials[&1]));
+        }
+        let ready = |key| matches!(*pack.materials[&key].state.lock().unwrap(), State::Ahead { .. });
+        Plan::run(plan.clone());
+        assert!(ready(1) && !ready(3));
+        plan.lock().unwrap().running = true;
+        pack.prioritize(&[3]);
+        Plan::run(plan.clone());
+        assert!(ready(1) && !ready(3));
+        plan.lock().unwrap().running = true;
+        pack.preview_layer(&[1]);
+        pack.preview_layer(&[2]);
+        Plan::run(plan.clone());
+        assert!(ready(1) && !ready(2));
+        for _ in 0..3 {
+            pack.advance_preview();
+            assert!(ready(1));
+        }
+        plan.lock().unwrap().running = true;
+        pack.advance_preview();
+        Plan::run(plan.clone());
+        assert!(ready(2) && !ready(1));
+        assert_eq!(pack.counts(), (3, 0));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn preload_respects_budget_decoding_counts_and_scale() {
         let dir = std::env::temp_dir().join(format!("zakuro-pack-ahead-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -1506,6 +1620,15 @@ mod tests {
         let flipped = read_png(&path, true, 4096).unwrap();
         assert_eq!(&flipped.texels[..4], &[0, 0, 255, 255]);
         std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn packed_mips_round_channels_independently_at_every_alpha() {
+        for a in 0..=255 {
+            let mut pixels = [[255, 3, 0, a], [255, 17, 128, a], [255, 124, 33, a], [254, 250, 0, a]].concat();
+            halve(&mut pixels, Level { offset: 0, width: 2, height: 2 });
+            assert_eq!(&pixels[16..], &[255, 99, 40, a]);
+        }
     }
 
     /// the clear black around what shows doesn't darken its edges in the smaller sizes

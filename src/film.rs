@@ -20,6 +20,68 @@ pub struct Film {
     decoded: Vec<u8>,
 }
 
+// A movie supplies finished pixels, not the draw list used for scene
+// interpolation. When the display needs one more refresh, sample a
+// quiet adjacent pair. Never dissolve across a cut or duplicate a still.
+#[derive(Default)]
+pub struct MoviePair {
+    size: (u32, u32),
+    last: Vec<u8>,
+    middle: Vec<u8>,
+}
+
+impl MoviePair {
+    pub fn clear(&mut self) {
+        self.last.clear();
+    }
+
+    pub fn push(&mut self, pixels: &[u8], size: (u32, u32), due: bool) -> Option<&[u8]> {
+        // The normal decoder view is 400x240 with an optional border.
+        // An enhanced movie can instead have several million texels.
+        if pixels.is_empty() || pixels.len() > 1 << 20 {
+            self.clear();
+            return None;
+        }
+        let mut sample = false;
+        if due && size == self.size && self.last.len() == pixels.len() {
+            let mut diff = 0;
+            let mut edges = 0;
+            for (&a, &b) in self.last.iter().zip(pixels) {
+                let delta = a.abs_diff(b);
+                diff += usize::from(delta);
+                edges += usize::from(delta > 48);
+            }
+            if diff > 0 && diff < pixels.len() * 3 && edges * 100 < pixels.len() {
+                self.middle.resize(pixels.len(), 0);
+                for ((o, &a), &b) in self.middle.iter_mut().zip(&self.last).zip(pixels) {
+                    *o = (u16::from(a) + u16::from(b)).div_ceil(2) as u8;
+                }
+                sample = self.middle != self.last && self.middle != pixels;
+            }
+        }
+        self.size = size;
+        self.last.clear();
+        self.last.extend_from_slice(pixels);
+        sample.then_some(&self.middle)
+    }
+}
+
+#[test]
+fn movie_history_does_not_cross_a_cut_or_reuse_a_still() {
+    let mut pair = MoviePair::default();
+    let base = [10; 16];
+    let next = [12; 16];
+    let size = (2, 2);
+    assert!(pair.push(&base, size, true).is_none());
+    assert!(pair.push(&base, size, true).is_none());
+    assert_eq!(pair.push(&next, size, true), Some(&[11; 16][..]));
+    assert!(pair.push(&[180; 16], size, true).is_none());
+    assert!(pair.push(&[182; 16], (1, 4), true).is_none());
+    pair.clear();
+    assert!(pair.push(&[184; 16], (1, 4), true).is_none());
+    assert!(pair.push(&[186; 16], (1, 4), false).is_none());
+}
+
 // A decoded movie can reach the display as a point-sampled 2x–4x blit.
 // Undo only exact replication so the final sampler works on real neighbors.
 // A single distinct subpixel (including alpha) keeps the full resolution.

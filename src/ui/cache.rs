@@ -21,6 +21,7 @@ type Key = (Layer, [i32; 4]);
 
 struct Tile {
     used: u64,
+    prefetched: bool,
     before: Option<Pixmap>,
     after: Pixmap,
 }
@@ -30,11 +31,144 @@ pub(super) struct Cache {
     tiles: HashMap<Key, Tile>,
     bytes: usize,
     drawing: bool,
+    primed: u8,
+    prepared: u8,
+    app: u8,
+    rows: Option<Pixmap>,
+    staging: Option<(Pixmap, Vec<Option<crate::battle::Unit>>)>,
     pub(super) glyphs: Glyphs,
     pub(super) scaled: super::scaled::Scaled,
 }
 
 impl Ui {
+    // One transparent background per spare refresh. The four compact
+    // chart sizes correspond to key hints and the area banner. Actual
+    // draws must still match the tile bounds and underlying pixels.
+    pub(crate) fn prepare_static_art(&mut self) {
+        let i = self.cache.primed;
+        if i > 4 {
+            return self.prepare_app_tile();
+        }
+        if self.density().0 > 3. || self.density().1 > 3. {
+            return;
+        }
+        let Some(mut staging) = Pixmap::new(self.canvas.width(), self.canvas.height()) else {
+            return;
+        };
+        let damage = std::mem::take(&mut self.damage);
+        std::mem::swap(&mut self.canvas, &mut staging);
+        if i == 0 {
+            let (_, t, _, h) = crate::controls::list_geometry(Page::Load);
+            self.slot_background(t, h);
+        } else {
+            let (l, t) = crate::map::FieldKeys::CHART;
+            let border = if i == 1 || i == 3 { 50 } else { 82 };
+            let inset = if i > 2 { 40 } else { 0 };
+            self.panel(l - 5, t - 45 + inset, 262, 192 + border - inset);
+        }
+        std::mem::swap(&mut self.canvas, &mut staging);
+        self.damage = damage;
+        self.cache.primed += 1;
+    }
+
+    // Build one tile in a gap between presentations. Don't draw
+    // into the live canvas, invalidate damage or cache a particular save.
+    // A size change replaces this cache along with all device coordinates.
+    pub(crate) fn prepare_party_tile(&mut self, system: &zakuro_core::System) {
+        use crate::controls::{CAMP_LEFT, PARTY_COMMAND_TOP, PARTY_COMMAND_WIDTH};
+        const TILES: usize = 1 + 12; // Command strip and party slots.
+        let index = usize::from(self.cache.prepared);
+        let (sx, sy) = self.density();
+        if index >= TILES || sx > 3. || sy > 3. {
+            return;
+        }
+        // Leave room for the entire set before starting, so preparing
+        // the last row doesn't evict the first. At fractional scales the
+        // normal tile lookup also compares every background byte.
+        if index == 0 && self.cache.bytes > 24 << 20 {
+            self.cache.trim(self.generation);
+        }
+        let Some((mut staging, roster)) = self.cache.staging.take().or_else(|| {
+            Some((
+                Pixmap::new(self.canvas.width(), self.canvas.height())?,
+                crate::menu::roster(&system.memory),
+            ))
+        }) else {
+            return;
+        };
+        // Spread first writes to lazily allocated canvas pages across
+        // spare ticks without changing any pixels on the live overlay.
+        let data = self.canvas.data_mut();
+        let start = data.len() * index / TILES;
+        let end = data.len() * (index + 1) / TILES;
+        for byte in data[start..end].iter_mut().step_by(4096) {
+            *byte = std::hint::black_box(*byte);
+        }
+        let damage = std::mem::take(&mut self.damage);
+        std::mem::swap(&mut self.canvas, &mut staging);
+        if index == 0 {
+            self.strip(CAMP_LEFT, PARTY_COMMAND_TOP - 33, PARTY_COMMAND_WIDTH, 193);
+        } else {
+            let slot = index - 1;
+            if let (Some(Some(unit)), Some(title)) = (roster.get(slot), &system.title) {
+                self.art.portrait(title, unit.portrait);
+            }
+            self.preview_slot(&roster, slot, None);
+        }
+        std::mem::swap(&mut self.canvas, &mut staging);
+        self.damage = damage;
+        self.cache.prepared += 1;
+        if index + 1 < TILES {
+            self.cache.staging = Some((staging, roster));
+        }
+    }
+
+    // Prime the common ten-row list in Camp. Paint on the
+    // actual panel so fractional edges see their original backdrop. A
+    // different row count or layout still takes the normal checked path.
+    fn prepare_app_tile(&mut self) {
+        let i = self.cache.app;
+        let (sx, sy) = self.density();
+        if i > 10 || !(2.0..=3.).contains(&sx) || !(2.0..=3.).contains(&sy) {
+            return;
+        }
+        let (x, y, w, h) = crate::controls::geometry(crate::game::View {
+            page: Page::List,
+            mode: crate::camp::APP,
+            ..Default::default()
+        });
+        let Some(mut staging) = self
+            .cache
+            .rows
+            .take()
+            .or_else(|| Pixmap::new(self.canvas.width(), self.canvas.height()))
+        else {
+            return;
+        };
+        let damage = std::mem::take(&mut self.damage);
+        std::mem::swap(&mut self.canvas, &mut staging);
+        let key = if i == 0 {
+            (Layer::Panel, [x - 14, y - 65, w + 28, h * 10 + 79])
+        } else {
+            (Layer::Row, [x, y + h * i32::from(i - 1), w, h])
+        };
+        let [l, t, width, height] = key.1;
+        if i == 0 {
+            self.panel(l, t, width, height);
+        } else {
+            self.metal_row(l, t, width, height);
+        }
+        if let Some(tile) = self.cache.tiles.get_mut(&key) {
+            tile.prefetched = true;
+        }
+        std::mem::swap(&mut self.canvas, &mut staging);
+        self.damage = damage;
+        self.cache.app += 1;
+        if i < 10 {
+            self.cache.rows = Some(staging);
+        }
+    }
+
     pub(super) fn cached(&mut self, layer: Layer, dest: [i32; 4], draw: impl FnOnce(&mut Self)) {
         if !self.cache.drawing && !self.damage.begin_draw(dest) {
             return;
@@ -72,6 +206,8 @@ impl Ui {
         let pitch = (r - l) as usize * 4;
         let bytes = pitch * (b - t) as usize * if opaque { 1 } else { 2 };
         if let Some(tile) = self.cache.tiles.get_mut(&key) {
+            // Protect speculative work from eviction only until first use.
+            tile.prefetched = false;
             let pixels = &mut self.canvas.data_mut()[first..];
             if tile.before.as_ref().is_none_or(|image| {
                 image
@@ -95,26 +231,24 @@ impl Ui {
             // to paint directly than to replace the stored pair every tick.
             return draw(self);
         }
-        const LIMIT: usize = 64 << 20;
-        if bytes > LIMIT / 4 {
+        // At 3x density the party and the adjacent list occupy more
+        // than 64 MiB together. Keep both across a page change.
+        let limit = if sx >= 2. && sy >= 2. {
+            128 << 20
+        } else {
+            64 << 20
+        };
+        if bytes > limit / 4 {
             return draw(self);
         }
         if self.damage.replaying() {
             return draw(self);
         }
-        if self.cache.bytes + bytes > LIMIT {
+        if self.cache.bytes + bytes > limit {
             // Don't let an animated sprite evict the fixed panels under it.
             // Retain the working set of the current and preceding draw.
-            self.cache
-                .tiles
-                .retain(|_, tile| self.generation.wrapping_sub(tile.used) <= 1);
-            self.cache.bytes = self
-                .cache
-                .tiles
-                .values()
-                .map(|t| t.after.data().len() + t.before.as_ref().map_or(0, |p| p.data().len()))
-                .sum();
-            if self.cache.bytes + bytes > LIMIT {
+            self.cache.trim(self.generation);
+            if self.cache.bytes + bytes > limit {
                 return draw(self);
             }
         }
@@ -143,11 +277,24 @@ impl Ui {
             key,
             Tile {
                 used: self.generation,
+                prefetched: false,
                 before,
                 after,
             },
         );
         self.cache.bytes += bytes;
+    }
+}
+
+impl Cache {
+    fn trim(&mut self, generation: u64) {
+        self.tiles
+            .retain(|_, tile| tile.prefetched || generation.wrapping_sub(tile.used) <= 1);
+        self.bytes = self
+            .tiles
+            .values()
+            .map(|t| t.after.data().len() + t.before.as_ref().map_or(0, |p| p.data().len()))
+            .sum();
     }
 }
 

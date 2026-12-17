@@ -325,12 +325,17 @@ impl Ui {
             self.rect(x + 19, 22, 330, 198, 0x050914);
             self.outline(x + 20, 23, 328, 196, 2, 0xa9d6e2);
             if let Some(Some(img)) = self.art.places.get(&place.id) {
-                Self::blit(
-                    &mut self.canvas,
-                    img.as_ref(),
-                    [x + 23, 26, 322, 190],
-                    0.33 + self.motion.slide() * 0.67,
-                );
+                // Blend directly from the current preview. Reusing a
+                // composited image would bake in the opening opacity.
+                let dest = [x + 23, 26, 322, 190];
+                let opacity = 0.33 + self.motion.slide() * 0.67;
+                if !self
+                    .cache
+                    .scaled
+                    .paint(&mut self.canvas, img, None, dest, opacity, None)
+                {
+                    Self::blit(&mut self.canvas, img.as_ref(), dest, opacity);
+                }
             }
         }
         self.list_frame(x, y, w, h, list, true);

@@ -1033,8 +1033,10 @@ impl System {
         pacing.matches = matches;
         pacing.between = gap == 2 && matches.is_some_and(|matches| matches.smooth());
         pacing.shown += pacing.between as u64;
-        // the next frame gets in betweens too while the title sticks to every other refresh
-        self.gpu.set_twins(gap == 2);
+        // A load can end with two pictures already in flight. Prepare
+        // the first pair on resumption, still requiring a two-tick gap
+        // and a match on the selected transfer before showing it.
+        self.gpu.set_twins(gap == 2 || (gap > 2 && self.gpu.phase_sampling()));
     }
 
     /// draws an in between picture for every two of the title's from now on (when it draws every other refresh, see pace), or stops
