@@ -33,6 +33,7 @@ pub(super) struct Cache {
     drawing: bool,
     primed: u8,
     prepared: u8,
+    touched: usize,
     app: u8,
     rows: Option<Pixmap>,
     staging: Option<(Pixmap, Vec<Option<crate::battle::Unit>>)>,
@@ -41,10 +42,24 @@ pub(super) struct Cache {
 }
 
 impl Ui {
+    // A transparent canvas can still be backed by shared zero pages.
+    // Spread the first writes over spare ticks before the field appears.
+    // The cache is reset on resize and the live pixels stay unchanged.
+    fn prepare_canvas(&mut self) {
+        let data = self.canvas.data_mut();
+        let start = self.cache.touched;
+        let end = (start + (1 << 20)).min(data.len());
+        for byte in data[start..end].iter_mut().step_by(4096) {
+            *byte = std::hint::black_box(*byte);
+        }
+        self.cache.touched = end;
+    }
+
     // One transparent background per spare refresh. The four compact
     // chart sizes correspond to key hints and the area banner. Actual
     // draws must still match the tile bounds and underlying pixels.
     pub(crate) fn prepare_static_art(&mut self) {
+        self.prepare_canvas();
         let i = self.cache.primed;
         if i > 4 {
             return self.prepare_app_tile();
@@ -96,14 +111,7 @@ impl Ui {
         }) else {
             return;
         };
-        // Spread first writes to lazily allocated canvas pages across
-        // spare ticks without changing any pixels on the live overlay.
-        let data = self.canvas.data_mut();
-        let start = data.len() * index / TILES;
-        let end = data.len() * (index + 1) / TILES;
-        for byte in data[start..end].iter_mut().step_by(4096) {
-            *byte = std::hint::black_box(*byte);
-        }
+        self.prepare_canvas();
         let damage = std::mem::take(&mut self.damage);
         std::mem::swap(&mut self.canvas, &mut staging);
         if index == 0 {

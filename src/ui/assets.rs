@@ -407,7 +407,7 @@ impl Art {
                 .unwrap_or_default()
         });
         let bust_sheet = read(t, "tex/stbustup.ttd").unwrap_or_default();
-        Self {
+        let mut art = Self {
             font,
             difficulty,
             sheets,
@@ -418,7 +418,14 @@ impl Art {
             split_busts: HashMap::new(),
             faces: HashMap::new(),
             places: HashMap::new(),
+        };
+        // The first world frame already uploads the scene textures.
+        // Decode the three static region sheets with the other map art
+        // before playback starts. Visibility still comes from the live map.
+        for id in 101..=103 {
+            art.world(t, id);
         }
+        art
     }
     pub fn place(&mut self, title: &Title, id: u16) {
         if id > 32 {
