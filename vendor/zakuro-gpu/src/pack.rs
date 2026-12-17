@@ -223,8 +223,8 @@ impl Pack {
         self.queue(ids, Hints::Party(ids.len()));
     }
 
-    /// Keep the leading party entries when a file arrives. UI sheets may
-    /// yield to other scenes until a read confirms the party is loading.
+    /// Prefer the leading party entries over UI sheets. A scene layer
+    /// can borrow portrait space until a read confirms the party is loading.
     pub fn prioritize_scene(&self, ids: &[u64], party: usize) {
         self.queue(ids, Hints::Party(party));
     }
@@ -403,13 +403,24 @@ impl Plan {
             // layers and the actual party, even while a job is blocked.
             let incoming = q.file.iter().any(|p| p.ptr_eq(job));
             let keep = if incoming { q.pinned } else { q.priority.len() };
-            let protected = |m| q.priority[..keep].iter().chain(&q.file).chain(&q.previous).any(|p| p.ptr_eq(m));
+            let active = |m| q.file.iter().chain(&q.previous).any(|p| p.ptr_eq(m));
+            let protected = |m| active(m) || q.priority[..keep].iter().any(|p| p.ptr_eq(m));
             // An oversized party portrait can remain blocked by the
             // active roster. Do not clear the whole window on a request
             // that still would not fit after evicting every unused hint.
             let evict = protected(job).then(|| {
                 let available = q.ahead.iter().filter(|(m, _)| !protected(m)).map(|(_, n)| n).sum::<usize>();
                 if bytes > q.remaining + available {
+                    // A warm startup can fit a single large portrait that
+                    // was blocked on the cold run. Allow a real dialogue
+                    // layer to borrow it only if that makes the job fit.
+                    // A confirmed battle keeps its entire prediction.
+                    if incoming && q.grace > 0 && q.pinned < q.priority.len() {
+                        return q.ahead.iter().enumerate()
+                            .filter(|(_, (m, size))| !active(m) && protected(m) && bytes <= q.remaining + available + size)
+                            .max_by_key(|(_, (_, size))| *size)
+                            .map(|(i, _)| i);
+                    }
                     return None;
                 }
                 q.ahead.iter().rposition(|(m, _)| !protected(m) && !q.priority[keep..].iter().any(|p| p.ptr_eq(m)))
@@ -1502,6 +1513,40 @@ mod tests {
         assert!(ready(1) && ready(2) && ready(3));
         assert_eq!(plan.lock().unwrap().remaining, 0);
         assert_eq!(pack.counts(), (5, 2));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn warm_portraits_leave_room_for_two_incoming_dialogue_layers() {
+        let dir = std::env::temp_dir().join(format!("zakuro-pack-warm-layers-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for key in 1..=5 {
+            let w = if key == 2 { 16 } else { 8 };
+            write_png(&dir.join(format!("tex1_{w}x{w}_{key:016X}_0.png")), w, w,
+                &[key as u8, 10, 20, 255].repeat((w * w) as usize));
+        }
+        let mut pack = Pack::open_with(&dir, &Rules { exclude: vec![], prewarm: true }).unwrap();
+        pack.anticipate(&[], 16, |_| {});
+        let plan = &pack.history.as_ref().unwrap().plan;
+        let size = |key| pack.materials[&key].estimate(16).unwrap();
+        let ready = |key| matches!(*pack.materials[&key].state.lock().unwrap(), State::Ahead { .. });
+        {
+            let mut q = plan.lock().unwrap();
+            q.remaining = size(1) + size(2);
+            q.running = true;
+        }
+        pack.prioritize_scene(&[1, 2, 3], 2);
+        Plan::run(plan.clone());
+        assert!(ready(1) && ready(2) && !ready(3));
+        for layer in [4, 5] {
+            plan.lock().unwrap().running = true;
+            pack.preview_layer(&[layer]);
+            Plan::run(plan.clone());
+        }
+        assert!(ready(1) && !ready(2) && ready(3) && ready(4) && ready(5));
+        assert_eq!(plan.lock().unwrap().remaining, size(2) - 3 * size(1));
+        assert_eq!(pack.counts(), (5, 0));
+        assert!(pack.history.as_ref().unwrap().seen.lock().unwrap().1.is_empty());
         std::fs::remove_dir_all(dir).unwrap();
     }
 
