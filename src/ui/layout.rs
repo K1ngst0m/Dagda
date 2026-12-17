@@ -9,6 +9,9 @@ pub struct Fit {
     anchor: (f32, f32),
     swap_sheet: bool,
     book: bool,
+    data: bool,
+    journal: bool,
+    partners: bool,
     split: u32,
 }
 impl Default for Fit {
@@ -18,6 +21,9 @@ impl Default for Fit {
             anchor: (0.5, 0.5),
             swap_sheet: false,
             book: false,
+            data: false,
+            journal: false,
+            partners: false,
             split: 0,
         }
     }
@@ -53,6 +59,14 @@ impl Fit {
             anchor,
             swap_sheet: view.swap_sheet,
             book: view.compendium(),
+            data: view.demon_data,
+            journal: view.page == Page::List && view.mode == crate::journal::MODE,
+            partners: view.page == Page::List
+                && view.choice.is_none()
+                && matches!(
+                    view.mode,
+                    crate::camp::PARTNER | crate::database::PARTNER_SKILLS
+                ),
             // Split only through transparent space between the two groups.
             split: if view.battle_bar() {
                 730
@@ -106,10 +120,19 @@ impl Fit {
                 l.gutter = 0.;
             }
             l.split = self.split;
-        } else if self.book {
+        } else if self.book || self.data || self.partners || self.journal {
             let gh = (h as f32).min(w as f32 / aspect);
             let gw = gh * aspect;
-            let (x, scale) = crate::controls::book_layout(gw, gh, l.scale);
+            let (x, scale) = if self.partners {
+                crate::controls::partner_layout(gw, gh, l.scale)
+            } else if self.journal {
+                let (inset, scale, _) = crate::journal::layout(gw, gh, l.scale);
+                (inset, scale)
+            } else if self.data {
+                crate::controls::data_layout(gw, gh, l.scale)
+            } else {
+                crate::controls::book_layout(gw, gh, l.scale)
+            };
             l.scale = scale;
             l.left = (w as f32 - gw) * 0.5 + x;
             l.top = (h as f32 - H as f32 * scale) * 0.5;

@@ -165,6 +165,19 @@ fn camp_notices_propagate_to_parents_and_follow_story_flags() {
     assert!(notice(51, &[0; 8], |n| matches!(n, 0x464 | 0x4ca)));
     assert!(!notice(56, &[0; 8], |n| matches!(n, 0x464 | 0x4ca)));
 }
+// Camp builds all three inventory grids when opened. An empty grid
+// rejects A without creating a list task or a separate message.
+fn empty_bag(m: &Memory, camp: u32, command: u8) -> bool {
+    let grid = match command {
+        11 => 0,
+        13 => 1,
+        14 => 2,
+        _ => return false,
+    };
+    camp.checked_add(0xc0 + 100 * grid + 0x1c)
+        .and_then(|a| m.plain_read32(a))
+        == Some(0)
+}
 pub fn camp(m: &Memory) -> Option<Camp> {
     let ptr = m.plain_read32(0x57f108)?;
     let root = words::<0xc0>(m, ptr)?;
@@ -193,10 +206,11 @@ pub fn camp(m: &Memory) -> Option<Camp> {
             }
             Some(Command {
                 // Disabled commands keep their position (0x217f14).
-                dim: (0..5).any(|n| {
-                    let flag = half(&data, 0x5a + 2 * n);
-                    flag != 0 && bit(m, save + 0x5558, flag)
-                }),
+                dim: empty_bag(m, ptr, data[0])
+                    || (0..5).any(|n| {
+                        let flag = half(&data, 0x5a + 2 * n);
+                        flag != 0 && bit(m, save + 0x5558, flag)
+                    }),
                 notice: notice(data[0], &flags, |n| bit(m, save + 0x5558, n)),
                 id: data[0],
                 help: text(&m.text_codec, &data[4..86]),

@@ -180,6 +180,12 @@ pub fn skill_change(m: &Memory) -> Option<List> {
         });
         list.skills.push(skill(m, Some(user), id));
     }
+    // The event proposes a fixed pair. The inspect cursor can move
+    // between those skills without changing the proposed source.
+    let cursor = word(&s, 0x74) as usize;
+    if let Some(item) = list.entries.get_mut(cursor) {
+        item.marker = crate::inventory::Marker::Inspected;
+    }
     (row + 1 < list.entries.len()).then_some(list)
 }
 

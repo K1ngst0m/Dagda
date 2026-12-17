@@ -13,6 +13,7 @@ pub enum Marker {
     Normal,
     Unavailable,
     Moving,
+    Inspected,
     Fresh,
     Thanks,
     Purchased,
@@ -402,9 +403,11 @@ pub fn list(m: &Memory, camp: &crate::menu::Camp) -> Option<List> {
         }
     }
     let (grid, ids, cap) = match (camp.state, cmd.id) {
+        // Item, Relics and Key Items own different controllers. In
+        // particular the two read-only lists never enter state 10.
         (10, 11) => (0, 0x21b0, 124),
-        (10, 13) => (1, 0x22a8, 1000),
-        (10, 14) => (2, 0x2a78, 120),
+        (15, 13) => (1, 0x22a8, 1000),
+        (16, 14) => (2, 0x2a78, 120),
         (17, _) => (3, 0x1b70, 200),
         (29, 19..=25 | 72..=78) => {
             let i = usize::from(if cmd.id >= 72 {

@@ -77,11 +77,11 @@ impl Ui {
 
     pub(super) fn party_preview(&mut self, game: &Game) {
         let x = PARTY_PREVIEW;
-        let width = crate::controls::PARTY_COMMAND_WIDTH;
+        let width = crate::controls::PARTY_RIGHT - x;
         let step = width / 4;
         for i in 0..12 {
             let row = i as i32 / 4;
-            let top = [145, 274, 365][row as usize];
+            let top = [74, 216, 322][row as usize];
             if i == 0 || i == 4 {
                 self.metal_row(x, top - 36, width, 33);
                 self.label(
@@ -100,13 +100,13 @@ impl Ui {
             let left = x + 2 + i as i32 % 4 * step;
             let w = step - 3;
             let Some(u) = game.roster.get(i).and_then(Option::as_ref) else {
-                self.shade(left, top, w, 87, 0x05090c, 202);
-                self.outline(left, top, w, 87, 1, 0x596977);
-                self.rect(left + w / 2 - 10, top + 43, 20, 2, 0x75919f);
+                self.shade(left, top, w, 102, 0x05090c, 202);
+                self.outline(left, top, w, 102, 1, 0x596977);
+                self.rect(left + w / 2 - 10, top + 50, 20, 2, 0x75919f);
                 continue;
             };
-            self.party_frame(left, top, w, 87, false);
-            self.bust(u.portrait, u.ailments, left + 2, top + 2, 35);
+            self.party_frame(left, top, w, 102, false);
+            self.bust(u.portrait, u.ailments, left + 2, top + 2, 43);
             let badge = if u.ailments != 0 {
                 self.condition_tile(u, left + w - 22, top + 4, 20);
                 24
@@ -114,18 +114,18 @@ impl Ui {
                 0
             };
             self.label(
-                left + 40,
-                top + 26,
-                22.,
+                left + 50,
+                top + 31,
+                25.,
                 LIGHT,
                 true,
                 &u.name,
-                w - 45 - badge,
+                w - 53 - badge,
             );
-            self.gauges(left + 10, top + 37, w - 21, u);
+            self.gauges(left + 10, top + 47, w - 21, u);
             let deployed = i >= 4 && game.roster.iter().take(4).flatten().any(|a| a.id == u.id);
             if u.lost() || deployed {
-                self.shade(left + 2, top + 2, w - 4, 83, 0x06101c, 183);
+                self.shade(left + 2, top + 2, w - 4, 98, 0x06101c, 183);
                 self.center(
                     left,
                     top + 52,

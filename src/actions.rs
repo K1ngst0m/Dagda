@@ -287,7 +287,7 @@ fn three_shop_controllers_and_their_receipt_use_distinct_commands() {
 pub fn camp_keys(v: View) -> impl Iterator<Item = (i32, i32, i32, Pad, &'static str)> {
     let camp = v.page == Page::Camp && !matches!(v.mode, 8 | 10 | 11);
     let camp_y = if crate::controls::camp_sidebar(v) {
-        crate::controls::PARTY_COMMAND_TOP + 114
+        crate::controls::PARTY_COMMAND_TOP + 112
     } else {
         602
     };
@@ -317,9 +317,12 @@ pub fn camp_keys(v: View) -> impl Iterator<Item = (i32, i32, i32, Pad, &'static 
             crate::i18n::SORT,
         ),
         (
-            v.page == Page::List && matches!(v.mode, 3 | crate::camp::APP) && enabled(v, Pad::X),
-            622,
-            22,
+            v.page == Page::List
+                && v.choice.is_none()
+                && matches!(v.mode, 3 | crate::camp::APP)
+                && enabled(v, Pad::X),
+            230,
+            503,
             147,
             Pad::X,
             crate::i18n::SORT,

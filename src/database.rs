@@ -361,7 +361,13 @@ fn analyze(m: &Memory) -> Option<List> {
     let status = root(m, 0x588fe8)?;
     let key = m.plain_read32(status + 0x598)?;
     if word(&ctl, 0x14) == 4 {
-        return status_tab(m, status, (key >> 16) as u16);
+        // The upper half of the unit key changes with the skill set.
+        // Read the active task just as the party status screen does.
+        return match m.plain_read32(status + 0x518)? {
+            3 => status_tab(m, status, 3),
+            0x18 => status_tab(m, status, 5),
+            _ => None,
+        };
     }
     let n = window(total, start, row, 10, 1024)?.len();
     for id in rotating_ids(&ctl[0x98..], key as u16, row as usize, n)? {
@@ -556,10 +562,12 @@ pub fn actions(mode: u8) -> &'static [(Pad, &'static str)] {
 pub fn action_origin(view: crate::game::View) -> (i32, i32) {
     if view.swap_sheet {
         (crate::controls::PARTY_X, 283)
-    } else if matches!(
-        view.mode,
-        crate::fusion::BOOK | crate::fusion::REGISTER | crate::fusion::PREVIOUS
-    ) {
+    } else if view.demon_data
+        || matches!(
+            view.mode,
+            crate::fusion::BOOK | crate::fusion::REGISTER | crate::fusion::PREVIOUS
+        )
+    {
         // An explicitly requested legend must leave the native page tabs clear.
         (actions_left(view.mode), 602)
     } else {

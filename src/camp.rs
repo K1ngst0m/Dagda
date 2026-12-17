@@ -23,7 +23,7 @@ pub fn partners(m: &Memory) -> Option<List> {
         // The partner selector stays alive on the skill tab. Only the
         // shared status task has the current skill index and its MP cost.
         let status = m.plain_read32(0x588fe8)?;
-        if !(0x100000..0x40000000).contains(&status) || m.plain_read32(status + 0x598)? >> 16 != 4 {
+        if !(0x100000..0x40000000).contains(&status) || m.plain_read32(status + 0x518)? != 3 {
             return None;
         }
         let mut list = crate::database::status_tab(m, status, 3)?;

@@ -90,6 +90,8 @@ std::thread_local! {
     static INTERFACE: std::cell::Cell<f32> = const { std::cell::Cell::new(1.) };
     static BOOK_SPLIT: std::cell::Cell<Option<BookPose>> = const { std::cell::Cell::new(None) };
     static BOOK_BUST: std::cell::Cell<Option<[f32;4]>> = const { std::cell::Cell::new(None) };
+    static QUEST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static PARTNER_DETAILS: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
     static PARTNERS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static INHERITANCE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static BOOK: std::cell::Cell<BookPage> = const { std::cell::Cell::new(BookPage::Closed) };
@@ -176,8 +178,12 @@ pub fn interface_size(percent: u8) {
     INTERFACE.set(f32::from(percent) / 100.);
 }
 
-pub fn partners(active: bool) {
+pub fn journal(active: bool) {
+    QUEST.set(active);
+}
+pub fn partners(active: bool, details: bool) {
     PARTNERS.set(active);
+    PARTNER_DETAILS.set(details);
 }
 pub fn inheritance(active: bool) {
     INHERITANCE.set(active);
@@ -193,12 +199,15 @@ pub fn book_split_bust(pose: Option<BookPose>) {
 #[derive(Clone, Copy, PartialEq)]
 enum BookPage {
     Closed,
+    Data,
     List,
     Quote,
     Leaving,
 }
 pub fn compendium(view: crate::game::View) {
-    let page = if !view.compendium() {
+    let page = if view.demon_data {
+        BookPage::Data
+    } else if !view.compendium() {
         BookPage::Closed
     } else if view.confirming || view.choice.is_some() {
         BookPage::Quote
@@ -378,12 +387,12 @@ fn camp_party_quad(
     let rows = CAMP_VIEW.get().max(5);
     let (x, y, s, ox, oy) =
         if l >= 259. && t >= 0. && b <= 19. && matches!(z, 240. | 245.) && tex != 0x0080_0040 {
-            (900., 52., 2.65, 259., 1.)
+            (31., 378., 2.72, 259., 1.)
         } else if t >= 219. && b <= 239. && r <= 166. && matches!(z, 54. | 55.) {
-            (515., 52., 2.4, 12., 220.)
+            (31., 324., 2.32, 12., 220.)
         } else if r <= 175. && t >= 0. && b <= 220. && matches!(z, 50. | 60. | 65. | 256.) {
-            let s = (591. / (18. * rows as f32 + 18.)).min(2.96);
-            (23., 52., s, 4., 2.)
+            let s = (274. / (18. * rows as f32 + 18.)).min(2.15);
+            (31., 38., s, 4., 2.)
         } else {
             return false;
         };
@@ -421,6 +430,21 @@ fn partner_quad(
 ) -> bool {
     use crate::controls::{PARTNER_LEFT, PARTNER_WIDTH};
     let z = vertices[0][0][2] * 256.;
+    if z == 125. {
+        // All the portrait tiles share the same right edge at guest x=400.
+        // Preserve overdraw, relative offsets and the slide between poses.
+        let scale = inverse.min(1.);
+        for v in vertices {
+            v[0][0] = 400. + (v[0][0] - 400.) * scale;
+            v[0][1] = 240. + (v[0][1] - 240.) * scale / inverse;
+        }
+        return true;
+    }
+    if !PARTNER_DETAILS.get() {
+        return false;
+    }
+    let scale = inverse.min(BASE / WIDE) / inverse * INTERFACE.get() / 3.;
+    let (inset, ui) = crate::controls::partner_layout(400. / inverse, 240., scale);
     // The original Next caption sits behind Asahi's coat. Keep the
     // native rail and group its three labels under the selector.
     if z == 127. && t >= 219. && b <= 235. && l >= 0. && r <= 400. {
@@ -431,12 +455,11 @@ fn partner_quad(
         } else {
             (1., 384.)
         };
-        let ui = inverse.min(BASE / WIDE) / inverse * INTERFACE.get() / 3.;
         for v in vertices {
             // The hem extends farther left than the face on this rail.
             let x =
-                PARTNER_LEFT as f32 + base * (PARTNER_WIDTH - 94) as f32 + (v[0][0] - origin) * 3.;
-            v[0][0] = 200. + (x - 640.) * ui * inverse;
+                PARTNER_LEFT as f32 + base * (PARTNER_WIDTH - 134) as f32 + (v[0][0] - origin) * 3.;
+            v[0][0] = (inset + x * ui) * inverse;
         }
         return true;
     }
@@ -445,7 +468,6 @@ fn partner_quad(
     if !(vitals || bio) {
         return false;
     }
-    let ui = inverse.min(BASE / WIDE) / inverse * INTERFACE.get() / 3.;
     trim_left(vertices, l, r);
     for v in vertices {
         let p = &mut v[0];
@@ -462,30 +484,128 @@ fn partner_quad(
             };
             (x * PARTNER_WIDTH as f32 / 278., 112. + y * 2.62)
         };
-        p[0] = 200. + (PARTNER_LEFT as f32 + x - 640.) * ui * inverse;
+        p[0] = (inset + (PARTNER_LEFT as f32 + x) * ui) * inverse;
         p[1] = 120. + (y - 360.) * ui;
     }
     true
 }
 
-// Align the compendium's details with the full height of the ten-row
-// selector. The amount due and the page tabs stay in their original rails.
+fn journal_quad(
+    inverse: f32,
+    solid: bool,
+    vertices: &mut [[zakuro_gpu::shader::Vec4; 16]],
+    t: f32,
+    b: f32,
+) {
+    use crate::journal::{layout, BODY_H, LEFT, TOP};
+    let ui = inverse.min(BASE / WIDE) / inverse * INTERFACE.get() / 3.;
+    let (inset, ui, paper) = layout(400. / inverse, 240., ui);
+    let left = inset + LEFT as f32 * ui;
+    let top = 120. + (TOP as f32 - 360.) * ui;
+    let scale = paper / 400.;
+    // The body occupies guest y=84..219. Add leading between its lines,
+    // keeping each glyph, page arrow and stamp uniformly scaled. Only the
+    // solid paper behind the text needs to grow to the new bounds.
+    let space = BODY_H as f32 * ui - 240. * scale;
+    let row = |y: f32| ((y - 84.) / 135.).clamp(0., 1.) * space;
+    let stamp = t == 193. && b == 249.;
+    let offset = if stamp {
+        space + 8. * scale
+    } else if t >= 219. {
+        space
+    } else if t >= 84. {
+        row((t + b) * 0.5)
+    } else {
+        0.
+    };
+    for v in vertices {
+        let p = &mut v[0];
+        let x = if solid {
+            p[0].clamp(0., 400.)
+        } else if stamp {
+            p[0] - 8.
+        } else {
+            p[0]
+        };
+        p[0] = (left + x * scale) * inverse;
+        p[1] = top + p[1] * scale + if solid { row(p[1]) } else { offset };
+    }
+}
+
+// Position the guest's stat rows between the list and the portrait.
 fn book_quad(
     inverse: f32,
     tex: u32,
     vertices: &mut [[zakuro_gpu::shader::Vec4; 16]],
     [l, t, r, b]: [f32; 4],
 ) -> bool {
-    use crate::controls::{book_layout, BOOK_ART_X, BOOK_STATS_X};
+    use crate::controls::{
+        book_layout, data_layout, BOOK_ART_X, BOOK_STATS_X, DATA_ART_X, DATA_STATS_X,
+    };
     let z = vertices[0][0][2] * 256.;
-    let art = z == 125. && tex == 0x0100_0100;
+    let data = BOOK.get() == BookPage::Data;
+    let art = z == 125. && (tex == 0x0100_0100 || (data && tex == 0x0200_0100));
     // The Mido nameplate shares these coordinates but uses depth zero.
     let sheet = t >= 35. && b <= 219. && r <= 215. && matches!(z, 32. | 33. | 35. | 40.);
-    if !art && !sheet {
+    let nav = data && z == 127. && t >= 219. && b <= 235. && l >= 0. && r <= 400.;
+    let rail = data && ((z == 127. && l < 0. && r > 400.) || (z == 0. && t >= 11. && b <= 33.));
+    if !art && !sheet && !nav && !rail {
         return false;
     }
+    if data && art {
+        // Keep the original right edge and full height. The game's depth
+        // order puts wings behind stats and legs in front of the footer.
+        for v in vertices {
+            v[0][0] = 400. + (v[0][0] - 400.) * inverse;
+        }
+        return true;
+    }
     let ui = inverse.min(BASE / WIDE) / inverse * INTERFACE.get() / 3.;
-    let (inset, ui) = book_layout(400. / inverse, 240., ui);
+    let (inset, ui) = if data {
+        data_layout(400. / inverse, 240., ui)
+    } else {
+        book_layout(400. / inverse, 240., ui)
+    };
+    let art_x = if data { DATA_ART_X } else { BOOK_ART_X } as f32;
+    let unit = 1. / inverse.max(1.);
+    let ceiling = 120. - 86. * unit;
+    let ground = 120. + 99. * unit;
+    if rail {
+        let center = vertices.iter().map(|v| v[2][0]).sum::<f32>() * 0.25;
+        for v in vertices {
+            let p = &mut v[0];
+            p[1] = if p[1] <= 35. {
+                ceiling + (p[1] - 34.) * unit
+            } else {
+                ground + (p[1] - 219.) * unit
+            };
+            if z == 0. {
+                p[0] = (inset + (p[0] - 12.) * unit) * inverse;
+            } else if inverse < 1. && t != 33. {
+                v[2][0] = center + (v[2][0] - center) * inverse;
+            }
+        }
+        return true;
+    }
+    if nav {
+        // The guest puts Next under the portrait. Keep all three glyph
+        // groups left of the lowest split tile (Senri's foot at x=98).
+        let safe = 400. / inverse - (400. - 98.);
+        let offset = inset.min((safe - 126.).max(0.));
+        let scale = unit.min((safe - offset) / 126.);
+        let (anchor, origin) = if l < 100. {
+            (4., 16.)
+        } else if l < 300. {
+            (63., 200.)
+        } else {
+            (122., 384.)
+        };
+        for v in vertices {
+            v[0][0] = (offset + (anchor + v[0][0] - origin) * scale) * inverse;
+            v[0][1] = ground + 8. * unit + (v[0][1] - 227.) * scale;
+        }
+        return true;
+    }
     if sheet {
         // The guest continues drawing its left-aligned stats over the
         // returning host. Our middle column would cover Mido's face.
@@ -496,7 +616,7 @@ fn book_quad(
             return true;
         }
         trim_left(vertices, l, r);
-        let x = BOOK_STATS_X as f32;
+        let x = if data { DATA_STATS_X } else { BOOK_STATS_X } as f32;
         // Move each row as a unit. Scaling its icons, font and plates
         // separately along y would stretch every guest glyph.
         let quote = BOOK.get() == BookPage::Quote;
@@ -522,7 +642,8 @@ fn book_quad(
         } else {
             (0., 181., 205., if quote { 338. } else { 584. })
         };
-        let scale = (BOOK_ART_X as f32 - x - 16.) / span;
+        let gutter = if data { 8. } else { 16. };
+        let scale = (art_x - x - gutter) / span;
         let left = if quote && !(112. ..192.).contains(&t) {
             42.
         } else {
@@ -541,7 +662,7 @@ fn book_quad(
             p[1] = 120. + (dy - 360.) * ui;
         }
     } else {
-        let left = inset + BOOK_ART_X as f32 * ui;
+        let left = inset + art_x * ui;
         let width = 400. / inverse - left - inset;
         let single = r - l == 256. && b - t == 256.;
         // The cursor moves before the old sprite retires. Use the new
@@ -556,6 +677,7 @@ fn book_quad(
             } else if let Some(BookPose {
                 bounds: [x, y, x1, y1],
                 framed,
+                ..
             }) = BOOK_SPLIT.get().filter(|_| !single)
             {
                 (x, y, x1 - x, y1 - y, y1 >= 239., framed)
@@ -586,15 +708,30 @@ fn book_quad(
             )
         };
         let edge = left + (width - w * zoom).max(0.) * if framed { 0.50 } else { 0.12 };
-        let bottom = top + (floor - cap) / zoom;
-        let slope = (vertices[3][2][1] - vertices[0][2][1]) / (b - t).max(1.);
-        for v in vertices {
-            let y = v[0][1].min(bottom);
-            v[2][1] += (y - v[0][1]) * slope;
-            let p = &mut v[0];
-            p[0] = (edge + (p[0] - origin) * zoom) * inverse;
-            p[1] = cap + (y - top) * zoom;
-        }
+        return project_portrait(
+            vertices,
+            [origin, top, b - t],
+            [edge, cap, floor, zoom],
+            inverse,
+        );
+    }
+    true
+}
+
+fn project_portrait(
+    vertices: &mut [[zakuro_gpu::shader::Vec4; 16]],
+    [origin, top, tile_h]: [f32; 3],
+    [edge, cap, floor, zoom]: [f32; 4],
+    inverse: f32,
+) -> bool {
+    let bottom = top + (floor - cap) / zoom;
+    let slope = (vertices[3][2][1] - vertices[0][2][1]) / tile_h.max(1.);
+    for v in vertices {
+        let y = v[0][1].min(bottom);
+        v[2][1] += (y - v[0][1]) * slope;
+        let p = &mut v[0];
+        p[0] = (edge + (p[0] - origin) * zoom) * inverse;
+        p[1] = cap + (y - top) * zoom;
     }
     true
 }
@@ -1031,6 +1168,19 @@ pub fn overlay(
         min_y = min_y.min(v[0][1]);
         max_y = max_y.max(v[0][1]);
     }
+    if QUEST.get() {
+        let depth = vertices[0][0][2] * 256.;
+        if (115. ..=155.).contains(&depth) {
+            journal_quad(
+                inverse,
+                regs[REG_TEXTURE_CONFIG] & 1 == 0,
+                vertices,
+                min_y,
+                max_y,
+            );
+            return;
+        }
+    }
     if CAMP_VIEW.get() != 0
         && camp_party_quad(inverse, dimensions, vertices, [min_x, min_y, max_x, max_y])
     {
@@ -1465,12 +1615,106 @@ mod planes {
         interface_size(100);
     }
     #[test]
+    fn journal_keeps_glyphs_and_stamp_square_and_the_last_row_clickable() {
+        use crate::game::{Page, View};
+        for aspect in [TALL, BASE, WIDE, ULTRA] {
+            let inv = BASE / aspect;
+            let v = View {
+                page: Page::List,
+                mode: crate::journal::MODE,
+                count: 10,
+                ready: true,
+                shortcuts: 27,
+                ..Default::default()
+            };
+            for percent in [70, 90, 100] {
+                interface_size(percent);
+                let host = crate::ui::layout::Fit::for_view(v, percent).layout(
+                    ((720. * aspect).round() as u32, 720),
+                    aspect,
+                    false,
+                );
+                let (x, y, w, h) = crate::controls::geometry(v);
+                let transform = |l: f32, t: f32, r: f32, b: f32| {
+                    let mut q = [[[0.; 4]; 16]; 2];
+                    q[0][0] = [l, t, 0., 1.];
+                    q[1][0] = [r, b, 0., 1.];
+                    journal_quad(inv, false, &mut q, t, b);
+                    let dx = (q[1][0][0] - q[0][0][0]) / inv / (r - l);
+                    let dy = (q[1][0][1] - q[0][0][1]) / (b - t);
+                    assert!((dx - dy).abs() < 0.0001);
+                    q
+                };
+                let glyph = transform(0., 84., 16., 100.);
+                let next = transform(0., 100., 16., 116.);
+                assert!(glyph[0][0][0] / inv * 3. > host.left + (x + w + 20) as f32 * host.scale);
+                assert!(glyph[1][0][1] < next[0][0][1]);
+                let stamp = transform(262., 193., 408., 249.);
+                assert!(stamp[1][0][1] <= 240. && stamp[1][0][0] <= 400.);
+                let point = host
+                    .point(
+                        host.left + (x + w / 2) as f32 * host.scale,
+                        host.top + (y + 10 * h - 1) as f32 * host.scale,
+                    )
+                    .unwrap();
+                assert!(matches!(
+                    crate::controls::hit_test(v, point),
+                    Some(crate::controls::Intent::Row(9))
+                ));
+            }
+        }
+        interface_size(100);
+    }
+
+    #[test]
+    fn demon_data_preserves_guest_crops_and_layers() {
+        BOOK.set(BookPage::Data);
+        for aspect in [TALL, BASE, WIDE, ULTRA] {
+            let inv = BASE / aspect;
+            for percent in [70, 90, 100] {
+                interface_size(percent);
+                let draw = |tex, l: f32, t: f32, r: f32, b: f32| {
+                    let mut q = [[[0.; 4]; 16]; 4];
+                    q[0][0] = [l, t, 125. / 256., 1.];
+                    q[3][0] = [r, b, 125. / 256., 1.];
+                    q[3][2] = [1., 1., 0., 0.];
+                    assert!(book_quad(inv, tex, &mut q, [l, t, r, b]));
+                    assert_eq!([q[0][0][1], q[3][0][1]], [t, b]);
+                    assert_eq!(q[0][0][2], 125. / 256.);
+                    assert!(((400. - q[3][0][0]) / inv - (400. - r)).abs() < 0.001);
+                    assert_eq!(q[3][2], [1., 1., 0., 0.]);
+                    assert!(((q[3][0][0] - q[0][0][0]) / inv - (r - l)).abs() < 0.001);
+                    q
+                };
+                let a = draw(0x0100_0100, 98., 196., 146., 240.);
+                let b = draw(0x0100_0100, 146., 86., 202., 240.);
+                assert_eq!(a[3][0][0], b[0][0][0]);
+                let full = draw(0x0100_0100, 146., -16., 402., 240.);
+                assert!(full[3][0][0] >= 400.);
+                let h = draw(0x0200_0100, -54., -8., 458., 248.);
+                assert!(h[0][0][0] < full[0][0][0]);
+                let mut end = 0.;
+                for (left, right) in [(16., 58.), (188., 212.), (342., 384.)] {
+                    let mut nav = [[[0.; 4]; 16]; 4];
+                    nav[0][0] = [left, 219., 127. / 256., 1.];
+                    nav[3][0] = [right, 235., 127. / 256., 1.];
+                    assert!(book_quad(inv, 0, &mut nav, [left, 219., right, 235.]));
+                    assert!(nav[0][0][0] > end);
+                    end = nav[3][0][0];
+                }
+                assert!(end < a[0][0][0]);
+            }
+        }
+        BOOK.set(BookPage::Closed);
+        interface_size(100);
+    }
+    #[test]
     fn book_rows_keep_guest_proportions_and_the_figure_ends_at_the_page_rail() {
         for aspect in [TALL, BASE, WIDE, ULTRA] {
             let inv = BASE / aspect;
             for percent in [70, 90, 100] {
                 interface_size(percent);
-                for page in [BookPage::List, BookPage::Quote] {
+                for page in [BookPage::List, BookPage::Data, BookPage::Quote] {
                     BOOK.set(page);
                     for y in [38., 42., 61., 80., 112., 176., 192., 205.] {
                         let mut q = [[[0.; 4]; 16]; 4];
@@ -1589,6 +1833,9 @@ mod planes {
                     assert!(partner_quad(BASE / aspect, &mut q, [l, t, r, b]));
                     q.map(|v| (v[0][0] * width as f32 / 400., v[0][1] * 3.))
                 };
+                let [a, edge] = draw(146., 0., 400., 254., 125.);
+                assert!((edge.0 - width as f32).abs() < 0.1);
+                assert!(((edge.0 - a.0) - (edge.1 - a.1)).abs() < 0.1);
                 let [tl, br] = draw(2., 85., 244., 157., 130.);
                 assert!((tl.0 - host.left - x as f32 * host.scale).abs() < 0.1);
                 assert!((br.0 - host.left - (x + 4 * w) as f32 * host.scale).abs() < 0.1);

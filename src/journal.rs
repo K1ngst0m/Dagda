@@ -6,6 +6,20 @@ use crate::{
 };
 use zakuro_core::{memory::Memory, services::hid::PadState as Pad};
 pub const MODE: u8 = 100;
+pub const LEFT: i32 = 468;
+pub const TOP: i32 = 46;
+pub const ROW_H: i32 = 55;
+pub const BODY_H: i32 = 612;
+// Reserve the ten visible rows at the same scale as their hit regions.
+// Give the original request sheet all remaining width up to the point
+// where its text would exceed the available height.
+pub fn layout(width: f32, height: f32, scale: f32) -> (f32, f32, f32) {
+    let scale = (scale * 1.08).min(height / 720.).min(width / 1280.);
+    let paper = (width - (LEFT + 16) as f32 * scale).min(990. * scale);
+    let inset = (width - ((LEFT + 16) as f32 * scale + paper)) * 0.5;
+    (inset, scale, paper)
+}
+pub const ROWS: usize = 10;
 fn name(m: &Memory, id: u16) -> Option<String> {
     for slot in [0x1b, 0x1c] {
         let Some(t) = table(m, slot, 0) else { continue };
@@ -30,15 +44,16 @@ pub fn read(m: &Memory) -> Option<List> {
         (0x9ac, 0xad6, 250)
     };
     let total = word(&q, grid + 28) as usize;
-    let selected = word(&q, grid + 32) as usize + word(&q, grid + 36) as usize;
-    if total > max || selected >= total {
+    // Follow the guest's single scroll window. Left/right page by a
+    // screenful; only up/down move one row within it.
+    let row = word(&q, grid + 32) as usize;
+    let start = word(&q, grid + 36) as usize;
+    if total > max || start >= total || row >= ROWS.min(total - start) {
         return None;
     }
-    // Keep all four click targets stable while the pad moves to a row.
-    let start = selected / 4 * 4;
     let mut entries = vec![];
     let base = m.plain_read32(0x57f69c)?.checked_add(0x57f8)?;
-    for i in start..total.min(start + 4) {
+    for i in start..total.min(start + ROWS) {
         let id = half(&q, ids + 2 * i);
         let name = name(m, id).unwrap_or_else(|| format!("#{id}"));
         let flags = if id < 400 {
@@ -66,7 +81,7 @@ pub fn read(m: &Memory) -> Option<List> {
         entries,
         start: start as u16,
         total: total as u16,
-        row: (selected - start) as u8,
+        row: row as u8,
         ready: word(&q, 4) == 2,
         ..Default::default()
     })
@@ -123,10 +138,10 @@ pub fn buttons(mask: u16) -> impl Iterator<Item = (i32, i32, i32, Pad, &'static 
     .copied()
     .unwrap_or("");
     [
-        (!label.is_empty()).then_some((925, 652, 140, Pad::L, label)),
-        (!label.is_empty()).then_some((1090, 652, 140, Pad::R, label)),
-        (mask & 8 != 0).then_some((925, 696, 140, Pad::X, crate::i18n::SORT)),
-        (mask & 16 != 0).then_some((1090, 696, 140, Pad::B, crate::i18n::BACK)),
+        (!label.is_empty()).then_some((20, 684, 57, Pad::L, label)),
+        (!label.is_empty()).then_some((178, 684, 57, Pad::R, label)),
+        (mask & 8 != 0).then_some((238, 684, 104, Pad::X, crate::i18n::SORT)),
+        (mask & 16 != 0).then_some((345, 684, 104, Pad::B, crate::i18n::BACK)),
     ]
     .into_iter()
     .flatten()

@@ -331,6 +331,14 @@ impl Ui {
         );
     }
     pub(super) fn partner_face(&mut self, id: u16, x: i32, y: i32, size: i32) {
+        self.partner_icon(id, [x, y, size, size], false);
+    }
+    pub(super) fn partner_icon(
+        &mut self,
+        id: u16,
+        [x, y, width, height]: [i32; 4],
+        crop_to_ink: bool,
+    ) {
         let key = match id {
             0x317 => "isabeau",
             0x318 => "asahi",
@@ -347,6 +355,22 @@ impl Ui {
         let Some(img) = self.art.sheets.get(key) else {
             return;
         };
+        if crop_to_ink {
+            if let Some(rect) = self.art.partner_bounds.get(key) {
+                let (w, h) = (rect.width() as i32, rect.height() as i32);
+                let cut = (h * width / height).clamp(1, w);
+                let used = (cut * height / h).max(1);
+                self.art(
+                    key,
+                    [rect.left() + (w - cut) / 2, rect.top(), cut, h],
+                    [x + (width - used) / 2, y, used, height],
+                    0xffffff,
+                    1.,
+                );
+                return;
+            }
+        }
+        let size = width.min(height);
         let n = (img.width().min(img.height()) * 3 / 4) as i32;
         if n == 0 {
             return;

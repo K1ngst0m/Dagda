@@ -88,6 +88,8 @@ pub struct View {
     pub stock_source: Option<u8>,
     pub unit_zoom: bool,
     pub swap_sheet: bool,
+    pub demon_data: bool,
+    pub bag_sort: bool,
     pub price_visible: bool,
     pub mido_line: bool,
     pub shop_current: bool,
@@ -490,6 +492,14 @@ impl Game {
             }
             let list = crate::inventory::sort_menu(mem)
                 .or_else(|| camp.as_ref().and_then(|c| crate::inventory::list(mem, c)));
+            // The same sorting dialog is shared by several camp pages.
+            // Keep the underlying artwork in the owner's coordinate system.
+            // L/R can leave the list unavailable for 18 ticks, while
+            // the upper status sheet is still drawn by the same task.
+            next.demon_data = camp.as_ref().is_some_and(|c| c.group == 7 && c.state == 36);
+            if let (Some(owner), Some(l)) = (&camp, &list) {
+                next.bag_sort = l.mode == 106 && matches!(owner.group, 3 | 9);
+            }
             self.install_list(list, &mut next, &mut changed);
             if next.page == Page::List && next.mode == crate::journal::MODE {
                 next.shortcuts = crate::journal::shortcuts(mem).unwrap_or_default();
@@ -597,7 +607,10 @@ impl Game {
         };
         crate::projection::swap_sheet(next.swap_sheet);
         crate::projection::caster_sheet(next.page == Page::List && next.mode == 2);
-        let partners = if crate::controls::camp_sidebar(next) {
+        let partners = if crate::controls::camp_sidebar(next)
+            || next.bag_sort
+            || next.page == Page::List && matches!(next.mode, 3 | crate::camp::APP)
+        {
             mem.plain_read32(0x57f260)
                 .and_then(|p| mem.plain_read32(p.checked_add(0x324)?))
                 .filter(|n| (1..=12).contains(n))
@@ -1069,9 +1082,18 @@ impl Game {
             || next.mido_line
             || (next.page == Page::List
                 && matches!(next.mode, crate::fusion::COMPACT | crate::fusion::SEARCH));
+        let partner_tab =
+            next.page == Page::Camp && self.camp.as_ref().is_some_and(|c| c.state == 72);
         crate::projection::partners(
-            next.page == Page::List && next.mode == crate::camp::PARTNER && next.choice.is_none(),
+            partner_tab
+                || next.page == Page::List
+                    && matches!(
+                        next.mode,
+                        crate::camp::PARTNER | crate::database::PARTNER_SKILLS
+                    ),
+            next.choice.is_none(),
         );
+        crate::projection::journal(next.page == Page::List && next.mode == crate::journal::MODE);
         crate::projection::compendium(next);
         self.mido_offset = if search {
             (self.mido_offset + 1).min(14)

@@ -789,7 +789,9 @@ impl Ui {
         }
         let party_preview = crate::controls::camp_sidebar(game.view);
         if party_preview {
-            self.party_preview(game);
+            if !self.camp_contents(c) {
+                self.party_preview(game);
+            }
         } else if !targeting && !crate::controls::cathedral(game.view) {
             self.panel(550, 24, 180, 61);
             self.center(550, 65, 180, 32., AQUA, title);
@@ -1050,7 +1052,12 @@ impl Ui {
             let (l, y, width) = crate::controls::CATHEDRAL;
             self.strip(l, y - 26, width, 132);
         } else if party_preview {
-            self.strip(x, rail - 10, crate::controls::PARTY_COMMAND_WIDTH, 193);
+            self.strip(
+                crate::controls::CAMP_LEFT,
+                rail - 10,
+                crate::controls::PARTY_COMMAND_WIDTH,
+                193,
+            );
         } else {
             self.art(
                 "panel",
@@ -1146,7 +1153,7 @@ impl Ui {
                 if selected { 0xffffff } else { 0x1b160e },
                 1.,
             );
-            if cmd.dim && !selected {
+            if cmd.dim && (!selected || matches!(cmd.id, 11 | 13 | 14)) {
                 self.shade(
                     left + (w - side) / 2,
                     t + 70 - side,
@@ -1213,9 +1220,19 @@ impl Ui {
         if let Some(cmd) = c.entries.get(c.row as usize) {
             if party_preview {
                 let width = crate::controls::PARTY_COMMAND_WIDTH;
+                let x = crate::controls::CAMP_LEFT;
                 self.rect(x + 12, t + 112, width - 24, 1, 0x719fb0);
                 if !self.motion.inspecting() {
-                    self.center(x + 14, t + 144, width - 28, 23., LIGHT, &cmd.help);
+                    let empty = cmd.dim && matches!(cmd.id, 11 | 13 | 14);
+                    let help = if empty { crate::i18n::EMPTY } else { &cmd.help };
+                    self.center(
+                        x + 14,
+                        t + 144,
+                        width - 28,
+                        25.,
+                        if empty { AQUA } else { LIGHT },
+                        help,
+                    );
                 }
             } else {
                 self.panel(30, 648, 778, 49);
@@ -1233,7 +1250,9 @@ impl Ui {
                 && (view.page == Page::Camp
                     || matches!(
                         view.mode,
-                        2 | 108
+                        2 | 3
+                            | crate::camp::APP
+                            | 108
                             | 109
                             | crate::fusion::COMPACT
                             | crate::fusion::RECIPE
@@ -1312,7 +1331,7 @@ impl Ui {
     fn prompt(&mut self, game: &Game, hover: Option<u8>) {
         let c = game.choices.as_ref().unwrap();
         let (l, t, w, h) = crate::controls::geometry(game.view);
-        if crate::controls::partner_prompt(game.view) {
+        if crate::controls::partner_prompt(game.view) && !game.view.reading_question() {
             self.rect(0, 642, 1280, 78, 0x070b12);
         }
         if game.view.prompt_controls() {

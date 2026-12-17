@@ -256,7 +256,16 @@ impl Ui {
     pub(super) fn camp_contents(&mut self, c: &crate::menu::Camp) -> bool {
         if !c.equipment.is_empty() {
             let (left, top, width, step) = crate::controls::GEAR_SLOTS;
-            self.panel(left - 11, top - 15, width + 22, 7 * step + 33);
+            self.panel(left - 15, top - 65, width + 30, 7 * step + 80);
+            self.label(
+                left + 12,
+                top - 24,
+                34.,
+                AQUA,
+                true,
+                crate::i18n::EQUIPMENT,
+                width - 24,
+            );
             for (i, e) in c.equipment.iter().enumerate() {
                 let y = top + i as i32 * step;
                 let selected = i as u8 == c.row;
@@ -276,13 +285,13 @@ impl Ui {
                     177,
                 );
                 self.label(
-                    left + 280,
+                    left + 327,
                     y + 33,
                     26.,
                     if selected { AQUA } else { LIGHT },
                     true,
                     &e.name,
-                    326,
+                    width - 343,
                 );
             }
             true
@@ -421,20 +430,21 @@ impl Ui {
                     self.rect(left, top + 3, 3, h - 9, AQUA);
                 }
                 let dense = h < 70;
-                let size = if dense { 34 } else { 51 };
-                self.partner_face(e.id, left + 5, top + 3, size);
-                let text = left + size + 10;
-                let span = w - size - 17;
+                let size = if dense { 46 } else { 66 };
+                self.partner_icon(e.id, [left + 4, top + 4, size, h - 10], true);
+                let text = left + size + 7;
+                let span = w - size - 13;
                 let line = if dense { 16 } else { 23 };
                 let base = top + h - 9;
-                self.label(
+                self.draw_line(
                     text,
                     base - 2 * line,
-                    if dense { 19. } else { 23. },
+                    Self::type_size(if dense { 19. } else { 23. }),
                     if on { AQUA } else { LIGHT },
                     true,
                     &e.name,
                     span,
+                    false,
                 );
                 let (level, hp) = e.detail.split_once("   ").unwrap_or((&e.detail, ""));
                 self.label(
@@ -446,12 +456,11 @@ impl Ui {
                     level,
                     span,
                 );
-                self.label(
+                self.figures(
                     text,
                     base,
-                    if dense { 16. } else { 19. },
+                    Self::type_size(if dense { 16. } else { 19. }),
                     LIGHT,
-                    true,
                     hp,
                     span,
                 );
@@ -590,10 +599,19 @@ impl Ui {
             return;
         }
         if list.mode == crate::journal::MODE {
-            self.panel(x - 12, y - 11, 2 * w + 24, h * 2 + 21);
+            let height = h * list.entries.len() as i32;
+            self.panel(x - 14, y - 50, w + 34, height + 62);
+            self.scroll_rail(
+                x + w + 4,
+                y,
+                height,
+                list.start as usize,
+                list.entries.len(),
+                list.total as usize,
+            );
             for (i, e) in list.entries.iter().enumerate() {
-                let left = x + (i / 2) as i32 * w;
-                let top = y + h * (i % 2) as i32;
+                let left = x;
+                let top = y + h * i as i32;
                 let sel = i == list.row as usize;
                 if sel {
                     self.cursor(left, top, w - 2, h - 1);
@@ -604,7 +622,8 @@ impl Ui {
                     self.rect(left + w - 4, top, 3, h - 1, LIGHT);
                 }
                 use crate::inventory::Marker;
-                let mut title = left + 31;
+                let mut title = left + 39;
+                let top = top + (h - 41) / 2;
                 let tag = match e.marker {
                     Marker::Fresh => Some((crate::i18n::NEW, 0xf4ff36)),
                     Marker::Thanks => Some((crate::i18n::THANKS, 0xffaf32)),
@@ -630,30 +649,57 @@ impl Ui {
                     self.center(right - 81, top + 27, 78, 20., color, &e.detail);
                     right - 90
                 };
-                self.label(
-                    title,
-                    top + 27,
-                    23.,
-                    if sel { AQUA } else { LIGHT },
-                    true,
-                    &e.name,
-                    end - title,
-                );
+                let color = if sel { AQUA } else { LIGHT };
+                let width = end - title;
+                if self.pixels(&e.name, 23.) > width {
+                    let lines = self.wrap(std::slice::from_ref(&e.name), 20., true, width, 2);
+                    for (line, s) in lines.iter().enumerate() {
+                        let y = if lines.len() == 1 {
+                            top + 28
+                        } else {
+                            top + 15 + line as i32 * 24
+                        };
+                        self.draw_line(
+                            title,
+                            y,
+                            Self::type_size(20.),
+                            color,
+                            true,
+                            s,
+                            width,
+                            false,
+                        );
+                    }
+                } else {
+                    self.draw_line(
+                        title,
+                        top + 29,
+                        Self::type_size(25.),
+                        color,
+                        true,
+                        &e.name,
+                        width,
+                        false,
+                    );
+                }
             }
-            self.panel(902, 590, 358, 125);
-            self.center(912, 615, 241, 22., AQUA, &list.heading);
+            self.label(x + 4, y - 16, 28., AQUA, true, &list.heading, w - 100);
             self.center(
-                1153,
-                615,
-                94,
-                20.,
+                x + w - 96,
+                y - 16,
+                96,
+                21.,
                 LIGHT,
                 &format!("{} / {}", list.start + u16::from(list.row) + 1, list.total),
             );
             for (x, y, w, key, label) in crate::journal::buttons(game.view.shortcuts) {
+                if !self.motion.inspecting() {
+                    self.hints.hidden.push([x, y - 30, w, 42]);
+                    continue;
+                }
                 if matches!(key, Pad::L | Pad::R) {
                     let name = self.binding(key);
-                    let width = (self.pixels(&name, 21.) + 14).clamp(31, 64);
+                    let width = (self.pixels(&name, 21.) + 14).clamp(31, 47);
                     let left = if key == Pad::L {
                         x + 5
                     } else {
@@ -662,7 +708,7 @@ impl Ui {
                     let ink = if game.view.ready { 0xffffff } else { 0x828791 };
                     self.keycap(left, y - 25, width, 32, &name, ink);
                     if key == Pad::L {
-                        self.center(x + 70, y, 165, 22., LIGHT, label);
+                        self.center(x + 57, y, 101, 21., LIGHT, label);
                     }
                 } else {
                     self.hint(x, y, w, key, label, game.view.ready);
@@ -879,9 +925,11 @@ impl Ui {
             return;
         }
         if !search {
-            if matches!(list.mode, 3 | crate::camp::APP) {
-                // These lists retain the partner HUD and its Assist Gauge along the bottom.
-                self.floating_help(30, 549, 601, &list.help);
+            if game.view.demon_data
+                || game.view.bag_sort
+                || matches!(list.mode, 3 | crate::camp::APP)
+            {
+                self.strip_help(x - 14, y + height - 56, w + 28, &list.help);
             } else if list.mode == 109 {
                 self.floating_help(30, 516, 592, &list.help);
             } else if game.view.sorting_stock {
@@ -900,8 +948,8 @@ impl Ui {
                 self.help(&list.help);
             }
             self.camp_keys(game.view);
-            if list.mode == crate::camp::APP {
-                self.command_strip(Some(crate::i18n::BACK), crate::i18n::BUY, game.view.ready);
+            if list.mode == crate::camp::APP && self.motion.inspecting() {
+                self.command_strip(None, crate::i18n::BUY, game.view.ready);
             } else {
                 self.footer();
             }

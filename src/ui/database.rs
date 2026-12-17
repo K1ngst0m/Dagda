@@ -87,64 +87,33 @@ impl Ui {
             }
             self.strip_help(x - 16, y + height + 16, w + 32, &list.help);
         } else if view.mode == PARTNER_SKILLS {
-            self.panel(23, y - 11, 1234, 648 - y);
-            for (i, e) in list.entries.iter().enumerate() {
-                let l = x + i as i32 / 4 * w;
-                let top = y + i as i32 % 4 * h;
-                let selected = list.row as usize == i;
-                if selected {
-                    self.cursor(l, top, w - 6, h - 1);
-                } else {
-                    self.metal_row(l, top, w - 6, h - 1);
-                }
+            use crate::controls::{PARTNER_LEFT, PARTNER_WIDTH};
+            let height = h * list.entries.len() as i32;
+            self.strip(PARTNER_LEFT, y - 10, PARTNER_WIDTH, (height + 20).max(145));
+            self.list_frame(x, y, w, h, list, true);
+            for (i, (e, s)) in list.entries.iter().zip(&list.skills).enumerate() {
+                let top = y + i as i32 * h;
+                self.skill_strip((x, top + h / 2, w, h), e, s, i == list.row as usize);
                 if hover == Some(i as u8) {
-                    self.rect(l, top, 3, h - 2, LIGHT);
+                    self.rect(x + w - 4, top, 3, h - 2, LIGHT);
                 }
-                if let Some(icon) = e.icon {
-                    self.element(icon, l + 40, top + 5, 26);
-                }
-                self.label(
-                    l + 71,
-                    top + 25,
-                    23.,
-                    if selected { AQUA } else { LIGHT },
-                    true,
-                    &e.name,
-                    198,
-                );
-                self.label(l + 273, top + 25, 22., PALE, true, &e.detail, 79);
             }
-            let help_x = if list.entries.len() > 4 { 788 } else { 428 };
-            let base = if list.entries.len() > 4 {
-                y + 39
-            } else {
-                y + (633 - y) / 2
-            };
-            let start = if list.entries.len() > 4 { 788 } else { 820 };
-            self.learnable(
-                start,
-                base + if start == 788 { 46 } else { -26 },
-                1238 - start,
-                &list.learnable,
-            );
+            let l = x + w + 16;
+            let width = PARTNER_LEFT + PARTNER_WIDTH - l - 12;
+            self.learnable(l, y, width, &list.learnable);
             for (i, line) in self
-                .wrap(&list.help, 21., false, 1237 - help_x, 2)
+                .wrap(&list.help, 22., false, width, 5)
                 .iter()
                 .enumerate()
             {
-                self.label(
-                    help_x,
-                    base - 4 + 26 * i as i32,
-                    21.,
-                    LIGHT,
-                    false,
-                    line,
-                    1237 - help_x,
-                );
+                self.label(l, y + 70 + 26 * i as i32, 22., LIGHT, false, line, width);
             }
-            self.shade(0, 652, 1280, 68, BG, 244);
         } else if list.entries.is_empty() && matches!(view.mode, SKILLS | PROFILE) {
-            let shift = if view.swap_sheet { 623 } else { 0 };
+            let shift = if view.swap_sheet || view.demon_data {
+                623
+            } else {
+                0
+            };
             self.panel(693 - shift, 458, 464, 124);
             self.rect(693 - shift, 458, 464, 2, AQUA);
             self.label(711 - shift, 491, 23., AQUA, true, &list.heading, 422);
@@ -172,9 +141,17 @@ impl Ui {
                 w - 118
             } else if biography(view.mode) {
                 if let Some(label) = list.secondary.first() {
-                    self.center(x + w - 254, y - 20, 154, 22., LIGHT, label);
+                    if view.demon_data {
+                        self.center(x + w - 142, y - 20, 75, 19., LIGHT, label);
+                    } else {
+                        self.center(x + w - 254, y - 20, 154, 22., LIGHT, label);
+                    }
                 }
-                262
+                if view.demon_data {
+                    151
+                } else {
+                    262
+                }
             } else {
                 99
             };
@@ -190,7 +167,12 @@ impl Ui {
             } else {
                 format!("{} / {}", first + list.row as u16, list.total)
             };
-            self.center(x + w - 95, y - 21, 92, 20., PALE, &indicator);
+            let nw = if view.demon_data && biography(view.mode) {
+                66
+            } else {
+                92
+            };
+            self.center(x + w - nw - 3, y - 21, nw, 20., PALE, &indicator);
             let selectable = view.mode != LOG && !biography(view.mode);
             if selectable {
                 self.list_frame(x, y, w, h, list, true);
@@ -225,7 +207,11 @@ impl Ui {
                         selected,
                     );
                 } else if biography(view.mode) {
-                    self.label(x + 12, top + 27, 25., LIGHT, false, &e.name, w - 24);
+                    if view.demon_data {
+                        self.draw_line(x + 8, top + 27, 23., LIGHT, false, &e.name, w - 16, false);
+                    } else {
+                        self.label(x + 12, top + 27, 25., LIGHT, false, &e.name, w - 24);
+                    }
                 } else if view.mode == INBOX {
                     let fresh = e.marker == crate::inventory::Marker::Fresh;
                     let offset = if let Some(sender) = e.icon.and_then(mail_sender) {
@@ -297,7 +283,27 @@ impl Ui {
                     }
                 }
             }
-            if skill_page(view.mode) || view.mode == ORDER {
+            if view.demon_data {
+                if view.mode != PROFILE {
+                    if view.mode == ANALYZE && list.help.len() == 2 {
+                        self.strip(x - 15, y + height + 16, w + 30, 78);
+                        for (i, line) in list.help.iter().enumerate() {
+                            self.draw_line(
+                                x - 3,
+                                y + height + 48 + 29 * i as i32,
+                                23.,
+                                LIGHT,
+                                false,
+                                line,
+                                w + 6,
+                                false,
+                            );
+                        }
+                    } else {
+                        self.strip_help(x - 15, y + height + 16, w + 30, &list.help);
+                    }
+                }
+            } else if skill_page(view.mode) || view.mode == ORDER {
                 let mut top = y + height + 19;
                 if !view.swap_sheet
                     && (!list.learnable.is_empty()
@@ -326,6 +332,8 @@ impl Ui {
         let actions = crate::database::actions(view.mode);
         let (left, top) = action_origin(view);
         if (view.swap_sheet
+            || view.demon_data
+            || view.mode == PARTNER_SKILLS
             || matches!(
                 view.mode,
                 crate::fusion::BOOK | crate::fusion::REGISTER | crate::fusion::PREVIOUS
@@ -375,6 +383,11 @@ impl Ui {
     pub(super) fn skill_change(&mut self, list: &crate::inventory::List, confirming: bool) {
         let (x, w) = (57, 424);
         let last = list.entries.len() - 1;
+        let focus = list
+            .entries
+            .iter()
+            .position(|e| e.marker == crate::inventory::Marker::Inspected)
+            .unwrap_or(last);
         let row = usize::from(list.row);
         // Keep the two relevant skills above the reply box. The other
         // rows return if the player chooses Reconsider.
@@ -388,24 +401,34 @@ impl Ui {
         for i in 0..n {
             let k = if confirming { row } else { i };
             let top = y + h * i as i32;
-            self.metal_row(x, top, w, h);
-            if k == row {
-                self.rect(x, top, 5, h, 0xffcd5e);
+            let selected = !confirming && k == focus;
+            if selected {
+                self.focus_bar(x - 13, top, w + 13, h, true);
+            } else {
+                self.metal_row(x, top, w, h);
+                if k == row {
+                    self.rect(x, top, 5, h, 0xffcd5e);
+                }
             }
             self.skill_strip(
                 (x, top + h / 2, w, h),
                 &list.entries[k],
                 &list.skills[k],
-                false,
+                selected,
             );
         }
         self.center(x, bottom + 32, w, 24., AQUA, crate::i18n::CHANGED_SKILL);
-        self.focus_bar(x - 13, new - 3, w + 13, h + 6, true);
+        let selected = confirming || focus == last;
+        if selected {
+            self.focus_bar(x - 13, new - 3, w + 13, h + 6, true);
+        } else {
+            self.metal_row(x, new, w, h);
+        }
         self.skill_strip(
             (x, new + h / 2, w, h),
             &list.entries[last],
             &list.skills[last],
-            true,
+            selected,
         );
         if !confirming {
             self.floating_help(x - 15, new + h + 23, w + 30, &list.help);

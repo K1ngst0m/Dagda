@@ -42,9 +42,29 @@ pub fn book_layout(width: f32, height: f32, scale: f32) -> (f32, f32) {
     ((available - BOOK_ART_X as f32 * scale).max(0.) / 3., scale)
 }
 
+// Demon Data shares its three columns across Analyze, Skills and Profile.
+// Its portrait can cross the title and footer, unlike the summon quote.
+pub const DATA_STATS_X: i32 = 311;
+pub const DATA_ART_X: i32 = 702;
+pub fn data_layout(width: f32, height: f32, scale: f32) -> (f32, f32) {
+    let room = width - (height * (220. / 240.)).min(width * 0.53);
+    let scale = (scale * 1.06)
+        .min(height / 720.)
+        .min(room / DATA_ART_X as f32);
+    ((room - DATA_ART_X as f32 * scale).max(0.) * 0.50, scale)
+}
+
 pub const PARTNER_LEFT: i32 = 42;
 pub const PARTNER_WIDTH: i32 = 704;
 pub const PARTNER_HELP: i32 = 560;
+// Gaston's hand and Nozomi's sleeve reach just past halfway across the
+// source screen. Keep the list to their left without scaling the portrait.
+pub fn partner_layout(width: f32, height: f32, scale: f32) -> (f32, f32) {
+    let room = width - (0.90 * height).min(0.54 * width);
+    let extent = (PARTNER_LEFT + PARTNER_WIDTH) as f32;
+    let scale = scale.min(room / extent);
+    ((room - extent * scale).max(0.) * 0.5, scale)
+}
 pub const PARTNER_KEYS: [(i32, i32, Pad, &str); 3] = [
     (PARTNER_LEFT + 10, 162, Pad::L, crate::i18n::SKILLS),
     (PARTNER_LEFT + 178, 162, Pad::R, crate::i18n::SKILLS),
@@ -64,11 +84,12 @@ pub fn party_origin(width: f32, height: f32, scale: f32) -> (f32, f32) {
     let margin = (height - 860. * scale).max(0.) * 0.5;
     (0.15 * extra, height - 720. * scale - margin)
 }
-pub const PARTY_PREVIEW: i32 = 515;
-pub const PARTY_COMMAND_WIDTH: i32 = PARTY_RIGHT - PARTY_PREVIEW;
-pub const PARTY_COMMAND_TOP: i32 = 499;
+pub const PARTY_PREVIEW: i32 = 410;
+pub const CAMP_LEFT: i32 = 31;
+pub const PARTY_COMMAND_WIDTH: i32 = PARTY_RIGHT - CAMP_LEFT;
+pub const PARTY_COMMAND_TOP: i32 = 510;
 pub fn camp_sidebar(view: View) -> bool {
-    view.page == Page::Camp && matches!(view.mode, 1..=4 | 6 | 7 | 9)
+    view.page == Page::Camp && matches!(view.mode, 1..=7 | 9 | 14)
 }
 
 pub fn unit_left(view: View) -> i32 {
@@ -158,7 +179,7 @@ pub(crate) fn story_reply(view: View) -> bool {
 pub const MARKET_STOCK: (i32, i32, i32, i32) = (826, 177, 412, 34);
 pub const CURRENT_BAR: (i32, i32, i32, i32) = (626, 105, 282, 98);
 pub const CURRENT_ARROW: i32 = 39;
-pub const GEAR_SLOTS: (i32, i32, i32, i32) = (565, 113, 622, 48);
+pub const GEAR_SLOTS: (i32, i32, i32, i32) = (425, 103, 809, 48);
 // Shared by the recommendation table, command strip, help and pointer targets.
 pub const CATHEDRAL: (i32, i32, i32) = (30, 296, 528);
 pub fn cathedral(view: View) -> bool {
@@ -275,16 +296,26 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
         (883, (408 - rows * step).min(161), 350, step)
     } else if view.page == Page::List && view.mode == crate::results::REPLACE {
         (815, 99, 424, 40)
+    } else if view.page == Page::List && view.demon_data {
+        (30, 155, DATA_STATS_X - 30 - 34, 39)
+    } else if view.page == Page::List && view.mode == crate::database::ANALYZE {
+        (42, 166, BOOK_STATS_X - 42 - 36, 37)
+    } else if view.page == Page::List
+        && (view.bag_sort || matches!(view.mode, 3 | crate::camp::APP))
+    {
+        (425, 103, 809, 42)
     } else if view.page == Page::List && crate::database::is_page(view.mode) {
         match view.mode {
-            crate::database::PARTNER_SKILLS => {
-                (42, 633 - 36 * i32::from(view.count.min(4)), 363, 36)
-            }
+            crate::database::PARTNER_SKILLS => (
+                PARTNER_LEFT + 10,
+                390,
+                330,
+                (234 / i32::from(view.count.max(1))).min(45),
+            ),
             crate::fusion::BOOK | crate::fusion::REGISTER | crate::fusion::PREVIOUS => {
                 (42, 166, BOOK_STATS_X - 42 - 36, 37)
             }
             crate::fusion::RECOMMENDED => (699, 490 - 94 * i32::from(view.count.min(3)), 527, 94),
-            crate::database::ANALYZE => (659, 135, 201, 36),
             crate::status::ORDER if view.swap_sheet => (PARTY_X + 15, 397, 780, 31),
             crate::database::PROFILE if view.swap_sheet => (PARTY_X + 15, 397, 780, 28),
             mode if view.swap_sheet
@@ -342,7 +373,7 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
         let rows = i32::from(view.count.max(1).div_ceil(4));
         (PARTNER_LEFT, 388, PARTNER_WIDTH / cols, 168 / rows.max(2))
     } else if view.page == Page::List && view.mode == crate::journal::MODE {
-        (36, 619, 420, 40)
+        (30, crate::journal::TOP + 50, 400, crate::journal::ROW_H)
     } else if view.page == Page::List && view.mode == 108 {
         (if view.count <= 2 { 45 } else { 100 }, 134, 270, 297)
     } else if view.page == Page::List && view.mode == crate::fusion::COMPACT {
@@ -352,9 +383,13 @@ pub fn geometry(view: View) -> (i32, i32, i32, i32) {
     } else if view.page == Page::Camp {
         let count = (view.count as i32).max(1);
         if camp_sidebar(view) {
-            // Partner list and Assist occupy the left side of Party.
             let step = PARTY_COMMAND_WIDTH / count;
-            (PARTY_PREVIEW, PARTY_COMMAND_TOP, step, 111)
+            (
+                CAMP_LEFT + (PARTY_COMMAND_WIDTH - count * step) / 2,
+                PARTY_COMMAND_TOP,
+                step,
+                111,
+            )
         } else if cathedral(view) {
             let (x, y, width) = CATHEDRAL;
             let w = (width / count).min(160);
@@ -773,11 +808,10 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
         }
     }
     if view.choice.is_none() && view.page == Page::List && view.mode == crate::journal::MODE {
-        if (l as f32..(l + 2 * w) as f32).contains(&x)
-            && (t as f32..(t + 2 * h) as f32).contains(&y)
+        if (l as f32..(l + w) as f32).contains(&x)
+            && (t as f32..(t + i32::from(view.count) * h) as f32).contains(&y)
         {
-            let i = (((x - l as f32) / w as f32) as u8) * 2 + ((y - t as f32) / h as f32) as u8;
-            return (i < view.count).then_some(Intent::Row(i));
+            return Some(Intent::Row(((y - t as f32) / h as f32) as u8));
         }
         return crate::journal::buttons(view.shortcuts)
             .find(|&(left, top, width, _, _)| {
@@ -804,13 +838,6 @@ pub fn hit_test(view: View, point: (f32, f32)) -> Option<Intent> {
                     Pad::B => Intent::Back,
                     _ => Intent::Shortcut(key),
                 });
-        }
-        if view.mode == crate::database::PARTNER_SKILLS {
-            if (l as f32..(l + 2 * w) as f32).contains(&x) && (t as f32..633.).contains(&y) {
-                let i = 4 * ((x as i32 - l) / w) + (y as i32 - t) / h;
-                return (i < i32::from(view.count)).then_some(Intent::Row(i as u8));
-            }
-            return None;
         }
         if view.mode == crate::database::LOG || crate::database::biography(view.mode) || y >= 630. {
             return None;
@@ -2419,18 +2446,29 @@ mod tests {
             ..Default::default()
         };
         for (x, y, key) in [
-            (960., 663., Pad::L),
-            (960., 624., Pad::L),
-            (1180., 663., Pad::R),
-            (980., 690., Pad::X),
+            (35., 695., Pad::L),
+            (35., 655., Pad::L),
+            (211., 684., Pad::R),
+            (278., 682., Pad::X),
         ] {
             assert!(matches!(hit_test(v,(x,y)),Some(Intent::Shortcut(k)) if k==key));
             assert!(hit_test(View { shortcuts: 16, ..v }, (x, y)).is_none());
         }
-        assert!(hit_test(v, (960., 665.)).is_none());
+        assert!(hit_test(v, (78., 650.)).is_none());
         v.shortcuts = 16;
-        assert!(matches!(hit_test(v, (1180., 690.)), Some(Intent::Back)));
-        assert!(matches!(hit_test(v, (720., 684.)), Some(Intent::Row(3))));
+        assert!(matches!(hit_test(v, (358., 690.)), Some(Intent::Back)));
+        assert!(hit_test(v, (720., 684.)).is_none());
+        v.count = 10;
+        let (l, t, w, h) = geometry(v);
+        for row in 0..10 {
+            let y = (t + row * h + h / 2) as f32;
+            for x in [l + 1, l + w - 1] {
+                assert!(
+                    matches!(hit_test(v, (x as f32, y)), Some(Intent::Row(i)) if i32::from(i)==row)
+                );
+            }
+            assert!(hit_test(v, (crate::journal::LEFT as f32, y)).is_none());
+        }
     }
     #[test]
     fn target_tiles_follow_enemy_order_and_leave_the_scene_clear() {
@@ -2620,7 +2658,7 @@ mod tests {
             count: 10,
             ..View::default()
         };
-        let sort = (694., 42.);
+        let sort = (300., 520.);
         assert!(matches!(hit_test(v, sort), Some(Intent::Shortcut(Pad::X))));
         assert!(matches!(hit_test(v, (1110., 670.)), Some(Intent::Confirm)));
         v.shortcuts = 0;
@@ -2765,7 +2803,8 @@ mod tests {
         v.mode = 5;
         v.count = 7;
         assert!(matches!(hit_test(v, (880., 435.)), Some(Intent::Row(6))));
-        assert!(hit_test(v, (440., 160.)).is_none());
+        assert!(matches!(hit_test(v, (440., 160.)), Some(Intent::Row(1))));
+        assert!(hit_test(v, (398., 160.)).is_none());
     }
 
     #[test]
@@ -2809,7 +2848,8 @@ mod tests {
                 matches!(hit_test(v,((left+i*w+w/2) as f32,(top+25) as f32)),Some(Intent::Row(j)) if i==i32::from(j))
             );
         }
-        assert!(hit_test(v, (338., 510.)).is_none());
+        assert!(hit_test(v, (338., 433.)).is_none());
+        assert!(matches!(hit_test(v, (338., 544.)), Some(Intent::Row(1))));
         assert!(hit_test(v, (620., 641.)).is_none());
         assert!(hit_test(v, (1140., 680.)).is_none());
         assert!(matches!(
@@ -2968,8 +3008,9 @@ mod tests {
         game.view.mode = crate::database::PARTNER_SKILLS;
         game.view.count = 2;
         assert!(!game.can_confirm());
+        assert!(hit_test(game.view, (166., 613.)).is_none());
         assert!(matches!(
-            hit_test(game.view, (166., 613.)),
+            hit_test(game.view, (166., 450.)),
             Some(Intent::Row(1))
         ));
         assert!(matches!(

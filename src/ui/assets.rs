@@ -252,6 +252,7 @@ fn roster_uses_the_group_index_even_with_extra_sprite_tiles() {
 pub(super) struct Art {
     pub font: Option<BitmapFont>,
     pub difficulty: [String; 5],
+    pub partner_bounds: HashMap<&'static str, tiny_skia::IntRect>,
     pub sheets: HashMap<&'static str, Pixmap>,
     pub portraits: HashMap<u16, Option<(Pixmap, tiny_skia::IntRect)>>,
     bust_sheet: Vec<u8>,
@@ -260,9 +261,25 @@ pub(super) struct Art {
     pub faces: HashMap<u16, [u8; 2]>,
     pub places: HashMap<u16, Option<Pixmap>>,
 }
+fn ink_bounds(img: &Pixmap) -> Option<tiny_skia::IntRect> {
+    let (mut x, mut y, mut right, mut bottom) = (img.width(), img.height(), 0, 0);
+    for (i, p) in img.pixels().iter().enumerate() {
+        if p.alpha() < 48 {
+            continue;
+        }
+        let (a, b) = (i as u32 % img.width(), i as u32 / img.width());
+        x = x.min(a);
+        y = y.min(b);
+        right = right.max(a + 1);
+        bottom = bottom.max(b + 1);
+    }
+    tiny_skia::IntRect::from_ltrb(x as i32, y as i32, right as i32, bottom as i32)
+}
+
 impl Art {
     pub fn new(t: &Title, codec: &zakuro_core::memory::TextCodec) -> Self {
         let mut sheets = HashMap::new();
+        let mut partner_bounds = HashMap::new();
         for (key, name) in [
             ("title", "title/title_down"),
             ("commands", "commandmenu/menu_icon001"),
@@ -298,6 +315,11 @@ impl Art {
             ("flynn", "faceiconall/info_face_hurin"),
         ] {
             if let Some(img) = read(t, &format!("tex/stex/{name}.stex")).and_then(|d| stex(&d)) {
+                if name.starts_with("faceiconall/info_face_") {
+                    if let Some(rect) = ink_bounds(&img) {
+                        partner_bounds.insert(key, rect);
+                    }
+                }
                 sheets.insert(key, img);
             }
         }
@@ -326,6 +348,7 @@ impl Art {
             font,
             difficulty,
             sheets,
+            partner_bounds,
             portraits: HashMap::new(),
             roster_faces: roster_faces(&bust_sheet).unwrap_or_default(),
             bust_sheet,
@@ -370,21 +393,8 @@ impl Art {
         let pic = portrait_source(t, id)
             .and_then(|d| stex(&d))
             .and_then(|img| {
-                let (mut x, mut y, mut right, mut bottom) = (img.width(), img.height(), 0, 0);
-                for (i, p) in img.pixels().iter().enumerate() {
-                    if p.alpha() < 48 {
-                        continue;
-                    }
-                    let (a, b) = (i as u32 % img.width(), i as u32 / img.width());
-                    x = x.min(a);
-                    y = y.min(b);
-                    right = right.max(a + 1);
-                    bottom = bottom.max(b + 1);
-                }
-                Some((
-                    img,
-                    tiny_skia::IntRect::from_ltrb(x as i32, y as i32, right as i32, bottom as i32)?,
-                ))
+                let bounds = ink_bounds(&img)?;
+                Some((img, bounds))
             });
         self.portraits.insert(id, pic);
     }
