@@ -43,7 +43,19 @@ pub(crate) fn preview(pack: &Arc<Pack>, data: &[u8]) {
                 // Conversation layers arrive together. Their common font
                 // and backing can have been evicted by a party preview.
                 // Keep the actual sheet first if room is limited.
+                let mikado = ids.contains(&super::MIKADO_INTERIOR);
                 ids.extend([0x71B5988C6C5BB384, 0xFA087B54112D604D]);
+                if mikado {
+                    // Only after the interior is read, prepare both speakers
+                    // and their alternate expressions. The first portrait
+                    // can be drawn a single tick after its own media read.
+                    ids.extend([
+                        0x5A71D10133EE3B96,
+                        0x886928D7AFD54359,
+                        0x24B76D6E7B7CC36B,
+                        0x61BC06DEA12D9BCB,
+                    ]);
+                }
                 pack.preview_layer(&ids);
             } else {
                 pack.preview_file(&ids);

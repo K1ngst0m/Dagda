@@ -208,36 +208,57 @@ impl Pack {
 
     /// Promote a newly read file without displacing the active party hints.
     pub fn preview_file(&self, ids: &[u64]) {
-        self.queue(ids, true, false);
+        self.queue(ids, Hints::File);
     }
 
     /// Consecutive compressed sheets can be layers of one scene. The
     /// foreground may already be waiting to draw the first one while the
     /// decoder starts the next one. Give that first draw a bounded grace.
     pub fn preview_layer(&self, ids: &[u64]) {
-        self.queue(ids, true, true);
+        self.queue(ids, Hints::Layer);
     }
 
     /// Replace the party hints, keeping the same memory window as startup.
     pub fn prioritize(&self, ids: &[u64]) {
-        self.queue(ids, false, false);
+        self.queue(ids, Hints::Party(ids.len()));
     }
 
-    fn queue(&self, ids: &[u64], file: bool, layered: bool) {
+    /// Keep the leading party entries when a file arrives. UI sheets may
+    /// yield to other scenes until a read confirms the party is loading.
+    pub fn prioritize_scene(&self, ids: &[u64], party: usize) {
+        self.queue(ids, Hints::Party(party));
+    }
+
+    fn queue(&self, ids: &[u64], hints: Hints) {
         let Some(history) = &self.history else { return };
         let mut priority = Vec::new();
-        for id in ids.iter().take(16) {
+        let mut pinned = 0;
+        for (i, id) in ids.iter().take(16).enumerate() {
             if let Some(m) = self.materials.get(id).filter(|m| !m.decoded.load(Ordering::Relaxed)) {
                 let weak = Arc::downgrade(m);
                 if !priority.iter().any(|other| weak.ptr_eq(other)) {
+                    if matches!(hints, Hints::Party(n) if i < n) {
+                        pinned += 1;
+                    }
                     priority.push(weak);
                 }
             }
         }
         let mut plan = history.plan.lock().unwrap_or_else(|e| e.into_inner());
-        if file {
+        if let Hints::Party(_) = hints {
+            plan.pinned = pinned;
+            let previous = std::mem::replace(&mut plan.priority, priority.clone());
+            plan.jobs.retain(|job| !previous.iter().any(|p| p.ptr_eq(job)));
+        } else {
+            let layered = matches!(hints, Hints::Layer);
             if priority.is_empty() {
                 return;
+            }
+            // Battle loads the deployed portraits, then a burst of other
+            // portraits that need not be drawn. Once the party is loading,
+            // keep its accompanying UI until the next scene prediction.
+            if layered && plan.priority[..plan.pinned].iter().any(|p| p.ptr_eq(&priority[0])) {
+                plan.pinned = plan.priority.len();
             }
             if layered && plan.grace > 0 {
                 plan.previous = std::mem::take(&mut plan.file);
@@ -246,9 +267,6 @@ impl Pack {
             }
             plan.grace = if layered { 4 } else { 0 };
             plan.file.clone_from(&priority);
-        } else {
-            let previous = std::mem::replace(&mut plan.priority, priority.clone());
-            plan.jobs.retain(|job| !previous.iter().any(|p| p.ptr_eq(job)));
         }
         plan.jobs.retain(|job| !priority.iter().any(|p| p.ptr_eq(job)));
         for job in priority.into_iter().rev() {
@@ -328,11 +346,18 @@ impl Pack {
     }
 }
 
+enum Hints {
+    File,
+    Layer,
+    Party(usize),
+}
+
 // Refill a bounded lookahead window as each image reaches VRAM. Never
 // block a worker on capacity, nor keep an unmounted pack alive.
 #[derive(Default)]
 struct Plan {
     priority: Vec<std::sync::Weak<Material>>,
+    pinned: usize,
     file: Vec<std::sync::Weak<Material>>,
     previous: Vec<std::sync::Weak<Material>>,
     grace: u8,
@@ -373,7 +398,12 @@ impl Plan {
                 q.remaining -= bytes;
                 return true;
             }
-            let protected = |m| q.priority.iter().chain(&q.file).chain(&q.previous).any(|p| p.ptr_eq(m));
+            // A file read is stronger evidence than guessed menu art.
+            // Only the file job may borrow that space. Keep both active
+            // layers and the actual party, even while a job is blocked.
+            let incoming = q.file.iter().any(|p| p.ptr_eq(job));
+            let keep = if incoming { q.pinned } else { q.priority.len() };
+            let protected = |m| q.priority[..keep].iter().chain(&q.file).chain(&q.previous).any(|p| p.ptr_eq(m));
             // An oversized party portrait can remain blocked by the
             // active roster. Do not clear the whole window on a request
             // that still would not fit after evicting every unused hint.
@@ -382,7 +412,8 @@ impl Plan {
                 if bytes > q.remaining + available {
                     return None;
                 }
-                q.ahead.iter().rposition(|(m, _)| !protected(m))
+                q.ahead.iter().rposition(|(m, _)| !protected(m) && !q.priority[keep..].iter().any(|p| p.ptr_eq(m)))
+                    .or_else(|| q.ahead.iter().rposition(|(m, _)| !protected(m)))
             }).flatten();
             let Some(index) = evict else {
                 q.jobs.push_front(job.clone());
@@ -1420,6 +1451,57 @@ mod tests {
         assert!(ready(1) && !ready(2) && ready(3));
         assert_eq!(pack.counts(), (3, 0));
         assert!(history.seen.lock().unwrap().1.is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn dialogue_layers_borrow_menu_space_then_restore_it_without_losing_the_party() {
+        let dir = std::env::temp_dir().join(format!("zakuro-pack-dialogue-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for key in 1..=5 {
+            write_png(&dir.join(format!("tex1_8x8_{key:016X}_0.png")), 8, 8, &[key as u8, 60, 90, 255].repeat(64));
+        }
+        let mut pack = Pack::open_with(&dir, &Rules { exclude: vec![], prewarm: true }).unwrap();
+        pack.anticipate(&[], 8, |_| {});
+        let plan = &pack.history.as_ref().unwrap().plan;
+        let budget = pack.materials[&1].estimate(8).unwrap();
+        let start = || plan.lock().unwrap().running = true;
+        let ready = |key| matches!(*pack.materials[&key].state.lock().unwrap(), State::Ahead { .. });
+        start();
+        plan.lock().unwrap().remaining = budget * 3;
+        // Only one of the three party entries is a distinct mounted image.
+        pack.prioritize_scene(&[9, 1, 1, 2, 3], 3);
+        Plan::run(plan.clone());
+        assert!(ready(1) && ready(2) && ready(3));
+        // A deployed portrait followed by an unused portrait is a
+        // battle load. Its command sheets must survive the burst.
+        start();
+        pack.preview_layer(&[1]);
+        pack.preview_layer(&[4]);
+        Plan::run(plan.clone());
+        assert!(ready(1) && ready(2) && ready(3) && !ready(4));
+        // The next prediction must allow an unrelated scene to borrow
+        // the same space again, even with an unchanged party.
+        start();
+        pack.prioritize_scene(&[9, 1, 1, 2, 3], 3);
+        for layer in [4, 5] {
+            start();
+            pack.preview_layer(&[layer]);
+            Plan::run(plan.clone());
+        }
+        assert!(ready(1) && ready(4) && ready(5));
+        assert!(!ready(2) && !ready(3));
+        assert_eq!(pack.counts(), (5, 0));
+        start();
+        for layer in [4, 5] {
+            let m = &pack.materials[&layer];
+            assert_eq!(m.picture(8).unwrap().texels[0], layer as u8);
+            m.release();
+        }
+        Plan::run(plan.clone());
+        assert!(ready(1) && ready(2) && ready(3));
+        assert_eq!(plan.lock().unwrap().remaining, 0);
+        assert_eq!(pack.counts(), (5, 2));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

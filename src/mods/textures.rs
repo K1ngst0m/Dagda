@@ -233,6 +233,20 @@ pub fn prepare(data: &Path, path: &Path) -> Result<()> {
     next.commit(data, &prev, Some(st))
 }
 
+// The field prompt and map markers are small STEX files read at
+// boot. Several can appear on the very first draw of a new area.
+const FIELD_SHEETS: &[u64] = &[
+    0x5C3400E2F627C244,
+    0x3E525519E1267A2F,
+    0x5299CF12749CFEA8,
+    0xEC5495AF5203239B,
+    0x67A8790B81854771,
+    0xCC525A20A93C34B1,
+    0xD9CAF610DBB439A4,
+];
+
+const MIKADO_INTERIOR: u64 = 0xE8B1D523F2AB07A6;
+
 pub fn anticipate(data: &Path, pack: &mut Pack, scale: u32) {
     let dir = data.join("cache");
     let path = dir.join("texture-order.bin");
@@ -270,7 +284,6 @@ pub fn anticipate(data: &Path, pack: &mut Pack, scale: u32) {
         0x199C3A6ABD8863F1,
         0xF489D0A25E654C98,
         0x642C7B3D8C3C7A52,
-        0xD9CAF610DBB439A4,
         0x34E2D562E4FD5BF0,
         0x0E1DCFCB983DB893,
         0xCA9B0023ABA9A365,
@@ -296,6 +309,7 @@ pub fn anticipate(data: &Path, pack: &mut Pack, scale: u32) {
     ids.extend(
         START
             .iter()
+            .chain(FIELD_SHEETS)
             .filter(|id| !order.as_chunks::<8>().0.contains(&id.to_le_bytes())),
     );
     let kept = (1024 * scale).next_power_of_two().clamp(4096, 8192);
@@ -319,7 +333,57 @@ pub fn anticipate(data: &Path, pack: &mut Pack, scale: u32) {
 pub(crate) struct PartyPreview {
     pack: Weak<Pack>,
     hashes: BTreeMap<u16, Option<u64>>,
-    requested: Option<(bool, [Option<u16>; 4])>,
+    requested: Option<(PreviewScene, [Option<u16>; 4])>,
+    field_ticks: u8,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum PreviewScene {
+    Arrival,
+    Field,
+    Mikado,
+    Dialogue,
+    Summon,
+}
+
+impl PreviewScene {
+    fn sheets(self) -> &'static [u64] {
+        match self {
+            Self::Arrival => FIELD_SHEETS,
+            Self::Summon => &[0x0432363775C9B309, 0x0E1DCFCB983DB893],
+            // A district can lead straight into an interior without ever
+            // showing the field. The guest opens its LZ11 file on draw.
+            Self::Mikado => &[MIKADO_INTERIOR, 0x71B5988C6C5BB384, 0xFA087B54112D604D],
+            // A conversation can read and draw its backdrop in one tick
+            // and lead straight into combat. Keep the deployed portraits
+            // and queue the battle strip behind the dialogue layers.
+            Self::Dialogue => &[
+                0x86469B5A21505330,
+                0x71B5988C6C5BB384,
+                0xFA087B54112D604D,
+                0x10DC5F33722BA654,
+                0xEE85F83F53080744,
+                0xCA9B0023ABA9A365,
+                0x4AB7C903D5A309DE,
+                0xFFFA733D39DFA19F,
+                0x0E1DCFCB983DB893,
+                0x266B19B92B31D2BF,
+                0x34E2D562E4FD5BF0,
+            ],
+            // Camp draws these sheets and the party together.
+            Self::Field => &[
+                0x10DC5F33722BA654,
+                0xEE85F83F53080744,
+                0x266B19B92B31D2BF,
+                0x1065562703657F13,
+                0x22E01C54B36E0CE3,
+                0xC99373C75E13B2D5,
+                0x445DB82A6F18B408,
+                0x56B3A95E5F258F9C,
+                0xD9CAF610DBB439A4,
+            ],
+        }
+    }
 }
 
 impl PartyPreview {
@@ -415,7 +479,8 @@ impl PartyPreview {
                             .is_some_and(|e| e.id == 15)
                 })
                 .map(|_| 4),
-            Page::Field => None,
+            Page::List if game.view.mode == crate::inventory::MIKADO => None,
+            Page::Field | Page::Dialogue => None,
             _ => return,
         };
         let Some(pack) = system.gpu.prewarming_pack() else {
@@ -430,15 +495,33 @@ impl PartyPreview {
                 ..Self::default()
             };
         }
-        let summon = reserve.is_some();
-        let party = if let Some(row) = reserve {
-            Self::summon_preview(&game.roster, usize::from(row), game.view.stock_source)
+        let (scene, party) = if game.view.page == Page::List {
+            (PreviewScene::Mikado, [None; 4])
+        } else if game.view.page == Page::Dialogue {
+            let Some((PreviewScene::Arrival | PreviewScene::Field, party)) = self.requested else {
+                return;
+            };
+            (PreviewScene::Dialogue, party)
+        } else if let Some(row) = reserve {
+            (
+                PreviewScene::Summon,
+                Self::summon_preview(&game.roster, usize::from(row), game.view.stock_source),
+            )
         } else if let Some(deployed) = Self::deployed(system) {
-            deployed
+            // The map markers arrive over the first few field refreshes.
+            // Protect them before the much larger Camp sheets can evict
+            // them, even when the worker finishes all four portraits early.
+            let scene = if game.view.page == Page::Field && self.field_ticks < 16 {
+                self.field_ticks += 1;
+                PreviewScene::Arrival
+            } else {
+                PreviewScene::Field
+            };
+            (scene, deployed)
         } else {
             return;
         };
-        if self.requested == Some((summon, party)) {
+        if self.requested == Some((scene, party)) {
             return;
         }
         // Spread RomFS reads over successive refreshes. PNG decode and
@@ -459,26 +542,33 @@ impl PartyPreview {
             ids.extend(self.hashes[&member]);
         }
         if complete {
-            self.requested = Some((summon, party));
+            self.requested = Some((scene, party));
         }
-        if summon {
-            ids.extend([0x0432363775C9B309, 0x0E1DCFCB983DB893]);
+        let portraits = ids.len();
+        ids.extend_from_slice(scene.sheets());
+        if matches!(scene, PreviewScene::Dialogue | PreviewScene::Mikado) {
+            pack.prioritize_scene(&ids, portraits);
+        } else {
             pack.prioritize(&ids);
-            return;
         }
-        // Camp draws these sheets and the party together. Include both
-        // font pages and the shared art so they don't evict one another.
-        ids.extend([
-            0x10DC5F33722BA654,
-            0xEE85F83F53080744,
-            0x266B19B92B31D2BF,
-            0x1065562703657F13,
-            0x22E01C54B36E0CE3,
-            0xC99373C75E13B2D5,
-            0x445DB82A6F18B408,
-            0x56B3A95E5F258F9C,
-        ]);
-        pack.prioritize(&ids);
+    }
+}
+
+#[test]
+fn scene_hints_fit_beside_the_full_party() {
+    for scene in [
+        PreviewScene::Arrival,
+        PreviewScene::Field,
+        PreviewScene::Mikado,
+        PreviewScene::Dialogue,
+        PreviewScene::Summon,
+    ] {
+        let sheets = scene.sheets();
+        // Pack::queue only considers its first sixteen candidates.
+        assert!(4 + sheets.len() <= 16, "{scene:?}");
+        for (i, id) in sheets.iter().enumerate() {
+            assert!(!sheets[..i].contains(id), "{scene:?} {id:016X}");
+        }
     }
 }
 
