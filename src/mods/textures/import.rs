@@ -63,9 +63,9 @@ fn validate_title(part: &str) -> Result<()> {
     if part.len() == 16
         && part.starts_with("0004")
         && part.bytes().all(|b| b.is_ascii_hexdigit())
-        && u64::from_str_radix(part, 16)? != crate::engine::TITLE
+        && u64::from_str_radix(part, 16)? != TITLE
     {
-        return Err("Texture folder has a different game ID. Select 000400000019A200.".into());
+        return Err(format!("Texture folder has a different game ID. Select {TITLE:016X}.").into());
     }
     Ok(())
 }
@@ -135,6 +135,14 @@ impl CopyPack<'_> {
         Ok(())
     }
     fn copy(&mut self, rel: &str, size: u64, source: impl Read) -> Result<()> {
+        // 3.1 ships a separate optional effect removal using duplicate
+        // keys. It must never win traversal just by sorting first.
+        if rel
+            .split('/')
+            .any(|part| part.eq_ignore_ascii_case("Digital Haze Filter Removal"))
+        {
+            return Ok(());
+        }
         let config = rel.rsplit('/').next() == Some("pack.json");
         if !config && !rel.to_ascii_lowercase().ends_with(".png") {
             return Ok(());
@@ -297,7 +305,7 @@ pub fn stage(
                 && temp.path().join(n).is_dir()
                 && !n.eq_ignore_ascii_case("textures")
                 && !n.eq_ignore_ascii_case("load")
-                && !n.eq_ignore_ascii_case(&format!("{:016X}", crate::engine::TITLE))
+                && !n.eq_ignore_ascii_case(&format!("{:016X}", TITLE))
                 && Category::of(&Path::new(n).join("x")) == Category::Other
         })
         .unwrap_or_else(|| fallback.into_owned());

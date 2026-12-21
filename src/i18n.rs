@@ -95,6 +95,42 @@ impl Catalog {
 }
 
 catalog! {
+    IV_SYSTEM_SETTINGS => "System Settings", "システム設定", "系统设置";
+    IV_GAME_PAUSED => "Game paused", "ポーズ中", "已暂停";
+    IV_BACK_TO_SETTINGS => "Back to settings", "設定に戻る", "返回设置";
+    IV_VOICE_LANGUAGE => "Voice language", "音声言語", "语音语言";
+    IV_HD_TEXTURES => "HD textures", "HD テクスチャ", "高清贴图";
+    IV_BUTTON_ICONS => "Button icons", "ボタン表示", "按键图标";
+    IV_INSTALL_MOD => "Install mod", "MODをインストール", "安装模组";
+    IV_MOD_PACKAGES => "Mod packages", "MODパッケージ", "模组包";
+    IV_PS_NORMAL => "PS normal", "PS 通常", "PS 通常";
+    IV_PS_FLIPPED => "PS flipped", "PS 入れ替え", "PS 交换";
+    IV_DEFAULT => "Default", "デフォルト", "原版";
+    IV_INSTALLED => "Installed", "インストール済み", "已安装";
+    IV_NOT_INSTALLED => "Not installed", "未インストール", "未安装";
+    IV_FOLLOW_LAUNCHER => "Follow launcher", "ランチャーに合わせる", "跟随启动器";
+    IV_3D_RESOLUTION => "3D resolution", "3D 解像度", "3D 分辨率";
+    IV_CONTROLS => "Controls", "操作方法", "操作";
+    IV_CONTROL_BINDINGS => "Control bindings", "キー設定", "按键设置";
+    IV_SHOW_CONTROLS => "Show controls", "操作表示", "显示操作";
+    IV_TOUCH_SCREEN => "Touch screen", "タッチ画面", "触屏";
+    IV_SETTINGS => "Settings", "設定", "设置";
+    IV_VOLUME => "Volume", "音量", "音量";
+    IV_DISPLAY => "Display", "画面表示", "显示";
+    IV_WINDOWED => "Windowed", "ウィンドウ", "窗口";
+    IV_CHANGES_TAKE_EFFECT_ON_THE => "Changes take effect on the next launch.", "次回の起動時に設定を適用します。", "下次启动时应用设置。";
+    IV_TURN_PACKAGES_ON_OR_OFF => "Turn packages on or off. Apply to restart.", "MODを選択し、適用して再起動します。", "选择要启用的模组，应用后重启游戏。";
+    IV_CHOOSE_THE_INTERFACE_LANGUAGE_RESTART => "Choose the interface language. Restart to apply.", "表示言語を選択して再起動します。", "选择界面语言，重启后生效。";
+    IV_OTHER_LANGUAGES_REQUIRE_A_MATCHING => "Other languages require a matching game text package.", "他の言語には対応する言語パックが必要です。", "其他语言需要对应的游戏文本包。";
+    IV_INSTALL_AND_MANAGE_PACKS_HERE => "Install and manage packs here. Enable HD textures separately.", "パックを管理します。HD テクスチャを有効にしてください。", "安装和管理贴图包。请另行开启高清贴图。";
+    IV_JAPANESE_VOICES_AND_MOVIES_REQUIRE => "Japanese voices and movies require Undub.", "日本語音声とムービーには Undub が必要です。", "日语语音和动画需要 Undub。";
+    IV_USE_THE_SMT_IV_HD => "Use the selected texture pack. Restart to apply changes.", "テクスチャパックを使用します。次回起動時に適用します。", "使用贴图包，下次启动时生效。";
+    IV_NORMAL_CONFIRMS_WITH_CIRCLE_FLIPPED => "Normal confirms with Circle, flipped with Cross. Restart to apply.", "通常は O で決定、入れ替えは X で決定します。", "通常模式用 O 确定，交换模式用 X 确定。重启后生效。";
+    IV_CHOOSE_A_MOD_ZIP_UNDUB => "Choose a mod ZIP, Undub or PlayStation button archive.", "MOD ZIP、Undub、PS ボタンを選択してください。", "选择模组 ZIP、Undub 或 PS 按键包。";
+    IV_INSTALL_MODS_OR_CHOOSE_VOICES => "Install mods or choose voices, textures and button icons.", "MOD、音声、テクスチャ、ボタン表示を設定します。", "安装模组或设置语音、贴图和按键图标。";
+    IV_SAVE_SETTINGS_AND_RETURN_TO => "Save settings and return to the game.", "設定を保存してゲームに戻ります。", "保存设置并返回游戏。";
+    IV_ENTER_SELECT_ESC_BACK => "Enter   Select      Esc   Back", "Enter   決定      Esc   戻る", "回车   选择      Esc   返回";
+
     BOOK_OLD => "Old", "登録済み", "原记录";
     REGISTER_ALL => "Register all", "一括登録", "全部登记";
     REGISTERED_DATA => "Registered data", "登録データ", "已登记数据";

@@ -52,6 +52,8 @@ pub struct Config {
     pub data_dir: Option<std::path::PathBuf>,
     /// Optional verified RomFS files from an immutable secondary cartridge.
     pub donor: Option<std::sync::Arc<zakuro_fs::layered::Donor>>,
+    /// Each read-only directory mounts at the matching top-level RomFS name.
+    pub base_romfs: Vec<std::path::PathBuf>,
     /// A resolved mod profile can live separately from the persistent save directory.
     pub mod_data_dir: Option<std::path::PathBuf>,
     /// draw on the host GPU thru Vulkan when there's one that can
@@ -100,6 +102,7 @@ impl Default for Config {
             find_recompiled: false,
             data_dir: None,
             donor: None,
+            base_romfs: Vec::new(),
             mod_data_dir: None,
             hardware_renderer: false,
             texture_packs: true,

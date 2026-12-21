@@ -372,17 +372,6 @@ fn table(path: &str, usa: &[u8], jp: &[u8]) -> Vec<u8> {
     out
 }
 
-fn layout(data: &[u8]) -> Option<[u8; 16]> {
-    let raw;
-    let d = if data.first() == Some(&17) {
-        raw = crate::map::decompress(data)?;
-        &raw[..]
-    } else {
-        data
-    };
-    (d.get(..4)? == b"STEX").then(|| d.get(12..28)?.try_into().ok())?
-}
-
 pub fn convert(path: &str, usa: &[u8], jp: &[u8]) -> Option<Vec<u8>> {
     if path.ends_with(".mbm") || path.ends_with(".mbm2") {
         return Some(mbm(usa, jp, path.ends_with(".mbm2")));
@@ -390,26 +379,8 @@ pub fn convert(path: &str, usa: &[u8], jp: &[u8]) -> Option<Vec<u8>> {
     if path.ends_with(".tbb") {
         return Some(table(path, usa, jp));
     }
-    if path.ends_with(".bcfnt") || compatible_texture(usa, jp) {
+    if path.ends_with(".bcfnt") || language::compatible_texture(usa, jp) {
         return Some(jp.to_vec());
     }
     None
-}
-
-pub(super) fn same_table_layout(old: &[u8], new: &[u8]) -> bool {
-    if !old.starts_with(b"TBCR") || old.len() < 12 || new.len() != old.len() {
-        return false;
-    }
-    let start = word(old, 4) as usize;
-    let count = word(old, 8) as usize;
-    if start < 12 + count * 4 || start > old.len() || old[..start] != new[..start] {
-        return false;
-    }
-    (0..count).all(|i| {
-        let p = start + word(old, 12 + i * 4) as usize;
-        p + 16 <= old.len() && old[p..p + 16] == new[p..p + 16]
-    })
-}
-pub(super) fn compatible_texture(a: &[u8], b: &[u8]) -> bool {
-    layout(a).is_some_and(|l| Some(l) == layout(b))
 }

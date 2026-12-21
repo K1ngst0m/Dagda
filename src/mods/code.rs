@@ -15,6 +15,31 @@ fn number(bytes: &[u8]) -> usize {
     bytes.iter().fold(0, |n, &b| n << 8 | usize::from(b))
 }
 impl Patches {
+    // Convert fixed-size BPS differences to the same ordered IPS32 records.
+    // Two packages may touch adjacent bytes, but never overwrite one another.
+    pub fn add_file(&mut self, package: &str, bytes: &[u8], source: &[u8]) -> Result<()> {
+        if !bytes.starts_with(b"BPS1") {
+            return self.add(package, bytes, source.len());
+        }
+        let target = zakuro_fs::patch::bps_fixed(bytes, source)?;
+        let mut records = b"IPS32".to_vec();
+        let mut i = 0;
+        while i < source.len() {
+            if source[i] == target[i] {
+                i += 1;
+                continue;
+            }
+            let start = i;
+            while i < source.len() && source[i] != target[i] && i - start < u16::MAX as usize {
+                i += 1;
+            }
+            records.extend_from_slice(&u32::try_from(start)?.to_be_bytes());
+            records.extend_from_slice(&((i - start) as u16).to_be_bytes());
+            records.extend_from_slice(&target[start..i]);
+        }
+        records.extend_from_slice(b"EEOF");
+        self.add(package, &records, source.len())
+    }
     pub fn add(&mut self, package: &str, mut data: &[u8], size: usize) -> Result<()> {
         let (width, end): (usize, &[u8]) = match take(&mut data, 5)? {
             b"PATCH" => (3, b"EOF"),
