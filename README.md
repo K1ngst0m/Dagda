@@ -2,6 +2,8 @@
 
 Native PC port of *Shin Megami Tensei IV: Apocalypse* (*Shin Megami Tensei IV: FINAL* / 真・女神転生IV FINAL).
 
+For the original *Shin Megami Tensei IV* on PC, see [Masakado](https://github.com/K1ngst0m/Masakado).
+
 https://github.com/user-attachments/assets/84eb3791-a8f6-44d7-ae64-766815dd4fb5
 
 Dagda rebuilds *Shin Megami Tensei IV: Apocalypse* for modern PCs in Rust, unifying the 3DS dual-screen interface into a single-screen layout with widescreen, 60 FPS presentation, dual audio, and mod support.
