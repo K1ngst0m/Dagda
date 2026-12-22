@@ -155,13 +155,12 @@ def package():
         if args.mod_guide:
             shutil.copyfile(args.mod_guide, tree / "MODDING.md")
         notices(tree, target)
-        for base in (ROOT, ROOT / "engine"):
-            for source in (base / "examples").rglob("*"):
-                if source.suffix not in (".toml", ".rhai") or source.is_symlink():
-                    continue
-                out = tree / source.relative_to(base)
-                out.parent.mkdir(exist_ok=True, parents=True)
-                shutil.copy(source, out)
+        for source in (ROOT / "examples").rglob("*"):
+            if source.suffix not in (".toml", ".rhai") or source.is_symlink():
+                continue
+            out = tree / source.relative_to(ROOT)
+            out.parent.mkdir(exist_ok=True,parents=True)
+            shutil.copy(source, out)
         if args.fonts:
             dest = exe / "Contents/Resources/fonts" if mac else tree / "fonts"
             dest.mkdir(parents=True)

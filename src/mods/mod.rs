@@ -50,6 +50,22 @@ mod hooks {
 include!("../../engine/adapters/framework.rs");
 pub(crate) use message::directory as message_directory;
 
+#[test]
+fn source_examples_match_installed_scripts() -> Result<()> {
+    let data = tempfile::tempdir()?;
+    install(data.path(), None, &["training".into(), "payout".into()])?;
+    let catalog = install::Catalog::read(data.path())?;
+    for name in ["training", "payout"] {
+        let dir = catalog.directory(data.path(), name).unwrap();
+        for entry in fs::read_dir(dir)? {
+            let file = entry?;
+            let example = Path::new("examples/mods").join(name).join(file.file_name());
+            assert_eq!(fs::read(&example)?, fs::read(file.path())?, "{example:?}");
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod recovery {
     use super::*;
