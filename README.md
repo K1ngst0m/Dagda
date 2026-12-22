@@ -82,11 +82,13 @@ When RecompLauncher provides an achievement list, Dagda reports new milestones a
 
 ### Display and texture packs
 
+If Vulkan loses the device during startup, Dagda can retry once with slower 1× software rendering. Your display settings stay intact for the next launch.
+
 The PC interface renders at the window’s pixel density. Eligible 3D materials use up to 16× anisotropic filtering. In **F1 → Display preset**, Native HD skips post-processing. Handheld LCD and Retro CRT use 1.1× brightness compensation and leave UI and text sharp. Open **Custom** to set the filter, brightness, sharpness and three independent layers. UI and text includes both game HUD and PC controls.
 
-Drop a Citra or Azahar texture ZIP or folder onto the game window, or select it in RecompLauncher’s **Easy Setup → HD Texture Pack**. For numbered Google Drive ZIPs, keep all parts together and select one.
+Drop a Citra or Azahar texture ZIP or folder onto the game window, or select it in RecompLauncher’s **Easy Setup → HD Texture Pack**. Keep all numbered Google Drive ZIPs in one folder and select any part. If you extracted the parts separately, keep their numbered folders together.
 
-Press **F1** or **L3** and open **Mods → Texture Packs** to install, update or uninstall a pack. Open **Texture Categories** to choose which artwork to replace. SMTIVAHD defaults to all categories except backgrounds. Save your game before applying changes and restarting.
+Press **F1** or **L3** and open **Mods → Texture Packs** to install, update or uninstall a pack. Open **Texture Categories** to choose which artwork to replace. SMTIVAHD defaults to all categories except backgrounds. If **Fonts** shows 7 instead of 14, choose **Update Texture Pack** with both ZIPs present. Save your game before applying changes and restarting.
 
 One installed pack can be active at a time. When all are off, Dagda uses the existing `mods/000400000019A200/textures` folder and `[textures]` settings in `profile.toml`.
 

@@ -62,11 +62,12 @@ pub fn boot(
     clock: Option<u64>,
     active: &mut crate::mods::Active,
     shared: Option<std::sync::Arc<zakuro_gpu::SharedDevice>>,
+    renderer: mido::presenter::Renderer,
 ) -> Result<System> {
     let (path, data) = (&options.game, &options.data);
+    let hardware = renderer != mido::presenter::Renderer::Software;
     let device = shared.or_else(|| {
-        options
-            .interpolate
+        (hardware && options.interpolate)
             .then(|| {
                 zakuro_gpu::SharedDevice::new()
                     .map(std::sync::Arc::new)
@@ -96,10 +97,10 @@ pub fn boot(
             donor: active.donor.clone(),
             mod_data_dir: mod_root.clone(),
             clock,
-            resolution: options.resolution,
+            resolution: if hardware { options.resolution } else { 1 },
             device,
-            interpolate: options.interpolate,
-            hardware_renderer: true,
+            interpolate: hardware && options.interpolate,
+            hardware_renderer: hardware,
             texture_packs: !options.safe_mode
                 && !options.console
                 && managed.is_none()
@@ -115,7 +116,7 @@ pub fn boot(
             );
         }
     }
-    if !options.console {
+    if !options.console && hardware {
         // Queue masked pipelines alongside code generation, including the
         // first F1 switch from an unfiltered desktop session.
         if !options.headless || options.prefs.filtered() {

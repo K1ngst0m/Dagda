@@ -159,6 +159,7 @@ impl Desktop {
         prefs: &crate::preferences::Preferences,
         data: &std::path::Path,
         bounded: bool,
+        renderer: presenter::Renderer,
         share: bool,
     ) -> Result<Self> {
         let fullscreen = prefs.full_screen();
@@ -196,7 +197,7 @@ impl Desktop {
             }
             Ok(window)
         };
-        let (canvas, shared) = presenter::canvas(
+        let (canvas, shared) = renderer.canvas(
             video.current_video_driver(),
             share && std::env::var_os("DAGDA_READBACK").is_none(),
             window,
@@ -1417,7 +1418,13 @@ fn desktop_options_round_trip() -> crate::Result<()> {
         .unwrap_or_else(|| "en".into())
         .into_string()
         .map_err(|_| "Invalid test locale")?;
-    let mut host = Desktop::open_game(&prefs, data.path(), true, false)?;
+    let mut host = Desktop::open_game(
+        &prefs,
+        data.path(),
+        true,
+        presenter::Renderer::Upload,
+        false,
+    )?;
     let title = zakuro_fs::Title::load(std::path::Path::new(&path))?;
     let mut ui = crate::ui::Ui::new(
         data.path(),

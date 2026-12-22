@@ -432,7 +432,7 @@ fn play(
         }
     }
     let mut first = Some(active);
-    mido::presenter::run(|share, startup| {
+    mido::presenter::run_with_software(|renderer, startup| {
         let active = match first.take() {
             Some(active) => active,
             None => mods::Active::load(options)?,
@@ -443,7 +443,8 @@ fn play(
                     &options.prefs,
                     &options.data,
                     options.frames.is_some(),
-                    share && options.interpolate,
+                    renderer,
+                    options.interpolate,
                 )
             })
             .transpose()?;
@@ -454,6 +455,7 @@ fn play(
             achievements,
             active,
             &mut desktop,
+            renderer,
             startup,
         )
     })
@@ -465,12 +467,13 @@ fn play_session(
     achievements: &mut Option<achievements::Session>,
     mut active: mods::Active,
     desktop: &mut Option<desktop::Desktop>,
+    renderer: mido::presenter::Renderer,
     startup: &mut mido::presenter::Startup,
 ) -> Result<Option<(preferences::Restart, preferences::Preferences)>> {
     let mut replay = options.replay.as_deref().map(Replay::open).transpose()?;
     let clock = replay.as_ref().map(Replay::clock).or(options.clock);
     let shared = desktop.as_ref().and_then(|d| d.shared.clone());
-    let mut system = engine::boot(options, clock, &mut active, shared)?;
+    let mut system = engine::boot(options, clock, &mut active, shared, renderer)?;
     if desktop.is_some() && !options.console {
         system.gpu.compose_transfers();
     }
@@ -715,6 +718,9 @@ fn play_session(
                 system.set_interpolation(host.interpolate());
             }
             input = host.input;
+            if replay.is_none() && (input != Default::default() || host.clicked) {
+                startup.interactive();
+            }
         }
         if let Some(recording) = &mut replay {
             input = recording.input(frame - 1)
