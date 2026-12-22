@@ -408,6 +408,7 @@ pub fn configure(
         unsafe {
             sdl3::sys::properties::SDL_SetBooleanProperty(
                 sdl3::sys::render::SDL_GetRendererProperties(canvas.raw()),
+                // Keep the property name understood by existing patched SDL builds.
                 c"dagda.measure_present".as_ptr(),
                 true,
             );

@@ -689,7 +689,6 @@ dependencies = [
  "ab_glyph",
  "cc",
  "chrono",
- "dagda-host",
  "encoding_rs",
  "env_logger",
  "icu_normalizer",
@@ -702,6 +701,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "smt4-core",
  "tempfile",
  "tiny-skia",
  "toml",
@@ -712,23 +712,6 @@ dependencies = [
  "zakuro-fs",
  "zakuro-gpu",
  "zip",
-]
-
-[[package]]
-name = "dagda-host"
-version = "0.1.0"
-dependencies = [
- "ab_glyph",
- "encoding_rs",
- "icu_normalizer",
- "log",
- "sdl3",
- "serde",
- "sha2",
- "tempfile",
- "zakuro-core",
- "zakuro-fs",
- "zakuro-gpu",
 ]
 
 [[package]]
@@ -1949,6 +1932,23 @@ dependencies = [
  "autocfg",
  "static_assertions",
  "version_check",
+]
+
+[[package]]
+name = "smt4-core"
+version = "0.1.0"
+dependencies = [
+ "ab_glyph",
+ "encoding_rs",
+ "icu_normalizer",
+ "log",
+ "sdl3",
+ "serde",
+ "sha2",
+ "tempfile",
+ "zakuro-core",
+ "zakuro-fs",
+ "zakuro-gpu",
 ]
 
 [[package]]

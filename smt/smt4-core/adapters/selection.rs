@@ -29,6 +29,7 @@ impl Selection {
         if source.exists() {
             hash.update(source.canonicalize()?.as_os_str().as_encoded_bytes());
         } else {
+            // Preserve the identity of mods installed before the shared core.
             hash.update(b"dagda-installed-v1");
         }
         hash.update([0]);

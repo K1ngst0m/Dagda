@@ -3,7 +3,7 @@
 Keep before-build binaries for each game. Build the candidate on Dagda main, then check out that commit under Masakado's `engine/` and build Masakado. Use `./scripts/build.sh` in each repository. From the Dagda root, the examples below use absolute paths for both binaries and private inputs.
 
 ```sh
-CMAKE="$PWD/scripts/cmake-sdl" cargo test --locked --release -p dagda-host -p dagda --features dagda/bundled-sdl
+CMAKE="$PWD/scripts/cmake-sdl" cargo test --locked --release -p smt4-core -p dagda --features dagda/bundled-sdl
 (cd "$MASAKADO" && CMAKE="$PWD/engine/scripts/cmake-sdl" cargo test --locked --release --features bundled-sdl)
 python3 scripts/regress-pair.py \
   --iv "$IV_BEFORE" "$MASAKADO/target/release/masakado" "$IV_ROM" "$IV_FIXTURE" \

@@ -1,4 +1,4 @@
-//! Platform code shared by the IV and Apocalypse frontends.
+//! SMT IV series engine shared by the IV and Apocalypse frontends.
 pub mod art;
 pub mod i18n;
 pub mod mods;

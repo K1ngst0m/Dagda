@@ -1,7 +1,7 @@
 pub mod emulator;
 use crate::Result;
-pub use dagda_host::saves::{backup, check, list, restore, Session};
-use dagda_host::saves::{hash, publish};
+pub use smt4_core::saves::{backup, check, list, restore, Session};
+use smt4_core::saves::{hash, publish};
 #[cfg(test)]
 use std::fs;
 use std::{fs::File, path::Path};

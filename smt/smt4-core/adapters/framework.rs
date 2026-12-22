@@ -1,12 +1,12 @@
 // Shared launch adapter. Both frontends supply their own Options, hooks,
-// locale selection and donor mounting. Binary formats live in dagda_host::mods.
+// locale selection and donor mounting. Binary formats live in smt4_core::mods.
 mod bundled;
 mod install;
 pub mod logic;
 mod selection;
 use crate::{Options, Result};
-pub(crate) use dagda_host::mods::charset;
-use dagda_host::mods::{
+pub(crate) use smt4_core::mods::charset;
+use smt4_core::mods::{
     archive, claim, code, language, local, message, model, original, safe_path, Manifest, Profile,
 };
 pub use install::install;
@@ -54,7 +54,7 @@ impl Active {
                 let default = options.data.join("profile.toml");
                 let path = options.profile.as_ref().unwrap_or(&default);
                 Ok(Self {
-                    temp: Some(tempfile::Builder::new().prefix("dagda-").tempdir()?),
+                    temp: Some(tempfile::Builder::new().prefix("smt4-core-").tempdir()?),
                     selection: Selection::recover(&options.data, path, err.to_string()),
                     ..Self::default()
                 })
@@ -87,7 +87,7 @@ impl Active {
         {
             return Ok(result);
         }
-        let temp = tempfile::Builder::new().prefix("dagda-").tempdir()?;
+        let temp = tempfile::Builder::new().prefix("smt4-core-").tempdir()?;
         let files = zakuro_core::mods::dir(temp.path(), TITLE).join("romfs");
         result.temp = Some(temp);
         if options.safe_mode {

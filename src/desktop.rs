@@ -24,7 +24,7 @@ use zakuro_core::{
     AUDIO_SAMPLE_RATE,
 };
 
-use dagda_host::pacing::{
+use smt4_core::pacing::{
     after_present, configure, set_frequency, Cadence, Playback, MAX_BUFFER, PREBUFFER, STEP,
     STEREO_BYTES,
 };
@@ -88,7 +88,7 @@ impl Taps {
     }
 }
 
-use dagda_host::presenter;
+use smt4_core::presenter;
 
 /// Keep the full-window render target resident through movie playback.
 /// The F1 overlay always uses the most recently displayed picture.

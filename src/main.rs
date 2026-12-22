@@ -33,9 +33,9 @@ mod status;
 mod ui;
 mod whisper;
 
-use dagda_host::i18n;
+use smt4_core::i18n;
 #[cfg(debug_assertions)]
-use dagda_host::scene;
+use smt4_core::scene;
 use std::{
     collections::BTreeSet,
     env, fs,
@@ -432,7 +432,7 @@ fn play(
         }
     }
     let mut first = Some(active);
-    dagda_host::presenter::run(|share, startup| {
+    smt4_core::presenter::run(|share, startup| {
         let active = match first.take() {
             Some(active) => active,
             None => mods::Active::load(options)?,
@@ -465,7 +465,7 @@ fn play_session(
     achievements: &mut Option<achievements::Session>,
     mut active: mods::Active,
     desktop: &mut Option<desktop::Desktop>,
-    startup: &mut dagda_host::presenter::Startup,
+    startup: &mut smt4_core::presenter::Startup,
 ) -> Result<Option<(preferences::Restart, preferences::Preferences)>> {
     let mut replay = options.replay.as_deref().map(Replay::open).transpose()?;
     let clock = replay.as_ref().map(Replay::clock).or(options.clock);

@@ -17,7 +17,7 @@ source = Path(sys.argv[1])
 if hashlib.sha256(source.read_bytes()).hexdigest() != "a3041811a78c361b1de50f953c805e0244951c21c5bd412f7232ef0d899af0da":
     raise SystemExit("Expected NotoSansSC[wght].ttf from the pinned Google Fonts revision")
 font = TTFont(source, recalcTimestamp=False)
-chars = {ord(c) for c in (root / "vendor/dagda-host/src/i18n.rs").read_text(encoding="utf-8") if not c.isascii()}
+chars = {ord(c) for c in (root / "smt/smt4-core/src/i18n.rs").read_text(encoding="utf-8") if not c.isascii()}
 missing = chars.difference(font.getBestCmap())
 if missing:
     raise SystemExit(f"Missing code points {sorted(missing)}")
