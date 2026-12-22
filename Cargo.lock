@@ -693,6 +693,7 @@ dependencies = [
  "env_logger",
  "icu_normalizer",
  "log",
+ "mido",
  "png",
  "rayon",
  "recomp-abi",
@@ -701,7 +702,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
- "smt4-core",
  "tempfile",
  "tiny-skia",
  "toml",
@@ -979,18 +979,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "glow"
-version = "0.16.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c5e5ea60d70410161c8bf5da3fdfeaa1c72ed2c15f8bbb9d19fe3a4fad085f08"
-dependencies = [
- "js-sys",
- "slotmap",
- "wasm-bindgen",
- "web-sys",
-]
-
-[[package]]
 name = "half"
 version = "2.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1054,15 +1042,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f31827a206f56af32e590ba56d5d2d085f558508192593743f16b2306495269f"
 dependencies = [
  "cc",
-]
-
-[[package]]
-name = "iced-x86"
-version = "1.22.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c23ad4d19dca41180e835ef6fbd2c1ee655777eca086ad80dd517e0513322879"
-dependencies = [
- "lazy_static",
 ]
 
 [[package]]
@@ -1304,6 +1283,23 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d1219ed1b7f229ee7104d281dd01d6802fe28bb6e95d292942c4daacdeb798c0"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "mido"
+version = "0.1.0"
+dependencies = [
+ "ab_glyph",
+ "encoding_rs",
+ "icu_normalizer",
+ "log",
+ "sdl3",
+ "serde",
+ "sha2",
+ "tempfile",
+ "zakuro-core",
+ "zakuro-fs",
+ "zakuro-gpu",
 ]
 
 [[package]]
@@ -1909,15 +1905,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
 
 [[package]]
-name = "slotmap"
-version = "1.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bdd58c3c93c3d278ca835519292445cb4b0d4dc59ccfdf7ceadaab3f8aeb4038"
-dependencies = [
- "version_check",
-]
-
-[[package]]
 name = "smallvec"
 version = "1.16.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1932,23 +1919,6 @@ dependencies = [
  "autocfg",
  "static_assertions",
  "version_check",
-]
-
-[[package]]
-name = "smt4-core"
-version = "0.1.0"
-dependencies = [
- "ab_glyph",
- "encoding_rs",
- "icu_normalizer",
- "log",
- "sdl3",
- "serde",
- "sha2",
- "tempfile",
- "zakuro-core",
- "zakuro-fs",
- "zakuro-gpu",
 ]
 
 [[package]]
@@ -2338,16 +2308,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "web-sys"
-version = "0.3.105"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9fbddc4a036f00ec4f18c83445bd3115cb306a91da554919a099d9222fe4a7f8"
-dependencies = [
- "js-sys",
- "wasm-bindgen",
-]
-
-[[package]]
 name = "web-time"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2547,12 +2507,10 @@ dependencies = [
 name = "zakuro-aot"
 version = "0.2.33"
 dependencies = [
- "iced-x86",
  "libc",
  "log",
  "rayon",
  "recomp-abi",
- "zakuro-cpu",
  "zakuro-fs",
 ]
 
@@ -2572,7 +2530,6 @@ dependencies = [
  "ab_glyph",
  "bitflags 2.13.2",
  "chrono",
- "env_logger",
  "log",
  "lz4_flex",
  "postcard",
@@ -2623,7 +2580,6 @@ dependencies = [
  "cranelift-jit",
  "cranelift-module",
  "cranelift-native",
- "glow",
  "log",
  "naga",
  "png",

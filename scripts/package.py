@@ -22,13 +22,13 @@ def notices(folder, target):
         "cargo", "metadata", "--locked", "--format-version", "1",
         "--filter-platform", target, "--features", "bundled-sdl"], cwd=ROOT))
     with (folder / "NOTICES.txt").open("w", encoding="utf-8") as out:
-        print((ROOT / "vendor/zakuro-gpu/shaders/NOTICES.txt").read_text(encoding="utf-8"), file=out)
+        print((ROOT / "engine/vendor/zakuro-gpu/shaders/NOTICES.txt").read_text(encoding="utf-8"), file=out)
         sdk = ROOT / "vendor/recomp-achievements"
         for part in (".", "third_party/cjson", "third_party/rcheevos"):
             print("Recomp Achievements", part, file=out)
             print((sdk / part / "LICENSE").read_text(encoding="utf-8"), file=out)
         print("Dagda Menu, a subset of Noto Sans SC", file=out)
-        print((ROOT / "vendor/LICENSE-menu-font").read_text(encoding="utf-8"), file=out)
+        print((ROOT / "engine/vendor/LICENSE-menu-font").read_text(encoding="utf-8"), file=out)
         for pkg in sorted(metadata["packages"], key=lambda p: p["name"]):
             if not pkg["source"]:
                 continue
@@ -148,19 +148,20 @@ def package():
             strip = shutil.which("x86_64-w64-mingw32-strip" if win else "strip")
             if strip:
                 subprocess.run([strip, "--strip-debug", exe], check=True)
-        for doc in ("LICENSE","README.md","vendor/LICENSE-zakuro","vendor/LICENSE-uprising"):
+        for doc in ("LICENSE","README.md","engine/vendor/LICENSE-zakuro","engine/vendor/LICENSE-uprising"):
             shutil.copy(ROOT / doc, tree)
         if win:
-            shutil.copy(ROOT / "vendor/LICENSE-winpthreads", tree)
+            shutil.copy(ROOT / "engine/vendor/LICENSE-winpthreads", tree)
         if args.mod_guide:
             shutil.copyfile(args.mod_guide, tree / "MODDING.md")
         notices(tree, target)
-        for source in (ROOT / "examples").rglob("*"):
-            if source.suffix not in (".toml", ".rhai") or source.is_symlink():
-                continue
-            out = tree / source.relative_to(ROOT)
-            out.parent.mkdir(exist_ok=True,parents=True)
-            shutil.copy(source, out)
+        for base in (ROOT, ROOT / "engine"):
+            for source in (base / "examples").rglob("*"):
+                if source.suffix not in (".toml", ".rhai") or source.is_symlink():
+                    continue
+                out = tree / source.relative_to(base)
+                out.parent.mkdir(exist_ok=True, parents=True)
+                shutil.copy(source, out)
         if args.fonts:
             dest = exe / "Contents/Resources/fonts" if mac else tree / "fonts"
             dest.mkdir(parents=True)

@@ -108,6 +108,8 @@ The Bonds route has been completed on Skirmish in recorded chapters, including t
 
 ## Building from Source
 
+Clone with `--recurse-submodules` or run `git submodule update --init` to get the pinned [Mido](https://github.com/K1ngst0m/Mido) engine.
+
 ### Linux
 Requires Rust 1.95+. The build script uses bundled SDL3 with CMake and falls back to system SDL3 if CMake is unavailable.
 
@@ -134,10 +136,10 @@ Requires Xcode Command Line Tools, Python 3, CMake, and a standalone `libMoltenV
 ### Tests & Packaging
 
 ```bash
-cargo test --locked -p dagda
+./engine/scripts/test.sh
 python3 scripts/package.py --help
 ```
 
 ## License
 
-MIT. See [LICENSE](LICENSE) and third-party notices in `vendor/`.
+MIT. See [LICENSE](LICENSE) and third-party notices in `vendor/` and `engine/vendor/`.

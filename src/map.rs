@@ -9,7 +9,7 @@ use zakuro_core::{memory::Memory, services::hid::PadState as Pad};
 use zakuro_fs::Title;
 use zakuro_gpu::texture::{sample_texel, TextureFormat};
 
-pub use smt4_core::art::decompress;
+pub use mido::art::decompress;
 pub struct Atlas {
     pub id: u32,
     width: u32,

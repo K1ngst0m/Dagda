@@ -97,7 +97,7 @@ fn font(data: &Path, bold: bool) -> Result<FontArc> {
 }
 // This subset covers the built-in menus on machines without CJK fonts.
 // User fonts and installed fonts retain priority for translations.
-pub(crate) const MENU_FONT: &[u8] = include_bytes!("../vendor/menu-font.ttf");
+pub(crate) const MENU_FONT: &[u8] = include_bytes!("../engine/vendor/menu-font.ttf");
 
 fn font_for<'a>(primary: &'a FontArc, fallback: &'a [FontArc], c: char) -> &'a FontArc {
     if primary.glyph_id(c).0 != 0 {

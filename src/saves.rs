@@ -1,7 +1,7 @@
 pub mod emulator;
 use crate::Result;
-pub use smt4_core::saves::{backup, check, list, restore, Session};
-use smt4_core::saves::{hash, publish};
+pub use mido::saves::{backup, check, list, restore, Session};
+use mido::saves::{hash, publish};
 #[cfg(test)]
 use std::fs;
 use std::{fs::File, path::Path};

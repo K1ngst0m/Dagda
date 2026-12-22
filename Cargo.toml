@@ -1,39 +1,3 @@
-[workspace]
-resolver = "2"
-members = [
-    "smt/smt4-core",
-    "vendor/zakuro-common",
-    "vendor/zakuro-fs",
-    "vendor/zakuro-cpu",
-    "vendor/zakuro-gpu",
-    "vendor/zakuro-core",
-    "vendor/zakuro-aot",
-    "vendor/recomp-abi",
-]
-
-[workspace.package]
-repository = "https://github.com/K1ngst0m/Dagda"
-version = "0.2.33"
-edition = "2021"
-rust-version = "1.95"
-license = "MIT"
-
-[workspace.dependencies]
-zakuro-common = { path = "vendor/zakuro-common" }
-zakuro-fs     = { path = "vendor/zakuro-fs" }
-zakuro-cpu    = { path = "vendor/zakuro-cpu" }
-zakuro-gpu    = { path = "vendor/zakuro-gpu" }
-zakuro-core   = { path = "vendor/zakuro-core" }
-
-log = "0.4"
-thiserror = "2"
-bitflags = { version = "2", features = ["serde"] }
-serde = { version = "1", features = ["derive"] }
-recomp-abi = { path = "vendor/recomp-abi" }
-zakuro-aot = { path = "vendor/zakuro-aot" }
-rayon = "1"
-memmap2 = "0.9"
-
 [profile.dev]
 opt-level = 1
 debug = true
@@ -63,24 +27,24 @@ name = "dagda"
 version = "0.2.0"
 edition = "2021"
 publish = false
-repository.workspace = true
-rust-version.workspace = true
-license.workspace = true
+repository = "https://github.com/K1ngst0m/Dagda"
+rust-version = "1.95"
+license = "MIT"
 
 [build-dependencies]
 cc = "1"
 
 [dependencies]
-smt4-core = { path = "smt/smt4-core" }
-rayon.workspace = true
-zakuro-core.workspace = true
-zakuro-common.workspace = true
-zakuro-fs.workspace = true
-zakuro-aot.workspace = true
-zakuro-gpu.workspace = true
-recomp-abi.workspace = true
-log.workspace = true
-serde.workspace = true
+mido = { path = "engine" }
+rayon = "1"
+zakuro-core = { path = "engine/vendor/zakuro-core" }
+zakuro-common = { path = "engine/vendor/zakuro-common" }
+zakuro-fs = { path = "engine/vendor/zakuro-fs" }
+zakuro-aot = { path = "engine/vendor/zakuro-aot" }
+zakuro-gpu = { path = "engine/vendor/zakuro-gpu" }
+recomp-abi = { path = "engine/vendor/recomp-abi" }
+log = "0.4"
+serde = "1"
 sha2 = "0.10"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 env_logger = "0.11"
@@ -98,7 +62,7 @@ tempfile = "3"
 rhai = { version = "1.23", features = ["no_float", "no_module", "only_i64"] }
 
 [dev-dependencies]
-zakuro-fs = { workspace = true, features = ["testing"] }
+zakuro-fs = { path = "engine/vendor/zakuro-fs", features = ["testing"] }
 
 [profile.dev.package.tiny-skia]
 codegen-units = 1

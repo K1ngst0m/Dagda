@@ -12,9 +12,9 @@ pub(super) struct Scaled {
     pub(super) covered: Option<[usize; 4]>,
 }
 
-use smt4_core::art::{blend, over, taps, Axis, UNIT};
+use mido::art::{blend, over, taps, Axis, UNIT};
 #[cfg(target_arch = "x86_64")]
-use smt4_core::art::{blend_two, sample_pairs};
+use mido::art::{blend_two, sample_pairs};
 
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]

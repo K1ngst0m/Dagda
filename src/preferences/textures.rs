@@ -5,7 +5,7 @@ use crate::{
     i18n as t,
     mods::textures::{self, Library, Live, Staged},
 };
-include!("../../smt/smt4-core/adapters/pack_menu.rs");
+include!("../../engine/adapters/pack_menu.rs");
 
 impl Menu {
     fn can_manage_packs(&self) -> bool {

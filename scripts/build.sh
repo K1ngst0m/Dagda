@@ -1,10 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-# The Vulkan presenter can acquire swapchain images out of order. Use
-# the same per-image semaphore fix as the Linux and Windows packages.
-if [[ $(uname -s) == Linux ]] && command -v cmake >/dev/null; then
-    export CMAKE="$PWD/scripts/cmake-sdl"
-    set -- --features bundled-sdl "$@"
+if [[ ! -x engine/scripts/build.sh ]]; then
+    echo 'Run git submodule sync && git submodule update --init first.' >&2
+    exit 1
 fi
-cargo build --locked --release "$@"
+exec engine/scripts/build.sh "$@"
