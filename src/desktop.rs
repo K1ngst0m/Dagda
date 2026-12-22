@@ -330,6 +330,7 @@ impl Pictures<'_> {
 pub struct Desktop {
     pub canvas: WindowCanvas,
     pub shared: Option<std::sync::Arc<zakuro_gpu::SharedDevice>>,
+    pub starting: bool,
     pub menu: Menu,
     pub peek: bool,
     pub typed: String,
@@ -377,7 +378,32 @@ pub struct Desktop {
     compact_field: bool,
     _sdl: sdl3::Sdl,
 }
+// Only SDL's device allocation failure is recoverable here. Device loss,
+// host memory exhaustion and errors from the guest GPU must propagate.
+fn allocation_failed(error: &str) -> bool {
+    error.contains("vkAllocateMemory(): VK_ERROR_OUT_OF_DEVICE_MEMORY")
+}
+
+#[test]
+fn only_retry_sdl_device_memory_failures() {
+    assert!(allocation_failed(
+        "SDL error: vkAllocateMemory(): VK_ERROR_OUT_OF_DEVICE_MEMORY"
+    ));
+    for other in [
+        "vkAllocateMemory(): VK_ERROR_OUT_OF_HOST_MEMORY",
+        "vkAllocateMemory(): VK_ERROR_DEVICE_LOST",
+        "pipeline: VK_ERROR_OUT_OF_DEVICE_MEMORY",
+        "vkAllocateMemory(): VK_ERROR_UNKNOWN",
+    ] {
+        assert!(!allocation_failed(other));
+    }
+}
+
 impl Desktop {
+    pub fn retry_upload(&self, error: &str) -> bool {
+        self.starting && self.shared.is_some() && allocation_failed(error)
+    }
+
     pub fn open_game(
         prefs: &crate::preferences::Preferences,
         data: &std::path::Path,
@@ -435,6 +461,7 @@ impl Desktop {
             println!("presentation=shared-vulkan");
             (canvas, Some(device))
         } else {
+            println!("presentation=sdl-upload");
             (window(false)?.into_canvas(), None)
         };
         let sound = open_sound(&sdl)
@@ -451,6 +478,7 @@ impl Desktop {
         let mut desktop = Self {
             canvas,
             shared,
+            starting: true,
             menu: Menu::new(prefs.clone(), data.to_owned()),
             peek: false,
             typed: String::new(),

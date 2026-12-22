@@ -411,7 +411,7 @@ fn play(
     before_poll: &mut impl FnMut(u64, &mut desktop::Desktop, &Options, &ui::Ui) -> Result<()>,
     achievements: &mut Option<achievements::Session>,
 ) -> Result<Option<(preferences::Restart, preferences::Preferences)>> {
-    let mut active = mods::Active::load(options)?;
+    let active = mods::Active::load(options)?;
     if options.verify {
         println!("Verified USA v2");
         if let Some(package) = &options.dlc {
@@ -431,18 +431,39 @@ fn play(
             println!("startup_backup={id}");
         }
     }
+    let open = |o: &Options, share| {
+        desktop::Desktop::open_game(&o.prefs, &o.data, o.frames.is_some(), share)
+    };
+    let mut desktop = (!options.headless)
+        .then(|| open(options, options.interpolate))
+        .transpose()?;
+    let result = play_session(options, before_poll, achievements, active, &mut desktop);
+    if let Err(error) = &result {
+        if desktop
+            .as_ref()
+            .is_some_and(|host| host.retry_upload(&error.to_string()))
+        {
+            // Release the failed device before opening a new window. Retain
+            // the profile lock, achievements session and original backup.
+            log::warn!("Shared Vulkan startup failed ({error}). Retrying with SDL upload.");
+            drop(desktop);
+            let active = mods::Active::load(options)?;
+            let mut upload = Some(open(options, false)?);
+            return play_session(options, before_poll, achievements, active, &mut upload);
+        }
+    }
+    result
+}
+
+fn play_session(
+    options: &mut Options,
+    before_poll: &mut impl FnMut(u64, &mut desktop::Desktop, &Options, &ui::Ui) -> Result<()>,
+    achievements: &mut Option<achievements::Session>,
+    mut active: mods::Active,
+    desktop: &mut Option<desktop::Desktop>,
+) -> Result<Option<(preferences::Restart, preferences::Preferences)>> {
     let mut replay = options.replay.as_deref().map(Replay::open).transpose()?;
     let clock = replay.as_ref().map(Replay::clock).or(options.clock);
-    let mut desktop = (!options.headless)
-        .then(|| {
-            desktop::Desktop::open_game(
-                &options.prefs,
-                &options.data,
-                options.frames.is_some(),
-                options.interpolate,
-            )
-        })
-        .transpose()?;
     let shared = desktop.as_ref().and_then(|d| d.shared.clone());
     let mut system = engine::boot(options, clock, &mut active, shared)?;
     if desktop.is_some() && !options.console {
@@ -462,7 +483,7 @@ fn play(
     }
     println!("startup safe={} manage_mods={} fullscreen={} ui={} text={} voice={} movies={} layers={} gain={} sharpness={}",
         options.safe_mode,options.manage_mods,options.prefs.full_screen(),options.prefs.ui_locale, options.prefs.text_locale,options.prefs.voice_locale, options.prefs.movie_policy,options.prefs.layers(),options.prefs.filter_gain,options.prefs.sharpness);
-    if let Some(host) = &mut desktop {
+    if let Some(host) = desktop.as_mut() {
         host.menu.isolated = options.safe_mode;
         host.menu.textures.live = std::mem::take(&mut active.live_textures);
         host.menu
@@ -487,7 +508,7 @@ fn play(
         && options.frames.is_some()
         && replay.is_some()
         && std::env::var("DAGDA_BENCHMARK").as_deref() == Ok("1");
-    if let Some(host) = &mut desktop {
+    if let Some(host) = desktop.as_mut() {
         host.configure_pacing(bench);
     }
     let mut timings = if bench {
@@ -579,7 +600,9 @@ fn play(
         let mut toggle = false;
         let mut turn = 0.;
         let mut drag = (0., 0.);
-        if let Some(host) = &mut desktop {
+        if let Some(host) = desktop.as_mut() {
+            // Never restart gameplay or discard an interactive menu.
+            host.starting &= frame <= 120;
             loop {
                 host.naming(
                     observer.view.page == game::Page::Name
@@ -638,6 +661,7 @@ fn play(
                 if !host.menu.open {
                     break;
                 }
+                host.starting = false;
                 host.pause_audio()?;
                 look = look::Look::default();
                 let ui = ui.as_mut().unwrap();
@@ -757,7 +781,7 @@ fn play(
             layered = needed;
         }
         let started = std::time::Instant::now();
-        if let Some(host) = &mut desktop {
+        if let Some(host) = desktop.as_mut() {
             host.request_sample(&mut system.gpu);
             let files = matches!(
                 observer.view.page,
@@ -864,7 +888,7 @@ fn play(
         let mut composed = None;
         let mut overlay_end = None;
         let mut output_end = None;
-        if let Some(host) = &mut desktop {
+        if let Some(host) = desktop.as_mut() {
             host.push_audio(&samples)?
         }
         let movie =
@@ -888,7 +912,7 @@ fn play(
             let keyboard = system
                 .keyboard_request()
                 .zip(desktop.as_ref().and_then(|d| d.text.as_deref()));
-            if let Some(host) = &desktop {
+            if let Some(host) = desktop.as_ref() {
                 // Fullscreen size may be confirmed only after the first present.
                 if host.presented > 0
                     && std::mem::take(&mut preparing_title)
@@ -924,7 +948,7 @@ fn play(
                 ui.invalidate();
             }
             let prefs = desktop.as_ref().map_or(&options.prefs, |d| &d.menu.prefs);
-            let size = match &desktop {
+            let size = match desktop.as_ref() {
                 Some(h) => h.game_size(options.aspect)?,
                 None => dump_size,
             };
@@ -966,7 +990,7 @@ fn play(
                     layers,
                     gain,
                     sharpness,
-                    match &mut desktop {
+                    match desktop.as_mut() {
                         Some(host) if !dump => {
                             host.target(creator.as_ref().unwrap(), &mut texture, size)?
                         }
@@ -978,7 +1002,7 @@ fn play(
             };
             output_end = bench.then(std::time::Instant::now);
             if let Some(pixels) = composited {
-                if let Some(host) = &mut desktop {
+                if let Some(host) = desktop.as_mut() {
                     host.present(
                         creator.as_ref().unwrap(),
                         &mut texture,
@@ -999,7 +1023,7 @@ fn play(
                         size.1,
                     )?;
                 }
-                if let Some(host) = &mut desktop {
+                if let Some(host) = desktop.as_mut() {
                     if host.sample_due() && system.gpu.next_sample() {
                         let creator = creator.as_ref().unwrap();
                         let target = host.target(creator, &mut texture, size)?;
@@ -1078,7 +1102,7 @@ fn play(
                 } else {
                     (pixels, w, h)
                 };
-                if let Some(host) = &mut desktop {
+                if let Some(host) = desktop.as_mut() {
                     if smooth && movie && source.is_some() && host.sampling() {
                         if let Some(mid) = movie_pair.push(pixels, (w, h), host.sample_due()) {
                             host.present(
@@ -1179,7 +1203,7 @@ fn play(
                 "{frame}\t{}\t{movie}\t{dump}\t{i}\t{g}\t{s}\t{u}\t{o}\t{p}",
                 system.shows_between()
             )?;
-        } else if let Some(host) = &mut desktop {
+        } else if let Some(host) = desktop.as_mut() {
             host.pace(transition)
         }
         #[cfg(debug_assertions)]
@@ -1188,7 +1212,7 @@ fn play(
             println!("frame={frame} of {frames}")
         }
     }
-    if let Some(host) = &desktop {
+    if let Some(host) = desktop.as_ref() {
         host.playback_summary();
         println!(
             "presented={} audio_samples={} elapsed_ms={}",
