@@ -3,7 +3,7 @@
 use crate::Result;
 use std::collections::BTreeMap;
 #[derive(Default)]
-pub(super) struct Patches {
+pub struct Patches {
     records: BTreeMap<usize, (usize, String, Vec<u8>)>,
 }
 fn take<'a>(data: &mut &'a [u8], n: usize) -> Result<&'a [u8]> {

@@ -9,53 +9,7 @@ use zakuro_core::{memory::Memory, services::hid::PadState as Pad};
 use zakuro_fs::Title;
 use zakuro_gpu::texture::{sample_texel, TextureFormat};
 
-pub fn decompress(bytes: &[u8]) -> Option<Vec<u8>> {
-    if bytes.len() < 4 || bytes[0] != 17 {
-        return None;
-    }
-    let mut n = (word(bytes, 0) >> 8) as usize;
-    let mut stream = bytes[4..].iter().copied().map(usize::from);
-    if n == 0 {
-        n = word(bytes.get(4..8)?, 0) as usize;
-        stream.nth(3)?;
-    }
-    if n > 32 * 1024 * 1024 {
-        return None;
-    }
-    let mut data = Vec::with_capacity(n);
-    while data.len() < n {
-        let flags = stream.next()?;
-        for k in 0..8 {
-            if data.len() >= n {
-                break;
-            }
-            let b = stream.next()?;
-            if flags & (128 >> k) == 0 {
-                data.push(b as u8);
-                continue;
-            }
-            let (len, tail) = match b >> 4 {
-                0 => {
-                    let b = (b << 8) + stream.next()?;
-                    ((b >> 4) + 17, b & 15)
-                }
-                1 => {
-                    let b = ((b & 15) << 16) + (stream.next()? << 8) + stream.next()?;
-                    ((b >> 4) + 273, b & 15)
-                }
-                len => (len + 1, b & 15),
-            };
-            let distance = (tail << 8) + stream.next()? + 1;
-            if distance > data.len() || len > n - data.len() {
-                return None;
-            }
-            for _ in 0..len {
-                data.push(data[data.len() - distance])
-            }
-        }
-    }
-    Some(data)
-}
+pub use dagda_host::art::decompress;
 pub struct Atlas {
     pub id: u32,
     width: u32,

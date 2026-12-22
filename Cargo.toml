@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "vendor/dagda-host",
     "vendor/zakuro-common",
     "vendor/zakuro-fs",
     "vendor/zakuro-cpu",
@@ -70,6 +71,7 @@ license.workspace = true
 cc = "1"
 
 [dependencies]
+dagda-host = { path = "vendor/dagda-host" }
 rayon.workspace = true
 zakuro-core.workspace = true
 zakuro-common.workspace = true

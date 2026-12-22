@@ -609,7 +609,7 @@ mod tests {
     #[test]
     fn built_in_menus_have_glyphs_without_system_cjk_fonts() {
         use ab_glyph::{Font, FontRef};
-        let font = FontRef::try_from_slice(crate::ui::MENU_FONT).unwrap();
+        let font = FontRef::try_from_slice(include_bytes!("../../menu-font.ttf")).unwrap();
         for m in MESSAGES {
             for ch in [m.en, m.ja, m.zh]
                 .into_iter()

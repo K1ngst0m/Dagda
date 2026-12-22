@@ -5,7 +5,7 @@ use crate::{
     i18n as t,
     mods::textures::{self, Library, Live, Staged},
 };
-include!("pack_menu.rs");
+include!("../../vendor/dagda-host/adapters/pack_menu.rs");
 
 impl Menu {
     fn can_manage_packs(&self) -> bool {

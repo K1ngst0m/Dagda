@@ -1,24 +1,15 @@
-// Shared by both games. The enclosing module supplies the title-specific
-// resource policy, font filenames, hook addresses and texture prefetcher.
-mod archive;
+// Shared launch adapter. Both frontends supply their own Options, hooks,
+// locale selection and donor mounting. Binary formats live in dagda_host::mods.
 mod bundled;
-pub(crate) mod charset;
-mod code;
 mod install;
-pub use install::install;
-fn word(data: &[u8], at: usize) -> u32 {
-    u32::from_le_bytes(data[at..at + 4].try_into().unwrap())
-}
-fn half(data: &[u8], at: usize) -> u16 {
-    u16::from_le_bytes(data[at..at + 2].try_into().unwrap())
-}
-mod language;
 pub mod logic;
-mod message;
-
-mod model;
 mod selection;
 use crate::{Options, Result};
+pub(crate) use dagda_host::mods::charset;
+use dagda_host::mods::{
+    archive, claim, code, language, local, message, model, original, safe_path, Manifest, Profile,
+};
+pub use install::install;
 pub use selection::Selection;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -29,53 +20,6 @@ use std::{
 };
 use tempfile::TempDir;
 use zakuro_fs::Title;
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Profile {
-    #[serde(default)]
-    packages: Vec<String>,
-    textures: Option<zakuro_gpu::pack::Rules>,
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Manifest {
-    api: u16,
-    id: String,
-    version: String,
-    code_sha256: String,
-    #[serde(default)]
-    requires: Vec<String>,
-    #[serde(default)]
-    conflicts: Vec<String>,
-    #[serde(default)]
-    overrides: Vec<String>,
-    #[serde(default)]
-    ui: BTreeMap<String, String>,
-    #[serde(default)]
-    files: BTreeMap<String, String>,
-    #[serde(default)]
-    models: BTreeMap<String, String>,
-    #[serde(default)]
-    archive: BTreeMap<String, String>,
-    #[serde(default)]
-    messages: Vec<Message>,
-    code_patch: Option<String>,
-    battle_reward: Option<String>,
-    battle_experience: Option<String>,
-    skill_cost: Option<String>,
-    font: Option<charset::Typeface>,
-    language: Option<language::Language>,
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Message {
-    file: String,
-    id: u32,
-    from: String,
-    to: String,
-}
-
 #[derive(Default)]
 pub struct Active {
     pub modified: bool,
@@ -89,47 +33,6 @@ pub struct Active {
     pub logic: logic::Rules,
     pub selection: Selection,
 }
-fn safe_path(p: &str) -> Result<()> {
-    if p.is_empty()
-        || p.len() > 240
-        || p.contains(['\\', ':', '\0'])
-        || p.split('/')
-            .any(|s| s.is_empty() || s == "." || s == ".." || s.ends_with([' ', '.']))
-    {
-        return Err(format!("Invalid relative path {p:?}").into());
-    }
-    Ok(())
-}
-fn original<'a>(t: &'a Title, p: &str) -> Result<&'a [u8]> {
-    safe_path(p)?;
-    let file = t.romfs.as_ref().ok_or("No RomFS")?.lookup(p)?;
-    t.read_romfs(&file, 0, file.data_size as usize)
-        .ok_or_else(|| format!("Missing RomFS file: {p}").into())
-}
-fn local(root: &Path, path: &str) -> Result<Vec<u8>> {
-    safe_path(path)?;
-    let file = root.join(path).canonicalize()?;
-    if !file.starts_with(root) || !file.is_file() {
-        return Err(format!("Invalid package file {path:?}").into());
-    }
-    Ok(fs::read(file)?)
-}
-fn claim(owners: &mut BTreeMap<String, String>, key: String, m: &Manifest) -> Result<()> {
-    if let Some(prev) = owners.insert(key.clone(), m.id.clone()) {
-        if prev.starts_with('@')
-            || !m.overrides.contains(&prev)
-            || matches!(
-                key.as_str(),
-                "battle_reward" | "battle_experience" | "skill_cost"
-            )
-            || prev == m.id
-        {
-            return Err(format!("Conflicting edits to {key} by {prev} and {}", m.id).into());
-        }
-    }
-    Ok(())
-}
-
 impl Active {
     pub fn root(&self) -> Option<PathBuf> {
         self.temp.as_ref().map(|v| v.path().to_path_buf())

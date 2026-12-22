@@ -24,7 +24,7 @@ fn encode(codec: &super::charset::Codec, s: &str) -> Result<Vec<u8>> {
 
 // The count excludes vacant IDs. Scanning count consecutive slots leaves
 // stale offsets after the first hole (e.g. map/m037 has 33 live IDs in 65 slots).
-pub(crate) fn directory(src: &[u8]) -> Result<(usize, usize)> {
+pub fn directory(src: &[u8]) -> Result<(usize, usize)> {
     if src.len() < 32 || &src[4..8] != b"MSG2" {
         return Err("Missing MSG2 header".into());
     }

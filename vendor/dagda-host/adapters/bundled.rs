@@ -17,17 +17,17 @@ pub(super) fn bundled(name: &str) -> Result<fs::File> {
         "payout" => {
             add(
                 "bonus.rhai",
-                include_str!("../../examples/mods/payout/bonus.rhai"),
+                include_str!("../../../examples/mods/payout/bonus.rhai"),
             )?;
         }
         "training" => {
             add(
                 "cost.rhai",
-                include_str!("../../examples/mods/training/cost.rhai"),
+                include_str!("../../../examples/mods/training/cost.rhai"),
             )?;
             add(
                 "xp.rhai",
-                include_str!("../../examples/mods/training/xp.rhai"),
+                include_str!("../../../examples/mods/training/xp.rhai"),
             )?;
         }
         _ => return Err("Unknown built-in mod".into()),
@@ -94,7 +94,7 @@ mod tests {
             let mut zip = ZipWriter::new(fs::File::create(&input)?);
             for name in ["mod.toml", bad] {
                 zip.start_file(name, SimpleFileOptions::default())?;
-                zip.write_all(include_bytes!("../../examples/mods/payout/mod.toml"))?;
+                zip.write_all(include_bytes!("../../../examples/mods/payout/mod.toml"))?;
             }
             drop(zip.finish()?);
             assert!(install(data, Some(&input), &[]).is_err(), "{bad}");

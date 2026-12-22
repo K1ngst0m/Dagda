@@ -1,0 +1,21 @@
+[package]
+name = "dagda-host"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+zakuro-core.workspace = true
+zakuro-gpu.workspace = true
+sdl3 = "0.23"
+log.workspace = true
+sha2 = "0.10"
+tempfile = "3"
+
+zakuro-fs.workspace = true
+serde.workspace = true
+encoding_rs = "0.8"
+icu_normalizer = {version="2.4",default-features=false,features=["compiled_data"]}
+ab_glyph = "0.2"

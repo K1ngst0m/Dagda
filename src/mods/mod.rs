@@ -47,7 +47,7 @@ mod hooks {
     pub const BATTLE: u32 = 0x573920;
     pub const XP_OFFSET: u32 = 0x1e4;
 }
-include!("framework.rs");
+include!("../../vendor/dagda-host/adapters/framework.rs");
 pub(crate) use message::directory as message_directory;
 
 #[cfg(test)]

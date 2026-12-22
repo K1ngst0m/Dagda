@@ -13,7 +13,6 @@ mod engine;
 mod film;
 mod fusion;
 mod game;
-mod i18n;
 mod inventory;
 mod journal;
 mod look;
@@ -28,14 +27,15 @@ mod projection;
 mod region;
 mod results;
 mod saves;
-#[cfg(debug_assertions)]
-mod scene;
 mod setup;
 mod shop;
 mod status;
 mod ui;
 mod whisper;
 
+use dagda_host::i18n;
+#[cfg(debug_assertions)]
+use dagda_host::scene;
 use std::{
     collections::BTreeSet,
     env, fs,
@@ -431,28 +431,32 @@ fn play(
             println!("startup_backup={id}");
         }
     }
-    let open = |o: &Options, share| {
-        desktop::Desktop::open_game(&o.prefs, &o.data, o.frames.is_some(), share)
-    };
-    let mut desktop = (!options.headless)
-        .then(|| open(options, options.interpolate))
-        .transpose()?;
-    let result = play_session(options, before_poll, achievements, active, &mut desktop);
-    if let Err(error) = &result {
-        if desktop
-            .as_ref()
-            .is_some_and(|host| host.retry_upload(&error.to_string()))
-        {
-            // Release the failed device before opening a new window. Retain
-            // the profile lock, achievements session and original backup.
-            log::warn!("Shared Vulkan startup failed ({error}). Retrying with SDL upload.");
-            drop(desktop);
-            let active = mods::Active::load(options)?;
-            let mut upload = Some(open(options, false)?);
-            return play_session(options, before_poll, achievements, active, &mut upload);
-        }
-    }
-    result
+    let mut first = Some(active);
+    dagda_host::presenter::run(|share, startup| {
+        let active = match first.take() {
+            Some(active) => active,
+            None => mods::Active::load(options)?,
+        };
+        let mut desktop = (!options.headless)
+            .then(|| {
+                desktop::Desktop::open_game(
+                    &options.prefs,
+                    &options.data,
+                    options.frames.is_some(),
+                    share && options.interpolate,
+                )
+            })
+            .transpose()?;
+        startup.opened(desktop.as_ref().is_some_and(|d| d.shared.is_some()));
+        play_session(
+            options,
+            before_poll,
+            achievements,
+            active,
+            &mut desktop,
+            startup,
+        )
+    })
 }
 
 fn play_session(
@@ -461,6 +465,7 @@ fn play_session(
     achievements: &mut Option<achievements::Session>,
     mut active: mods::Active,
     desktop: &mut Option<desktop::Desktop>,
+    startup: &mut dagda_host::presenter::Startup,
 ) -> Result<Option<(preferences::Restart, preferences::Preferences)>> {
     let mut replay = options.replay.as_deref().map(Replay::open).transpose()?;
     let clock = replay.as_ref().map(Replay::clock).or(options.clock);
@@ -584,7 +589,11 @@ fn play_session(
     let mut look = look::Look::default();
     let mut map_actions = mapper::Actions::default();
     #[cfg(debug_assertions)]
-    let scenes = scene::Scene::begin(options, &mut system)?;
+    let scenes = scene::Scene::begin(
+        options.headless && options.replay.is_some(),
+        developer_env,
+        &mut system,
+    )?;
     #[cfg(debug_assertions)]
     let first_tick = scenes.start;
     #[cfg(not(debug_assertions))]
@@ -602,7 +611,7 @@ fn play_session(
         let mut drag = (0., 0.);
         if let Some(host) = desktop.as_mut() {
             // Never restart gameplay or discard an interactive menu.
-            host.starting &= frame <= 120;
+            startup.frame(frame);
             loop {
                 host.naming(
                     observer.view.page == game::Page::Name
@@ -661,7 +670,7 @@ fn play_session(
                 if !host.menu.open {
                     break;
                 }
-                host.starting = false;
+                startup.interactive();
                 host.pause_audio()?;
                 look = look::Look::default();
                 let ui = ui.as_mut().unwrap();
@@ -1207,7 +1216,7 @@ fn play_session(
             host.pace(transition)
         }
         #[cfg(debug_assertions)]
-        scenes.finish_frame(options, &mut system, frame)?;
+        scenes.finish_frame(&options.data, &mut system, frame)?;
         if frame % 10000 == 0 {
             println!("frame={frame} of {frames}")
         }

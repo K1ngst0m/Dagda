@@ -6,7 +6,7 @@ const PREWARM_BY_DEFAULT: bool = false;
 mod preview;
 use crate::{i18n as text, Result};
 pub(crate) use preview::preview;
-include!("textures/library.rs");
+include!("../../vendor/dagda-host/adapters/textures/library.rs");
 pub fn prepare(data: &Path, path: &Path) -> Result<()> {
     let _lock = crate::saves::Session::lock(data)?;
     install_pack(data, path)

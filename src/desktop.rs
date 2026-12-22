@@ -17,20 +17,22 @@ use sdl3::{
 };
 use std::time::{Duration, Instant};
 use zakuro_core::{
-    kernel::thread::CPU_CLOCK_HZ,
     services::{
         hid::{InputState, PadState as Pad},
         keyboard::Request,
     },
-    AUDIO_SAMPLE_RATE, CYCLES_PER_FRAME,
+    AUDIO_SAMPLE_RATE,
 };
 
-const STEP: Duration = Duration::from_nanos(CYCLES_PER_FRAME * 1_000_000_000 / CPU_CLOCK_HZ);
-const STEREO_BYTES: usize = std::mem::size_of::<[i16; 2]>();
-// Four refreshes cover a slow present and a device callback. SDL reports
-// queued input in source bytes and available output in device bytes.
-const PREBUFFER: usize = (AUDIO_SAMPLE_RATE * 0.064) as usize;
-const MAX_BUFFER: usize = (AUDIO_SAMPLE_RATE * 0.14) as usize;
+use dagda_host::pacing::{
+    after_present, configure, set_frequency, Cadence, Playback, MAX_BUFFER, PREBUFFER, STEP,
+    STEREO_BYTES,
+};
+
+// Apocalypse keeps a two-tick reserve after a blocked presentation.
+fn spare_time(reserve: Option<Duration>) -> Duration {
+    reserve.map_or(Duration::MAX, |time| time.saturating_sub(STEP * 2))
+}
 
 fn open_sound(sdl: &sdl3::Sdl) -> Result<AudioStreamOwner> {
     let hz = AUDIO_SAMPLE_RATE.round() as i32;
@@ -48,231 +50,6 @@ fn open_sound(sdl: &sdl3::Sdl) -> Result<AudioStreamOwner> {
         audio.current_audio_driver(),
     );
     Ok(stream)
-}
-
-fn set_frequency(stream: &AudioStreamOwner, ratio: f32) -> Result<()> {
-    // SDL synchronizes with its device thread. The owner outlives this call.
-    if !unsafe { sdl3::sys::audio::SDL_SetAudioStreamFrequencyRatio(stream.raw(), ratio) } {
-        return Err(sdl3::get_error().into());
-    }
-    Ok(())
-}
-
-#[derive(Default)]
-struct Playback {
-    playing: bool,
-    starved: u64,
-    discarded: u64,
-    skipped: u64,
-    consecutive: u8,
-    started: Option<Instant>,
-    work: Duration,
-    lead: Duration,
-    navigating: u8,
-    reserve: Option<Duration>,
-    low: bool,
-    films: u64,
-    movie: bool,
-    adjustment: f32,
-    drift: f32,
-}
-
-impl Playback {
-    // Device and guest clocks run independently. Smooth over callback-sized
-    // steps in the queue and limit the resampler correction to one percent.
-    fn ratio(&mut self, queued: usize) -> f32 {
-        // Measure before appending the next tick. Maintain the same reserve
-        // we required at startup, including room for a device callback while
-        // a new scene is being prepared.
-        let error = (queued as f32 - PREBUFFER as f32) / AUDIO_SAMPLE_RATE as f32;
-        self.adjustment += (error - self.adjustment) / 32.;
-        self.adjustment = self.adjustment.clamp(-0.01, 0.01);
-        // A proportional correction alone consumes part of the reserve
-        // permanently on a fast device. Learn its steady clock offset over
-        // several seconds. Stop integrating while the output is saturated.
-        let correction = self.adjustment + self.drift;
-        if correction.abs() < 0.01 || self.adjustment * correction < 0. {
-            self.drift = (self.drift + self.adjustment / 120.).clamp(-0.01, 0.01);
-        }
-        1. + (self.adjustment + self.drift).clamp(-0.01, 0.01)
-    }
-    // Measure time through the actual present, excluding sleep, diagnostic
-    // captures and disk writes. The game alternates heavy and light frames,
-    // so a late start alone does not imply that the host cannot keep up.
-    fn observe(&mut self, elapsed: Duration) {
-        self.work = (self.work * 7 + elapsed.min(STEP * 2)) / 8;
-    }
-    // Keep a decaying peak across heavy/light pairs. Leave room for input
-    // and wakeup jitter without always sampling controls a full tick early.
-    fn prepare(&mut self, work: Duration) {
-        self.lead = self
-            .lead
-            .saturating_sub(Duration::from_micros(50))
-            .max(work + Duration::from_millis(2))
-            .clamp(Duration::from_millis(5), STEP);
-    }
-    // Bound the gap between presentations. Input, simulation and audio
-    // advance on every tick even when a picture is already out of date.
-    fn draw(&mut self, late: Duration, required: bool) -> bool {
-        let budget = if self.low { STEP / 2 } else { STEP };
-        if !required && self.work >= STEP * 19 / 20 && late >= budget && self.consecutive < 2 {
-            self.skipped += 1;
-            self.consecutive += 1;
-            return false;
-        }
-        self.consecutive = 0;
-        true
-    }
-}
-
-fn near_native(hz: f32) -> bool {
-    let ratio = f64::from(hz) * STEP.as_secs_f64();
-    (1.0..=1.005).contains(&ratio)
-}
-
-// A 120 Hz screen can sample the same trajectory every other
-// refresh. Leave displays without an integral cadence on guest time.
-fn presentation_rate(hz: f32) -> Option<f32> {
-    (1..=6)
-        .map(|n| hz / n as f32)
-        .find(|&rate| near_native(rate))
-}
-
-// Phase the first few submits while the display is still blank. Later
-// corrections need several agreeing timestamps. A single late picture
-// must not move the game clock or provoke an abrupt second adjustment.
-#[cfg(target_os = "linux")]
-#[derive(Default)]
-struct Scanout {
-    target_us: i64,
-    observed: u8,
-    direction: i8,
-}
-
-#[cfg(target_os = "linux")]
-impl Scanout {
-    fn align(&mut self, deadline: &mut Instant, lag: i64, startup: bool) {
-        // Zero means no feedback, including a system SDL without the hook.
-        // A five-image FIFO can stay four refreshes behind after a
-        // window reconfiguration. Keep tracking a sustained backlog.
-        if !(500..=100_000).contains(&lag) {
-            return;
-        }
-        let error = lag - self.target_us;
-        self.observed = self.observed.saturating_add(1);
-        let shift = if self.observed == 4 && startup {
-            log::debug!("display phase {lag} us target {}", self.target_us);
-            error.unsigned_abs().min(12000)
-        } else if self.observed >= 12 {
-            let sign = error.signum() as i8;
-            if error.abs() < 1000 || self.direction * sign < 0 {
-                self.direction = 0;
-                return;
-            }
-            self.direction = (self.direction + sign).clamp(-6, 6);
-            if self.direction.abs() < 6 {
-                return;
-            }
-            180
-        } else {
-            return;
-        };
-        if error > 0 {
-            *deadline += Duration::from_micros(shift);
-        } else {
-            *deadline -= Duration::from_micros(shift);
-        }
-    }
-}
-
-// Account for the difference between emulated VBlank and physical
-// refresh in time, never by advancing the game or its audio faster.
-#[derive(Default)]
-struct Cadence {
-    period: Option<Duration>,
-    phase: Duration,
-    pending: u8,
-    recovery: Duration,
-    #[cfg(target_os = "linux")]
-    scanout: Scanout,
-}
-
-impl Cadence {
-    fn new(hz: f32) -> Self {
-        let period = Duration::from_secs_f64(1. / f64::from(hz)).min(STEP);
-        Self {
-            period: Some(period),
-            phase: period / 2,
-            ..Self::default()
-        }
-    }
-
-    fn request(&mut self) -> bool {
-        if self.pending == 0 && self.period.is_some_and(|period| self.phase >= period) {
-            // A scene change can take several two-tick draws before
-            // the first matching pair reaches the LCD. Sixteen ticks of
-            // grace cost at most 0.08 of a refresh at the supported rates.
-            self.pending = 16;
-            return true;
-        }
-        false
-    }
-
-    fn consume(&mut self) -> Duration {
-        self.pending = 0;
-        let period = self.period.unwrap_or(STEP);
-        self.phase = self.phase.saturating_sub(period);
-        period
-    }
-
-    // A FIFO cannot reduce its backlog when we keep submitting exactly
-    // at refresh rate. Retire the remaining latency gradually, only while
-    // the audio reserve is above the two-tick low-water mark.
-    fn recover(&mut self, reserve: Option<Duration>) -> Duration {
-        let available = reserve.map_or(STEP, |time| time.saturating_sub(STEP * 2));
-        let amount = self.recovery.min(available).min(Duration::from_micros(250));
-        self.recovery -= amount;
-        amount
-    }
-
-    fn advance(&mut self) -> Duration {
-        let Some(period) = self.period else {
-            return STEP;
-        };
-        self.phase += STEP - period;
-        if self.pending != 0 {
-            self.pending -= 1;
-            // A still image, movie or cut can have no interpolable pair.
-            // Preserve its duration without inventing motion across a cut.
-            if self.pending == 0 {
-                return period + self.consume();
-            }
-        }
-        period
-    }
-}
-
-// Once a FIFO present has blocked for two refreshes, a burst of
-// submissions queues stale input for hundreds of frames. Let the next
-// picture start immediately, then resume at the native interval. Keep
-// ordinary heavy/light pairs and sustained render overload on their clock.
-fn after_present(
-    deadline: Instant,
-    submit: Instant,
-    done: Instant,
-    reserve: Option<Duration>,
-) -> Instant {
-    if done.saturating_duration_since(submit) >= STEP * 2 {
-        // Giving up elapsed time also forgoes queued PCM. Preserve at
-        // least the low-water mark for a second heavy frame or callback.
-        let debt = done.saturating_duration_since(deadline + STEP);
-        deadline
-            + reserve.map_or(debt, |available| {
-                debt.min(available.saturating_sub(STEP * 2))
-            })
-    } else {
-        deadline
-    }
 }
 
 fn viewport((out_w, out_h): (u32, u32), aspect: f32) -> FRect {
@@ -311,7 +88,7 @@ impl Taps {
     }
 }
 
-mod presenter;
+use dagda_host::presenter;
 
 /// Keep the full-window render target resident through movie playback.
 /// The F1 overlay always uses the most recently displayed picture.
@@ -330,7 +107,6 @@ impl Pictures<'_> {
 pub struct Desktop {
     pub canvas: WindowCanvas,
     pub shared: Option<std::sync::Arc<zakuro_gpu::SharedDevice>>,
-    pub starting: bool,
     pub menu: Menu,
     pub peek: bool,
     pub typed: String,
@@ -378,32 +154,7 @@ pub struct Desktop {
     compact_field: bool,
     _sdl: sdl3::Sdl,
 }
-// Only SDL's device allocation failure is recoverable here. Device loss,
-// host memory exhaustion and errors from the guest GPU must propagate.
-fn allocation_failed(error: &str) -> bool {
-    error.contains("vkAllocateMemory(): VK_ERROR_OUT_OF_DEVICE_MEMORY")
-}
-
-#[test]
-fn only_retry_sdl_device_memory_failures() {
-    assert!(allocation_failed(
-        "SDL error: vkAllocateMemory(): VK_ERROR_OUT_OF_DEVICE_MEMORY"
-    ));
-    for other in [
-        "vkAllocateMemory(): VK_ERROR_OUT_OF_HOST_MEMORY",
-        "vkAllocateMemory(): VK_ERROR_DEVICE_LOST",
-        "pipeline: VK_ERROR_OUT_OF_DEVICE_MEMORY",
-        "vkAllocateMemory(): VK_ERROR_UNKNOWN",
-    ] {
-        assert!(!allocation_failed(other));
-    }
-}
-
 impl Desktop {
-    pub fn retry_upload(&self, error: &str) -> bool {
-        self.starting && self.shared.is_some() && allocation_failed(error)
-    }
-
     pub fn open_game(
         prefs: &crate::preferences::Preferences,
         data: &std::path::Path,
@@ -445,25 +196,11 @@ impl Desktop {
             }
             Ok(window)
         };
-        let use_vulkan = share
-            && matches!(video.current_video_driver(), "windows" | "wayland" | "x11")
-            && std::env::var_os("SDL_RENDER_DRIVER").is_none()
-            && std::env::var_os("DAGDA_READBACK").is_none();
-        let direct = use_vulkan
-            .then(|| {
-                window(true)
-                    .and_then(presenter::open)
-                    .map_err(|e| log::warn!("Vulkan presentation unavailable: {e}"))
-                    .ok()
-            })
-            .flatten();
-        let (canvas, shared) = if let Some((canvas, device)) = direct {
-            println!("presentation=shared-vulkan");
-            (canvas, Some(device))
-        } else {
-            println!("presentation=sdl-upload");
-            (window(false)?.into_canvas(), None)
-        };
+        let (canvas, shared) = presenter::canvas(
+            video.current_video_driver(),
+            share && std::env::var_os("DAGDA_READBACK").is_none(),
+            window,
+        )?;
         let sound = open_sound(&sdl)
             .map_err(|e| log::warn!("Audio unavailable: {e}"))
             .ok();
@@ -478,7 +215,6 @@ impl Desktop {
         let mut desktop = Self {
             canvas,
             shared,
-            starting: true,
             menu: Menu::new(prefs.clone(), data.to_owned()),
             peek: false,
             typed: String::new(),
@@ -537,58 +273,12 @@ impl Desktop {
         if self.shared.is_none() {
             return;
         }
-        // On 60-class displays a late heavy frame and the following light
-        // frame may reach the same refresh. Keep both in presentation order.
-        // A slower monitor must never throttle simulation or starve audio.
-        let hz = self
-            .canvas
-            .window()
-            .get_display()
-            .and_then(|display| display.get_mode())
-            .map_or(0., |mode| mode.refresh_rate);
-        // Gamescope reports its integer mode through a synthetic XRandR
-        // modeline. CVT rounding depends on resolution (59.63 at 960x540).
-        let hz = if self.video.current_video_driver() == "x11"
-            && std::env::var_os("GAMESCOPE_WAYLAND_DISPLAY").is_some()
-        {
-            hz.round()
-        } else {
-            hz
-        };
-        let rate = presentation_rate(hz).filter(|_| !unpaced);
-        let fifo = rate.is_some();
-        if fifo != self.fifo {
-            // SAFETY: the canvas owns this live renderer on the SDL thread.
-            if unsafe { sdl3::sys::render::SDL_SetRenderVSync(self.canvas.raw(), i32::from(fifo)) }
-            {
-                self.fifo = fifo;
-            } else {
-                log::warn!("Cannot change presentation interval: {}", sdl3::get_error());
-            }
-        }
-        self.cadence = rate
-            .filter(|_| self.fifo)
-            .map(Cadence::new)
-            .unwrap_or_default();
-        #[cfg(target_os = "linux")]
-        if let Some(rate) = rate.filter(|_| self.fifo) {
-            // Leave room for compositor work and aim near the middle
-            // of a refresh interval, even when using every other refresh.
-            self.cadence.scanout.target_us = if hz > rate {
-                5100 + (500_000. / hz) as i64
-            } else {
-                12400
-            };
-            // SAFETY: this is the window thread and the renderer is live.
-            unsafe {
-                sdl3::sys::properties::SDL_SetBooleanProperty(
-                    sdl3::sys::render::SDL_GetRendererProperties(self.canvas.raw()),
-                    c"dagda.measure_present".as_ptr(),
-                    true,
-                );
-            }
-        }
-        log::debug!("display {hz} Hz period {:?}", self.cadence.period);
+        self.cadence = configure(
+            &mut self.canvas,
+            self.video.current_video_driver(),
+            &mut self.fifo,
+            unpaced,
+        );
     }
 
     pub fn request_sample(&mut self, gpu: &mut zakuro_gpu::Gpu) {
@@ -1344,15 +1034,8 @@ impl Desktop {
         self.speed.ratio() < 2.
     }
     pub fn pause_audio(&mut self) -> Result<()> {
-        self.playback.adjustment = 0.;
-        self.playback.drift = 0.;
-        self.playback.work = Duration::ZERO;
-        self.playback.lead = Duration::ZERO;
+        self.playback.reset_clock();
         self.cadence.recovery = Duration::ZERO;
-        self.playback.navigating = 0;
-        self.playback.reserve = None;
-        self.playback.started = None;
-        self.playback.low = false;
         if self.playback.playing {
             if let Some(stream) = &self.sound {
                 stream.pause()?;
@@ -1436,15 +1119,19 @@ impl Desktop {
         let h = h.min((w as f32 / aspect).round() as u32).max(1);
         Ok(((h as f32 * aspect).round() as u32, h))
     }
-    fn make_surface<'a>(
-        &self,
-        creator: &'a TextureCreator<WindowContext>,
-        w: u32,
-        h: u32,
-    ) -> Result<presenter::FrameTexture<'a>> {
-        let mut picture = creator.create_texture_streaming(PixelFormat::RGBA32, w, h)?;
-        picture.set_scale_mode(sdl3::render::ScaleMode::Linear);
-        Ok(presenter::FrameTexture::new(picture, self.shared.clone()))
+    pub(crate) fn target<'a, 't>(
+        &'a mut self,
+        creator: &'t TextureCreator<WindowContext>,
+        pictures: &'a mut Pictures<'t>,
+        size: (u32, u32),
+    ) -> Result<Option<zakuro_gpu::PresentImage<'a>>> {
+        presenter::target(
+            &mut self.canvas,
+            &self.shared,
+            creator,
+            &mut pictures.composed,
+            size,
+        )
     }
     pub fn present<'a>(
         &mut self,
@@ -1473,7 +1160,7 @@ impl Desktop {
                 let q = t.texture.query();
                 q.width != w || q.height != h
             }) {
-                *surface = Some(self.make_surface(creator, w, h)?);
+                *surface = Some(presenter::surface(creator, self.shared.clone(), (w, h))?);
             }
             let image = surface.as_mut().unwrap();
             image.finish();
@@ -1589,7 +1276,7 @@ impl Desktop {
                     submit
                 };
                 let due = self.deadline;
-                self.deadline = after_present(due, since, done, self.playback.reserve);
+                self.deadline = after_present(due, since, done, spare_time(self.playback.reserve));
                 if done.saturating_duration_since(since) >= STEP * 2 {
                     self.cadence.recovery = done
                         .saturating_duration_since(self.deadline + STEP / 2)
@@ -1650,7 +1337,7 @@ impl Desktop {
             self.cadence.pending = 0;
             self.speed.step()
         } else {
-            self.cadence.advance() + self.cadence.recover(self.playback.reserve)
+            self.cadence.advance() + self.cadence.recover(spare_time(self.playback.reserve))
         };
         self.deadline += step;
         let now = Instant::now();
@@ -1674,68 +1361,15 @@ impl Desktop {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn scanout_ignores_missing_feedback_and_isolated_late_presents() {
-        let mut scanout = Scanout {
-            target_us: 9300,
-            ..Scanout::default()
-        };
-        let start = Instant::now();
-        let mut due = start;
-        for lag in [0, 5100, 5100, 5100, 0, 5100] {
-            scanout.align(&mut due, lag, true);
-        }
-        let aligned = start - Duration::from_micros(4200);
-        assert_eq!(due, aligned);
-        for lag in [9300; 12].into_iter().chain([90000, 26000, 9350, 9100]) {
-            scanout.align(&mut due, lag, false);
-        }
-        assert_eq!(due, aligned);
-        for _ in 0..6 {
-            scanout.align(&mut due, 17600, false);
-        }
-        assert_eq!(due, aligned + Duration::from_micros(180));
-        scanout.align(&mut due, 66_650, false);
-        assert_eq!(due, aligned + Duration::from_micros(360));
-    }
-    #[test]
-    fn display_cadence_keeps_native_time_across_motion_and_cuts() {
-        for hz in [59.94, 60., 60.1] {
-            let mut cadence = Cadence::new(hz);
-            let period = cadence.period.unwrap();
-            let mut elapsed = Duration::ZERO;
-            let mut extra = 0;
-            let mut held = 0;
-            for tick in 1..=120_000 {
-                cadence.request();
-                if cadence.pending == 4 && tick % 1000 < 700 {
-                    elapsed += cadence.consume();
-                    extra += 1;
-                }
-                let step = cadence.advance();
-                if step > period {
-                    held += 1;
-                }
-                elapsed += step;
-                assert!(elapsed.abs_diff(STEP * tick) < period * 3 / 5);
-            }
-            assert!(held > 0 && extra > 0);
-            assert_eq!(elapsed, period * (120_000 + extra + held));
-        }
-        let mut uncapped = Cadence::default();
-        assert!(!uncapped.request());
-        assert_eq!(uncapped.advance(), STEP);
-    }
 
     #[test]
     fn queue_recovery_is_bounded_by_time_and_audio() {
         let mut cadence = Cadence::new(60.);
         cadence.recovery = STEP;
-        assert_eq!(cadence.recover(Some(STEP * 2)), Duration::ZERO);
+        assert_eq!(cadence.recover(spare_time(Some(STEP * 2))), Duration::ZERO);
         let mut recovered = Duration::ZERO;
         for _ in 0..100 {
-            let amount = cadence.recover(Some(STEP * 3));
+            let amount = cadence.recover(spare_time(Some(STEP * 3)));
             assert!(amount <= Duration::from_micros(250));
             recovered += amount;
         }
@@ -1747,98 +1381,14 @@ mod tests {
     fn fifo_stall_does_not_build_a_queue_of_late_input() {
         let due = Instant::now();
         let late = due + STEP * 3;
-        assert_eq!(after_present(due, late, late + STEP, None), due);
-        assert_eq!(after_present(due, due, due + STEP, None), due);
-        assert_eq!(after_present(due, due, late, None) + STEP, late);
-        assert_eq!(after_present(due, due, late, Some(STEP * 3)), due + STEP);
-        assert_eq!(after_present(due, due, late, Some(STEP)), due);
-    }
-    #[test]
-    fn fifo_only_on_displays_that_can_keep_up_at_native_speed() {
-        for hz in [60., 120., 180., 240., 360.] {
-            assert_eq!(presentation_rate(hz), Some(60.));
-        }
-        assert_eq!(presentation_rate(119.88), Some(59.94));
-        for hz in [59.94, 59.96, 60.0] {
-            assert!(near_native(hz));
-        }
-        for hz in [0., 50., 59., 75., 144., f32::NAN] {
-            assert!(!near_native(hz));
-            assert!(presentation_rate(hz).is_none());
-        }
-    }
-    #[test]
-    fn rendering_lead_covers_pairs_and_decays_after_a_slow_frame() {
-        let mut p = Playback::default();
-        p.prepare(Duration::from_millis(9));
-        assert_eq!(p.lead, Duration::from_millis(11));
-        p.prepare(Duration::ZERO);
-        assert!(p.lead > Duration::from_millis(10));
-        p.prepare(STEP * 4);
-        assert_eq!(p.lead, STEP);
-        for _ in 0..300 {
-            p.prepare(Duration::ZERO);
-        }
-        assert_eq!(p.lead, Duration::from_millis(5));
-        assert_eq!(p.work, Duration::ZERO);
-    }
-    #[test]
-    fn audio_clock_tracks_drift_without_matching_individual_callback_jumps() {
-        let mut playback = Playback::default();
-        for _ in 0..100 {
-            assert_eq!(playback.ratio(PREBUFFER), 1.);
-        }
-        assert!(playback.ratio((AUDIO_SAMPLE_RATE * 0.054) as usize) < 1.);
-        for _ in 0..100 {
-            playback.ratio(1);
-        }
-        assert_eq!(playback.ratio(1), 0.99);
-        for _ in 0..100 {
-            playback.ratio(MAX_BUFFER);
-        }
-        assert_eq!(playback.ratio(MAX_BUFFER), 1.01);
-    }
-    #[test]
-    fn independent_device_clock_does_not_spend_the_reserve() {
-        let tick = AUDIO_SAMPLE_RATE as f64 * STEP.as_secs_f64();
-        for rate in [0.9935, 1.0065] {
-            let mut p = Playback::default();
-            let mut queued = PREBUFFER as f64;
-            let mut total = 0.;
-            for i in 0..7200 {
-                let ratio = p.ratio(queued.round() as usize);
-                assert!((0.99..=1.01).contains(&ratio));
-                queued += tick * (1. - rate * f64::from(ratio));
-                if i >= 6600 {
-                    total += queued;
-                }
-            }
-            assert!((total / 600. - PREBUFFER as f64).abs() < 2.);
-        }
-    }
-    #[test]
-    fn shed_sustained_delay_but_keep_dumps_and_regular_updates() {
-        let mut p = Playback::default();
-        for _ in 0..40 {
-            p.observe(STEP * 3 / 2);
-            assert!(p.draw(STEP * 2, false));
-            p.observe(STEP / 10);
-        }
-        p.observe(STEP * 5);
-        assert!(p.draw(STEP * 2, false));
-        for _ in 0..16 {
-            p.observe(STEP * 3 / 2);
-        }
-        assert!(p.draw(STEP - Duration::from_nanos(1), false));
-        assert!(!p.draw(STEP, false));
-        assert!(p.draw(STEP * 2, true));
-        assert!(!p.draw(STEP, false));
-        assert!(!p.draw(STEP * 2, false));
-        assert!(p.draw(STEP * 3, false));
-        assert!(p.draw(Duration::ZERO, false));
-        assert_eq!(p.skipped, 3);
-        p.low = true;
-        assert!(!p.draw(STEP / 2, false));
+        assert_eq!(after_present(due, late, late + STEP, spare_time(None)), due);
+        assert_eq!(after_present(due, due, due + STEP, spare_time(None)), due);
+        assert_eq!(after_present(due, due, late, spare_time(None)) + STEP, late);
+        assert_eq!(
+            after_present(due, due, late, spare_time(Some(STEP * 3))),
+            due + STEP
+        );
+        assert_eq!(after_present(due, due, late, spare_time(Some(STEP))), due);
     }
     #[test]
     fn analog_deadzone_and_diagonal() {

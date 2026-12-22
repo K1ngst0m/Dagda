@@ -2,12 +2,12 @@
 use super::*;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Language {
+pub struct Language {
     pub locale: String,
     pub directory: String,
 }
 
-pub(super) fn collect(root: &Path, spec: &Language) -> Result<BTreeMap<String, String>> {
+pub fn collect(root: &Path, spec: &Language) -> Result<BTreeMap<String, String>> {
     safe_path(&spec.directory)?;
     let mut dir = root.to_owned();
     for component in spec.directory.split('/') {
@@ -57,7 +57,7 @@ pub(super) fn collect(root: &Path, spec: &Language) -> Result<BTreeMap<String, S
     Ok(files)
 }
 
-pub(super) fn validate(path: &str, old: &[u8], new: &[u8]) -> Result<()> {
+pub fn validate(path: &str, old: &[u8], new: &[u8]) -> Result<()> {
     let ext = path.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
     let valid = match ext.as_str() {
         "mbm" | "mbm2" => {
@@ -103,7 +103,7 @@ fn layout(data: &[u8]) -> Option<[u8; 16]> {
     (d.get(..4)? == b"STEX").then(|| d.get(12..28)?.try_into().ok())?
 }
 
-pub(super) fn same_table_layout(old: &[u8], new: &[u8]) -> bool {
+pub fn same_table_layout(old: &[u8], new: &[u8]) -> bool {
     if !old.starts_with(b"TBCR") || old.len() < 12 || new.len() != old.len() {
         return false;
     }
@@ -117,7 +117,7 @@ pub(super) fn same_table_layout(old: &[u8], new: &[u8]) -> bool {
         p + 16 <= old.len() && old[p..p + 16] == new[p..p + 16]
     })
 }
-pub(super) fn compatible_texture(a: &[u8], b: &[u8]) -> bool {
+pub fn compatible_texture(a: &[u8], b: &[u8]) -> bool {
     layout(a).is_some_and(|l| Some(l) == layout(b))
 }
 
