@@ -1,6 +1,6 @@
 //! Lossless MSG2 editing. Keep the original directory order, unknown words,
 //! unmodified message bodies and padding. Text edits never replace commands.
-use crate::{game::word, Result};
+use super::{word, Result};
 use encoding_rs::SHIFT_JIS;
 
 fn encode(codec: &super::charset::Codec, s: &str) -> Result<Vec<u8>> {

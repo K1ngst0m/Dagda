@@ -66,20 +66,20 @@ pub(super) fn validate(path: &str, old: &[u8], new: &[u8]) -> Result<()> {
             let ids = |d: &[u8], start, end| {
                 (start..end)
                     .step_by(16)
-                    .map(|i| (crate::game::word(d, i), crate::game::word(d, i + 4) != 0))
+                    .map(|i| (word(d, i), word(d, i + 4) != 0))
                     .collect::<Vec<_>>()
             };
             ids(old, a, b) == ids(new, x, y)
         }
-        "tbb" => japanese::same_table_layout(old, new),
+        "tbb" => same_table_layout(old, new),
         "tbl" => old.len() == new.len(),
-        "cmp" | "stex" => japanese::compatible_texture(old, new),
+        "cmp" | "stex" => compatible_texture(old, new),
         "bcfnt" => {
             old.len() >= 84
                 && new.len() >= 84
                 && new.starts_with(b"CFNT")
                 && new[35] == old[35]
-                && crate::game::word(new, 12) as usize == new.len()
+                && word(new, 12) as usize == new.len()
         }
         _ => false,
     };
@@ -87,6 +87,38 @@ pub(super) fn validate(path: &str, old: &[u8], new: &[u8]) -> Result<()> {
         return Err(format!("Incompatible language asset {path}").into());
     }
     Ok(())
+}
+
+fn layout(data: &[u8]) -> Option<[u8; 16]> {
+    let raw;
+    let d = if data.first() == Some(&17) {
+        if zakuro_fs::lz77::decompressed_size(data).ok()? > 32 << 20 {
+            return None;
+        }
+        raw = zakuro_fs::lz77::decompress(data).ok()?;
+        &raw[..]
+    } else {
+        data
+    };
+    (d.get(..4)? == b"STEX").then(|| d.get(12..28)?.try_into().ok())?
+}
+
+pub(super) fn same_table_layout(old: &[u8], new: &[u8]) -> bool {
+    if !old.starts_with(b"TBCR") || old.len() < 12 || new.len() != old.len() {
+        return false;
+    }
+    let start = word(old, 4) as usize;
+    let count = word(old, 8) as usize;
+    if start < 12 + count * 4 || start > old.len() || old[..start] != new[..start] {
+        return false;
+    }
+    (0..count).all(|i| {
+        let p = start + word(old, 12 + i * 4) as usize;
+        p + 16 <= old.len() && old[p..p + 16] == new[p..p + 16]
+    })
+}
+pub(super) fn compatible_texture(a: &[u8], b: &[u8]) -> bool {
+    layout(a).is_some_and(|l| Some(l) == layout(b))
 }
 
 #[cfg(test)]

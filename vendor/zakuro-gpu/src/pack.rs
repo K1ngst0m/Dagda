@@ -107,9 +107,15 @@ pub struct Level {
 /// the largest picture read, as big as any pack's
 const MAX_SIZE: u32 = 8192;
 
-
 impl Pack {
-    /// the pack in dir, none when it holds no picture
+    /// Give a small, independent overlay priority over base artwork.
+    /// Each material retains the orientation specified by its own pack.
+    pub fn overlay(&mut self, other: Pack) {
+        self.materials.extend(other.materials);
+        self.hashing = other.hashing;
+    }
+
+    /// The pack in dir, none when it holds no picture.
     pub fn open(dir: &Path) -> Option<Pack> {
         Self::open_with(dir, &Rules::default())
     }

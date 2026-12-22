@@ -1,7 +1,7 @@
-//! Per-profile text codec and A4 font generation. The USA game
+//! Per-profile text codec and A4/A8 font generation. The USA game
 //! indexes a fixed Shift-JIS glyph table. Reserve a range explicitly in
 //! the manifest and keep the codepoints stable across every text asset.
-use crate::{data::half, game::word, Result};
+use super::{half, word, Result};
 use ab_glyph::{Font, FontArc, PxScale};
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -93,7 +93,7 @@ impl Codec {
         Ok(out)
     }
 
-    // Only the unmodified game's four TsukuMin files use this path. Keep
+    // Short BCFNT and Rodin sheets need additional glyphs. Keep
     // the existing glyph IDs and CMAPs, then append ranges for level two.
     fn expand(&self, src: &[u8]) -> Result<Vec<u8>> {
         let extra = self.slots.len() - LEVEL_ONE;
@@ -102,30 +102,31 @@ impl Codec {
         let pages = half(src, 68) as usize;
         let sheet = word(src, 64) as usize;
         let per_page = half(src, 72) as usize * half(src, 74) as usize;
-        const ORIGINAL: usize = 3720;
+        let metrics_header = src.get(c..c + 8).ok_or("Missing CWDH")?;
+        let original = usize::from(half(metrics_header, 2)) + 1;
         if word(src, 36) != 60
             || word(src, 80) != 128
             || per_page == 0
             || c != 136 + pages * sheet
-            || m != c + 16 + ORIGINAL * 3
+            || !matches!(original, 3720 | 3721)
+            || m != c + 16 + (original * 3).next_multiple_of(4)
             || m >= src.len()
             || half(src, c) != 0
-            || half(src, c + 2) as usize != ORIGINAL - 1
             || word(src, c + 4) != 0
             || &src[c - 8..c - 4] != b"CWDH"
         {
-            return Err("Unsupported TsukuMin layout".into());
+            return Err("Unsupported BCFNT layout".into());
         }
-        let count = ORIGINAL + extra;
+        let count = original + extra;
         let new_pages = count.div_ceil(per_page);
         if new_pages < pages || new_pages > u16::MAX as usize {
-            return Err("Invalid TsukuMin pages".into());
+            return Err("Invalid BCFNT pages".into());
         }
         let pixels = (new_pages - pages) * sheet;
-        let metrics = (extra * 3).next_multiple_of(4);
+        let metrics = (count * 3).next_multiple_of(4) - (original * 3).next_multiple_of(4);
         let delta = pixels + metrics;
         if delta > 2 * 1024 * 1024 {
-            return Err("Oversized TsukuMin extension".into());
+            return Err("Oversized BCFNT extension".into());
         }
         let mut out = src[..c - 8].to_vec();
         out.resize(c - 8 + pixels, 0);
@@ -148,14 +149,14 @@ impl Codec {
         let mut current = m;
         loop {
             if current + 14 > src.len() {
-                return Err("Invalid TsukuMin CMAP chain".into());
+                return Err("Invalid BCFNT CMAP chain".into());
             }
             let next = word(src, current + 8) as usize;
             if next == 0 {
                 break;
             }
             if next < current + 14 {
-                return Err("Invalid TsukuMin CMAP link".into());
+                return Err("Invalid BCFNT CMAP link".into());
             }
             put(&mut out, current + delta + 8, next + delta);
             current = next;
@@ -181,7 +182,7 @@ impl Codec {
             put(&mut out, at + 4, 24);
             out[at + 8..at + 10].copy_from_slice(&start.to_le_bytes());
             out[at + 10..at + 12].copy_from_slice(&end.to_le_bytes());
-            out[at + 20..at + 22].copy_from_slice(&((ORIGINAL + i) as u16).to_le_bytes());
+            out[at + 20..at + 22].copy_from_slice(&((original + i) as u16).to_le_bytes());
             link = at + 16;
             blocks += 1;
         }
@@ -193,10 +194,10 @@ impl Codec {
 
     pub fn rasterize(&self, font: &FontArc, src: &[u8]) -> Result<Vec<u8>> {
         if src.len() < 84 || !src.starts_with(b"CFNT") || &src[20..24] != b"FINF" || src[35] != 2 {
-            return Err("Expected the USA TsukuMin Shift-JIS font".into());
+            return Err("Expected the USA BCFNT Shift-JIS font".into());
         }
         let extended;
-        let src = if self.slots.len() > LEVEL_ONE {
+        let src = if self.slots.len() > LEVEL_ONE && half(src, word(src, 40) as usize + 2) < 6400 {
             extended = self.expand(src)?;
             &extended[..]
         } else {
@@ -215,8 +216,12 @@ impl Codec {
             half(t, 16) as usize,
             half(t, 18) as usize,
         );
-        if half(t, 10) != 11
-            || !(8..=32).contains(&cell)
+        let bits = match half(t, 10) {
+            11 => 4,
+            8 => 8,
+            _ => return Err("Unsupported BCFNT sheet".into()),
+        };
+        if !(8..=32).contains(&cell)
             || !(8..=32).contains(&height)
             || nx == 0
             || ny == 0
@@ -224,7 +229,7 @@ impl Codec {
             || ny * (height + 1) > h
             || w % 8 != 0
             || h % 8 != 0
-            || page != w * h / 2
+            || page != w * h * bits / 8
         {
             return Err("Unsupported TGLP layout".into());
         }
@@ -310,10 +315,14 @@ impl Codec {
                     (left + i % cell) as u32,
                     (top + i / cell) as u32,
                     w as u32,
-                    4,
+                    bits as u32,
                 ) as usize;
                 let px = &mut sheet[bit / 8];
-                *px = (*px & !(15 << (bit % 8))) | (a << (bit % 8));
+                *px = if bits == 8 {
+                    a * 17
+                } else {
+                    (*px & !(15 << (bit % 8))) | (a << (bit % 8))
+                };
             }
         }
         Ok(out)

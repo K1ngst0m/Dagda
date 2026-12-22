@@ -1,4 +1,4 @@
-use crate::{game::word, Result};
+use super::{word, Result};
 use std::collections::BTreeSet;
 fn sections(data: &[u8]) -> Result<BTreeSet<&[u8]>> {
     if data.len() < 0x144

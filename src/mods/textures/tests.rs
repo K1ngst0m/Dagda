@@ -46,7 +46,7 @@ fn numbered_archive_selection_mapping_and_reload() -> Result<()> {
             ("SMTIVAHD/mod.toml", b"ignored"),
         ],
     )?;
-    prepare(&data, &two)?;
+    install_pack(&data, &two)?;
     let first = Library::read(&data)?;
     let p = &first.packs[0];
     assert_eq!(p.name, "SMTIVAHD");
@@ -56,7 +56,7 @@ fn numbered_archive_selection_mapping_and_reload() -> Result<()> {
     assert_eq!(p.disabled, BTreeSet::from([Category::Backgrounds]));
     assert!(p.prewarm);
     assert_eq!(p.selected(), 4);
-    assert_eq!(p.open(&data).unwrap().counts(), (4, 0));
+    assert_eq!(p.open_with(&data, None).unwrap().counts(), (4, 0));
     assert!(!root(&data)
         .join(&p.directory)
         .join("SMTIVAHD/mod.toml")
@@ -67,10 +67,13 @@ fn numbered_archive_selection_mapping_and_reload() -> Result<()> {
         .extend([Category::Models, Category::Fonts]);
     next.packs[0].prewarm = false;
     next.commit(&data, &first, None)?;
-    prepare(&data, &one)?;
+    install_pack(&data, &one)?;
     let loaded = Library::read(&data)?;
     assert!(loaded == next);
-    assert_eq!(loaded.packs[0].open(&data).unwrap().counts().0, 2);
+    assert_eq!(
+        loaded.packs[0].open_with(&data, None).unwrap().counts().0,
+        2
+    );
     let mut restored = loaded.packs[0].clone();
     restored.recommended();
     assert_eq!(&restored, p);
@@ -84,21 +87,21 @@ fn folder_update_switch_and_remove_only_installed_copies() -> Result<()> {
     let data = tmp.path().join("data");
     let source = tmp.path().join("Local");
     let other = tmp.path().join("Other");
-    let loose = data.join("mods/000400000019A200/textures");
+    let loose = zakuro_core::mods::textures(&data, TITLE);
     for dir in [&source, &other, &loose] {
         fs::create_dir_all(dir.join("Demons"))?;
         fs::write(dir.join(DEMON), png())?;
     }
-    prepare(&data, &source)?;
+    install_pack(&data, &source)?;
     let first = Library::read(&data)?;
     let old = root(&data).join(&first.packs[0].directory);
     let mut prefs = first.clone();
     prefs.packs[0].disabled.insert(Category::Demons);
     prefs.commit(&data, &first, None)?;
     fs::write(source.join("tex1_8x8_22_0.png"), png())?;
-    prepare(&data, &source)?;
+    install_pack(&data, &source)?;
     assert!(!old.exists());
-    prepare(&data, &other)?;
+    install_pack(&data, &other)?;
     let current = Library::read(&data)?;
     let p = &current.packs[0];
     assert_eq!(p.selected(), 1);
@@ -122,7 +125,7 @@ fn rejected_updates_leave_the_library_and_saves_alone() -> Result<()> {
     fs::create_dir_all(&stale)?;
     let image = png();
     zip(&path, &[(DEMON, &image)])?;
-    prepare(&data, &path)?;
+    install_pack(&data, &path)?;
     let current = Library::read(&data)?;
     assert!(stage(&data, &path, |_| false).is_err());
     let wrong = tmp.path().join("0004000000000001");
@@ -138,12 +141,15 @@ fn rejected_updates_leave_the_library_and_saves_alone() -> Result<()> {
         vec![("random.png", &image)],
     ] {
         zip(&path, &bad)?;
-        assert!(prepare(&data, &path).is_err());
+        assert!(install_pack(&data, &path).is_err());
         assert!(Library::read(&data)? == current);
         assert_eq!(fs::read_dir(root(&data))?.count(), 2);
     }
     assert!(stale.is_dir() && !data.join("user").exists());
-    assert_eq!(current.packs[0].open(&data).unwrap().counts().0, 1);
+    assert_eq!(
+        current.packs[0].open_with(&data, None).unwrap().counts().0,
+        1
+    );
     Ok(())
 }
 
@@ -157,15 +163,15 @@ fn categories_filter_before_hash_collisions() -> Result<()> {
         &path,
         &[(DEMON, &image), ("Backgrounds/tex1_8x8_BB_0.png", &image)],
     )?;
-    prepare(&data, &path)?;
+    install_pack(&data, &path)?;
     let mut lib = Library::read(&data)?;
     let p = &mut lib.packs[0];
     assert_eq!(p.selected(), 2);
-    assert_eq!(p.open(&data).unwrap().counts().0, 1);
+    assert_eq!(p.open_with(&data, None).unwrap().counts().0, 1);
     p.disabled.insert(Category::Backgrounds);
-    assert_eq!(p.open(&data).unwrap().counts().0, 1);
+    assert_eq!(p.open_with(&data, None).unwrap().counts().0, 1);
     p.disabled.insert(Category::Demons);
-    assert!(p.open(&data).is_none());
+    assert!(p.open_with(&data, None).is_none());
     Ok(())
 }
 
@@ -175,8 +181,8 @@ fn archives_with_a_shared_title_folder_keep_their_own_names() -> Result<()> {
     let data = tmp.path().join("profile");
     for name in ["One", "Two"] {
         let archive = tmp.path().join(format!("{name}.zip"));
-        zip(&archive, &[(&format!("000400000019A200/{DEMON}"), &png())])?;
-        prepare(&data, &archive)?;
+        zip(&archive, &[(&format!("{TITLE:016X}/{DEMON}"), &png())])?;
+        install_pack(&data, &archive)?;
     }
     let packs = Library::read(&data)?.packs;
     assert_eq!(
@@ -186,6 +192,45 @@ fn archives_with_a_shared_title_folder_keep_their_own_names() -> Result<()> {
     let wrong = tmp.path().join("0004000000000001/textures");
     fs::create_dir_all(&wrong)?;
     fs::write(wrong.join("tex1_8x8_CC_0.png"), png())?;
-    assert!(prepare(&data, &wrong).is_err());
+    assert!(install_pack(&data, &wrong).is_err());
+    Ok(())
+}
+
+#[test]
+fn iv_hd_categories_ignore_the_optional_haze_override() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let zip_path = temp.path().join("art.zip");
+    let image = png();
+    zip(
+        &zip_path,
+        &[
+            ("SMTIV HD 3.1/Compendium Demons/tex1_8x8_A0_0.png", &image),
+            ("SMTIV HD 3.1/Conversation Demons/tex1_8x8_A1_0.png", &image),
+            ("SMTIV HD 3.1/Armor/tex1_8x8_A2_0.png", &image),
+            ("SMTIV HD 3.1/Environments/tex1_8x8_A3_0.png", &image),
+            ("SMTIV HD 3.1/Stage Cards/tex1_8x8_A4_0.png", &image),
+            ("SMTIV HD 3.1/Misc/Fonts/tex1_8x8_A5_0.png", &image),
+            (
+                "SMTIV HD 3.1/Digital Haze Filter Removal/tex1_8x8_A6_0.png",
+                &image,
+            ),
+        ],
+    )?;
+    let data = temp.path().join("profile");
+    install_pack(&data, &zip_path)?;
+    let mut lib = Library::read(&data)?;
+    let pack = &mut lib.packs[0];
+    assert_eq!(pack.selected(), 6);
+    assert_eq!(pack.counts[&Category::Demons], 2);
+    assert_eq!(pack.counts[&Category::Models], 2);
+    assert_eq!(pack.counts[&Category::Backgrounds], 1);
+    assert_eq!(pack.counts[&Category::Fonts], 1);
+    pack.disabled.insert(Category::Models);
+    assert_eq!(pack.open_with(&data, None).unwrap().counts().0, 4);
+    let rules = Rules {
+        exclude: vec!["Stage Cards".into()],
+        ..Default::default()
+    };
+    assert_eq!(pack.open_with(&data, Some(&rules)).unwrap().counts().0, 3);
     Ok(())
 }

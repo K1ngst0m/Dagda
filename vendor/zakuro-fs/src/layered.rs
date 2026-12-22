@@ -78,9 +78,20 @@ impl Layered {
         dir: &Path,
         donor: Option<&Donor>,
     ) -> Result<Option<Layered>, FsError> {
+        Self::with_layers(romfs, image, dir, donor, &[])
+    }
+
+    pub fn with_layers(
+        romfs: &RomFs, image: &[u8], dir: &Path, donor: Option<&Donor>, base_files: &[PathBuf],
+    ) -> Result<Option<Layered>, FsError> {
         let mut tree = Tree::read(romfs)?;
         let content = tree.content();
         let mut changes = Changes::default();
+        for base in base_files {
+            let at = base.file_name().and_then(|n| n.to_str()).and_then(|n| tree.find_dir(content, n))
+                .ok_or(FsError::BadRomFs("unknown base layer directory"))?;
+            tree.lay(base, at, &mut changes)?;
+        }
         let files = dir.join("romfs");
         if files.is_dir() {
             tree.lay(&files, content, &mut changes)?;

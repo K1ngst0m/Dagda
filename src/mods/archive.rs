@@ -1,8 +1,8 @@
 //! SDDS4G member edits. Redirect the existing hash bucket entry to a raw
 //! member appended after the mapped game data. The pack loader treats an
 //! expanded size of zero as uncompressed (e.g. BTLSKY08.BAM).
+use super::word;
 use super::{original, Result};
-use crate::game::word;
 use std::collections::BTreeMap;
 use zakuro_fs::Title;
 

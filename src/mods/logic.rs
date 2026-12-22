@@ -5,8 +5,8 @@ use rhai::{Engine, Scope, AST};
 use std::cell::RefCell;
 use zakuro_aot::{AotExecContext, OverrideFn};
 
-pub const REWARD_PC: u32 = 0x4a0ef8;
-const BATTLE_RETURN: u32 = 0x20593c;
+pub use super::hooks::REWARD_PC;
+use super::hooks::*;
 pub struct Rule {
     engine: Engine,
     program: AST,
@@ -72,9 +72,6 @@ impl Rule {
         }
     }
 }
-const XP_PC: u32 = 0x4c3db4;
-const COST_PC: u32 = 0x4bcbb4;
-const HERO_COST_PC: u32 = 0x3df57c;
 #[derive(Default)]
 pub struct Rules {
     pub payout: Option<Rule>,
@@ -140,18 +137,31 @@ unsafe fn intercept(ec: *mut AotExecContext, body: *const u8, pc: u32) {
         cpu.exit = recomp_abi::EXIT_UNWIND;
         return;
     }
-    let skill = cpu.r[usize::from(pc == COST_PC)] as u16;
+    let skill = cpu.r[if pc == COST_PC { COST_REGISTER } else { 0 }] as u16;
     let mut xp = None;
     if pc == XP_PC {
-        let battle = mem_read32(cpu, 0x573920);
+        let battle = mem_read32(cpu, BATTLE);
         if (0x100000..0x40000000).contains(&battle) && battle & 3 == 0 {
-            let total = battle + 0x1b0 + 0x34;
+            let total = battle + XP_OFFSET;
             xp = Some((total, mem_read32(cpu, total)));
         }
     }
     if pc == REWARD_PC && cpu.r[14] == BATTLE_RETURN {
-        cpu.r[0] = event(cpu.r[0] as i32, true) as u32;
-        (*ec).plugin_state.0[3] = (*ec).plugin_state.0[3].wrapping_add(1);
+        let original = cpu.r[0];
+        cpu.r[0] = event(original as i32, true) as u32;
+        if let Some(offset) = RESULT_TOTAL {
+            // IV stages the display total here. Its later deposit reads the same field.
+            let ptr = cpu.r[4];
+            if (0x08000000..0x10000000).contains(&ptr)
+                && ptr & 3 == 0
+                && mem_read32(cpu, ptr + offset) == original
+            {
+                mem_write32(cpu, ptr + offset, cpu.r[0]);
+            }
+        }
+        if let Some(slot) = SETTLEMENT_COUNTER {
+            (*ec).plugin_state.0[slot] = (*ec).plugin_state.0[slot].wrapping_add(1);
+        }
     }
     let call: OverrideFn = std::mem::transmute((*ec).aot_enter_ptr);
     cpu.depth += 1;

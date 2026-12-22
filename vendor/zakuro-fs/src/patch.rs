@@ -51,6 +51,16 @@ pub fn ips(patch: &[u8], data: &[u8]) -> Result<Vec<u8>, FsError> {
 /// the target a BPS patch makes from source
 /// the patch carries checksums of both, so one made for another version of the file gets turned down instead of making garbage
 pub fn bps(patch: &[u8], source: &[u8]) -> Result<Vec<u8>, FsError> {
+    apply_bps(patch, source, None)
+}
+
+/// Executable mods must preserve the verified memory layout. Check the
+/// declared size before allocating and the output bound before each copy.
+pub fn bps_fixed(patch: &[u8], source: &[u8]) -> Result<Vec<u8>, FsError> {
+    apply_bps(patch, source, Some(source.len()))
+}
+
+fn apply_bps(patch: &[u8], source: &[u8], expected: Option<usize>) -> Result<Vec<u8>, FsError> {
     if !patch.starts_with(b"BPS1") || patch.len() < 4 + 12 {
         return Err(FsError::BadPatch("not a BPS patch"));
     }
@@ -67,17 +77,21 @@ pub fn bps(patch: &[u8], source: &[u8]) -> Result<Vec<u8>, FsError> {
     let source_size = reader.number()?;
     let target_size = reader.number()?;
     let metadata = reader.number()?;
-    reader.at += metadata;
+    reader.at = reader.at.checked_add(metadata).filter(|&p| p <= footer).ok_or_else(cut_short)?;
+    if expected.is_some_and(|n| n != target_size) {
+        return Err(FsError::BadPatch("a code patch cannot resize the image"));
+    }
     if source_size != source.len() {
         return Err(FsError::PatchMismatch);
     }
 
-    let mut target = Vec::with_capacity(target_size);
+    let mut target = Vec::with_capacity(target_size.min(source.len()));
     let (mut source_at, mut target_at) = (0usize, 0usize);
     let signed = |value: usize| if value & 1 != 0 { -((value >> 1) as isize) } else { (value >> 1) as isize };
     while reader.at < footer {
         let action = reader.number()?;
         let length = (action >> 2) + 1;
+        if length > target_size - target.len() { return Err(cut_short()); }
         match action & 3 {
             // the source's bytes where the target is now
             0 => {
@@ -92,7 +106,7 @@ pub fn bps(patch: &[u8], source: &[u8]) -> Result<Vec<u8>, FsError> {
             // bytes from elsewhere in the source
             2 => {
                 source_at = source_at.checked_add_signed(signed(reader.number()?)).ok_or_else(cut_short)?;
-                target.extend_from_slice(source.get(source_at..source_at + length).ok_or_else(cut_short)?);
+                target.extend_from_slice(source.get(source_at..source_at.checked_add(length).ok_or_else(cut_short)?).ok_or_else(cut_short)?);
                 source_at += length;
             }
             // bytes from earlier in the target, one at a time, since a copy can overlap what it's making
@@ -218,6 +232,7 @@ mod tests {
             &[(0, 6, b""), (1, 6, b"there "), (2, 5, &back), (1, 3, b"!ab"), (3, 4, &target_back)],
         );
         assert_eq!(bps(&patch, source).unwrap(), target);
+        assert!(bps_fixed(&patch, source).is_err());
     }
 
     #[test]
