@@ -652,7 +652,11 @@ fn play_session(
                                 }
                             }
                             if restart == preferences::Restart::Mods {
-                                if let Err(e) = host.menu.mods.apply(options) {
+                                if let Err(e) = host.menu.mods.apply(options).and_then(|batch| {
+                                    host.menu.save_pending()?;
+                                    batch.finish();
+                                    Ok(())
+                                }) {
                                     log::error!("Cannot apply mod profile: {e}");
                                     host.menu.page = preferences::Page::Mods;
                                     host.menu.row = 0;

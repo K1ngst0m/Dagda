@@ -440,15 +440,17 @@ impl Menu {
             selected: 0,
         }
     }
-    pub fn flush(&mut self) {
+    pub fn save_pending(&mut self) -> crate::Result<()> {
         if self.dirty && !self.isolated {
-            match self.prefs.write(&self.data) {
-                Ok(()) => self.dirty = false,
-                Err(e) => {
-                    log::warn!("Settings: {e}");
-                    self.notice = crate::i18n::COULD_NOT_WRITE_SETTINGS.into();
-                }
-            }
+            self.prefs.write(&self.data)?;
+            self.dirty = false;
+        }
+        Ok(())
+    }
+    pub fn flush(&mut self) {
+        if let Err(e) = self.save_pending() {
+            log::warn!("Settings: {e}");
+            self.notice = crate::i18n::COULD_NOT_WRITE_SETTINGS.into();
         }
     }
     pub fn touch(&mut self) {
@@ -1164,6 +1166,7 @@ impl Menu {
                         });
                     } else if self.page == Page::ApplyMods {
                         self.restart = Some(Restart::Mods);
+                        return true;
                     }
                     self.flush();
                     return true;

@@ -19,9 +19,11 @@ impl Menu {
     fn pack_row(&self) -> usize {
         self.rows().len() - 1
     }
-    fn finish_packs(&mut self) {
+    fn finish_packs(&mut self, batch: mido::mods::transaction::Batch) -> crate::Result<()> {
+        self.save_pending()?;
+        batch.finish();
         self.restart = Some(Restart::Game);
-        self.flush();
+        Ok(())
     }
 }
 
