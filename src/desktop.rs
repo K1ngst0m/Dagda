@@ -612,6 +612,21 @@ impl Desktop {
                 }
                 self.menu.touch();
             }
+            if std::mem::take(&mut self.menu.pick_mod) {
+                match crate::preferences::picker(
+                    &mut self.events,
+                    Some(self.canvas.window()),
+                    crate::preferences::Picker::Textures,
+                    &self.menu.prefs.ui_locale,
+                ) {
+                    Ok(Some(path)) => {
+                        self.menu.accept_mod_drop(path);
+                    }
+                    Ok(None) => (),
+                    Err(e) => self.menu.notice = e.to_string(),
+                }
+                self.menu.touch();
+            }
             if let Some(kind) = self.menu.textures.picker.take() {
                 match crate::preferences::picker(
                     &mut self.events,
@@ -707,7 +722,7 @@ impl Desktop {
                 if let Event::DropFile { filename, .. } = event {
                     if request.is_none()
                         && !self.naming
-                        && self.menu.accept_texture_drop(filename.into())
+                        && self.menu.accept_mod_drop(filename.into())
                     {
                         self.stop_turning();
                         self.map_drag(false);

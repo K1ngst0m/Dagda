@@ -354,6 +354,7 @@ pub struct Menu {
     pub staged: Preferences,
     pub pick_donor: bool,
     pub pick_save: bool,
+    pub pick_mod: bool,
     sources: import::Sources,
     pub data: PathBuf,
     pub open: bool,
@@ -411,6 +412,7 @@ impl Menu {
             staged: prefs.clone(),
             pick_donor: false,
             pick_save: false,
+            pick_mod: false,
             sources: Default::default(),
             prefs,
             data,
@@ -474,6 +476,7 @@ impl Menu {
             self.touch();
             return;
         }
+        self.mods.reset();
         self.sources = Default::default();
         self.open = !self.open;
         self.notice.clear();
@@ -659,8 +662,12 @@ impl Menu {
             ],
             Page::Mods => {
                 let mut rows = self.mods.rows();
-                if !self.recovering {
-                    if !self.mods.editable() {
+                if !self.recovering && self.mods.in_list() {
+                    if !self.mods.editable()
+                        && rows
+                            .first()
+                            .is_some_and(|v| v.0 == crate::i18n::APPLY_AND_RESTART)
+                    {
                         rows.clear();
                     }
                     rows.push((crate::i18n::TEXTURE_PACKS.into(), String::new()));
@@ -773,6 +780,40 @@ impl Menu {
         self.dirty = true;
         self.touch();
     }
+    pub fn accept_mod_drop(&mut self, path: PathBuf) -> bool {
+        use crate::mods::PackageAction;
+        if matches!(self.page, Page::Textures(_)) {
+            return self.accept_texture_drop(path);
+        }
+        if self.busy
+            || self.isolated
+            || self.replaying
+            || self.listening
+            || self.recovering
+            || !matches!(self.page, Page::Main | Page::Mods)
+        {
+            return false;
+        }
+        if !self.open {
+            self.toggle();
+        }
+        self.page = Page::Mods;
+        self.touch();
+        self.notice.clear();
+        self.row = 0;
+        match self.mods.import_file(path) {
+            Ok(PackageAction::Other(source)) => {
+                if self.open_textures() {
+                    self.import_textures(source);
+                }
+            }
+            Ok(PackageAction::Focus(i)) => self.row = i,
+            Err(e) => self.notice = e.to_string(),
+            _ => (),
+        }
+        true
+    }
+
     pub fn action(&mut self, d: Direction) -> bool {
         use Direction::*;
         self.touch();
@@ -781,6 +822,37 @@ impl Menu {
         if let Page::Textures(s) = self.page {
             if !matches!(d, Up | Down) {
                 return self.texture_action(s, d);
+            }
+        }
+        if self.page == Page::Mods && !matches!(d, Up | Down) {
+            use crate::mods::PackageAction::{Apply, Focus, Other, Picker};
+            if d == Back && self.mods.in_list() {
+                self.mods.reset();
+            } else if self.mods.in_list() && !self.recovering && self.row + 1 == n {
+                if d == Accept {
+                    self.open_textures();
+                }
+                return false;
+            } else {
+                match self
+                    .mods
+                    .command(&self.data, self.row, d == Back, d == Accept)
+                {
+                    Ok(Focus(i)) => self.row = i,
+                    Ok(Apply) => {
+                        self.page = Page::ApplyMods;
+                        self.row = 0;
+                    }
+                    Ok(Picker) => self.pick_mod = true,
+                    Ok(Other(path)) => {
+                        if self.open_textures() {
+                            self.import_textures(path);
+                        }
+                    }
+                    Ok(crate::mods::PackageAction::Back) => {}
+                    Err(e) => self.notice = e.to_string(),
+                }
+                return false;
             }
         }
         let delta = if d == Left { -1 } else { 1 };
@@ -1026,19 +1098,6 @@ impl Menu {
                     }
                     _ => return true,
                 },
-                Page::Mods if !self.recovering && self.row + 1 == n => {
-                    if d == Accept {
-                        self.open_textures();
-                    }
-                }
-                Page::Mods if self.row > 0 => self.row = self.mods.toggle(self.row),
-                Page::Mods
-                    if d == Accept
-                        && (self.mods.changed()
-                            || (self.mods.editable() && self.mods.failure().is_some())) =>
-                {
-                    self.page = Page::ApplyMods
-                }
                 Page::Sources => self.source_action(d),
                 Page::Import if d == Accept => {
                     return if self.row == 0 {

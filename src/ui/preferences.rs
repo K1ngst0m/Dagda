@@ -35,6 +35,7 @@ impl Ui {
             Tab::Keys => crate::i18n::KEYBOARD,
             Tab::Buttons => crate::i18n::CONTROLLER,
             Tab::ModFailure => crate::i18n::COULD_NOT_LOAD_MODS,
+            Tab::Mods if !m.mods.in_list() => m.mods.title(),
             Tab::Mods if m.mods.failure().is_some() => crate::i18n::PACKAGES_FOR_NEXT_LAUNCH,
             Tab::Mods => crate::i18n::MOD_PROFILE,
             Tab::ApplyMods => crate::i18n::APPLY_MODS_PROMPT,
@@ -47,6 +48,8 @@ impl Ui {
         };
         let summary = if let Tab::Textures(s) = m.page {
             m.textures.summary(s)
+        } else if m.page == Tab::Mods {
+            m.mods.review()
         } else {
             None
         };
@@ -220,7 +223,7 @@ impl Ui {
                     }
                 }
             }
-            let key = if matches!(m.page, Tab::Textures(_)) {
+            let key = if matches!(m.page, Tab::Textures(_) | Tab::Mods) {
                 if value.is_empty() {
                     w
                 } else {
@@ -250,7 +253,11 @@ impl Ui {
         if split {
             self.rect(layout.x + w - 2, y, 2, height, RULE);
         }
-        if m.pad_prompts && m.notice.is_empty() {
+        let contextual = m.page == Tab::Mods
+            && (!m.mods.in_list()
+                || m.mods.changed()
+                || m.mods.hint(m.row) == crate::i18n::MOD_SKIPPED_LOCALE);
+        if !contextual && m.pad_prompts && m.notice.is_empty() {
             // The host menu has fixed confirm/back controls even when
             // those gameplay actions have been rebound to other buttons.
             use sdl3::gamepad::Button::{East, LeftStick, South};
@@ -289,7 +296,7 @@ impl Ui {
                 return;
             }
         }
-        if !m.pad_prompts && m.notice.is_empty() && !m.listening {
+        if !contextual && !m.pad_prompts && m.notice.is_empty() && !m.listening {
             let keys: &[(&str, &str)] = match m.page {
                 Tab::Main if m.row == 2 => &[
                     (crate::i18n::LEFT_RIGHT, crate::i18n::ADJUST),
@@ -351,7 +358,7 @@ impl Ui {
         } else if m.page == Tab::Mods && rows.len() == 1 {
             crate::i18n::LOAD_A_PROFILE_TOML_WITH
         } else if m.page == Tab::Mods {
-            crate::i18n::ENTER_TOGGLE_PACKAGE_ESC_DISCARD
+            m.mods.hint(m.row)
         } else if m.page == Tab::ApplyMods {
             crate::i18n::RESTARTING_DISCARDS_UNSAVED_PROGRESS
         } else if m.page == Tab::Speed {
