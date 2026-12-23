@@ -72,6 +72,12 @@ Close the emulator and save your current progress. Open **F1 → Save backups �
 
 **Import and restart** replaces all five slots, including empty ones. The source stays untouched. To undo an import, open **Save backups**, select the previous backup by date and confirm **Restore and restart**.
 
+### Manage mods
+
+Save first. Open **L3 or F1 → Mods → Install, update or remove**. Choose **Browse with controller** to find a package ZIP. A matching ID updates the installed copy. **Uninstall mod** removes a managed package.
+
+**In use** shows what loaded this session. Review pending changes and choose **Apply and restart**. If two packages conflict, your previous setup stays in place. Switch one off and retry.
+
 ### RecompLauncher
 
 Easy Setup checks your game files. Choose an optional Dagda mod ZIP or tick a bundled mod to install it. In **Startup**, select **Manage mods** to review packages before playing, or **Safe mode** to skip custom settings, mods and Japanese resources. Switch back to **Play** for normal startup.
