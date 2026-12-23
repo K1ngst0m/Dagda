@@ -117,7 +117,7 @@ pub struct Desktop {
     controllers: Option<GamepadSubsystem>,
     pad: Option<Gamepad>,
     sound: Option<AudioStreamOwner>,
-    playback: Playback,
+    pub(crate) playback: Playback,
     unpaced: bool,
     fifo: bool,
     cadence: Cadence,
@@ -1285,6 +1285,8 @@ impl Desktop {
                 }
             }
             let work = ready.duration_since(started);
+            self.playback.last_present = Some(done);
+            self.playback.measured = (work.as_micros(), done.duration_since(submit).as_micros());
             self.playback.observe(work + done.duration_since(submit));
             self.playback.prepare(work);
         }

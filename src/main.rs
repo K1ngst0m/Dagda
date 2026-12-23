@@ -519,6 +519,10 @@ fn play_session(
     if let Some(host) = desktop.as_mut() {
         host.configure_pacing(bench);
     }
+    let mut metrics = mido::metrics::Trace::open(
+        &options.data,
+        desktop.is_some() && replay.is_some() && options.frames.is_some(),
+    )?;
     let mut timings = if bench {
         use std::io::Write;
         let mut file =
@@ -809,7 +813,7 @@ fn play_session(
         system.set_input(input);
         let faults = system.memory.fault_summary().len();
         let outcome = system.run_frame();
-        let guest_end = bench.then(std::time::Instant::now);
+        let guest_end = (bench || metrics.is_some()).then(std::time::Instant::now);
         map_actions.finish();
         if outcome != FrameOutcome::Completed {
             return Err(format!("{outcome:?} at frame {frame}").into());
@@ -1192,6 +1196,57 @@ fn play_session(
                 && observer.map.as_ref().is_some_and(|m| {
                     !m.open && matches!(m.keys, map::FieldKeys::Walking | map::FieldKeys::World)
                 }));
+        if let (Some(trace), Some(host), Some(guest_end)) = (&mut metrics, &desktop, guest_end) {
+            use game::Page;
+            use mido::metrics::{Scene, Tick};
+            let view = observer.view;
+            let scene = match view.page {
+                _ if movie => Scene::Movie,
+                Page::Field if observer.map.as_ref().is_some_and(|m| m.world.is_some()) => {
+                    Scene::World
+                }
+                Page::Field => Scene::Field,
+                Page::Battle => Scene::Combat,
+                Page::Title | Page::Load | Page::Name => Scene::Boot,
+                _ if view.fusion_sheet
+                    || view.mido_line
+                    || observer.camp.as_ref().is_some_and(|c| c.fusion.is_some()) =>
+                {
+                    Scene::Fusion
+                }
+                Page::List | Page::Units
+                    if fusion::search_page(view.mode)
+                        || matches!(
+                            view.mode,
+                            fusion::FIRST
+                                ..=fusion::COMPACT_SECOND
+                                    | fusion::INHERIT
+                                    | fusion::PARENTS
+                                    | fusion::RECOMMENDED
+                                    | fusion::PREVIEW
+                                    | fusion::RECIPE
+                                    | fusion::CEREMONY
+                        ) =>
+                {
+                    Scene::Fusion
+                }
+                Page::Dialogue => Scene::Dialogue,
+                Page::Hidden => Scene::Other,
+                _ => Scene::Menu,
+            };
+            trace.record(
+                Tick {
+                    frame,
+                    scene,
+                    between: system.shows_between(),
+                    dump,
+                    start: started,
+                    guest_end,
+                },
+                &host.playback,
+                host.presented,
+            )?;
+        }
         if let (Some(file), Some(first), Some(guest), Some(state), Some(overlay), Some(output)) = (
             &mut timings,
             begin,
@@ -1235,6 +1290,9 @@ fn play_session(
             host.audio_frames,
             start.elapsed().as_millis()
         )
+    }
+    if let Some(trace) = metrics {
+        trace.finish()?;
     }
     if let Some(mut file) = timings {
         use std::io::Write;
