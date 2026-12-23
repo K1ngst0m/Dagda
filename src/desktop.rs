@@ -119,6 +119,7 @@ pub struct Desktop {
     sound: Option<AudioStreamOwner>,
     pub(crate) playback: Playback,
     unpaced: bool,
+    deck_play: bool,
     fifo: bool,
     cadence: Cadence,
     deadline: Instant,
@@ -228,6 +229,7 @@ impl Desktop {
             sound,
             playback: Playback::default(),
             unpaced: false,
+            deck_play: share && !bounded && mido::pacing::steam_deck(),
             fifo: false,
             cadence: Cadence::default(),
             deadline: Instant::now(),
@@ -280,17 +282,14 @@ impl Desktop {
             &mut self.fifo,
             unpaced,
         );
+        self.cadence.sampling(
+            std::env::var_os("DAGDA_SAMPLING").as_deref(),
+            self.deck_play && self.menu.prefs.interpolation,
+        );
     }
 
     pub fn request_sample(&mut self, gpu: &mut zakuro_gpu::Gpu) {
-        let phase = self
-            .cadence
-            .period
-            .filter(|_| !self.speed.boosted())
-            .map(|period| self.cadence.phase.as_secs_f32() / period.as_secs_f32());
-        let request = (phase.is_none() || self.cadence.pending == 0)
-            .then(|| phase.is_some() && self.cadence.request());
-        gpu.display_phase(phase, request);
+        self.cadence.request_sample(gpu, self.speed.boosted());
     }
 
     pub fn sampling(&self) -> bool {
