@@ -71,9 +71,22 @@ mod tests {
         m.busy = false;
         assert!(m.accept_texture_drop(path.clone()));
         assert!(!m.accept_texture_drop(path.clone()));
+        let reader = std::sync::Arc::downgrade(&m.textures.job.as_ref().unwrap().progress);
         m.action(Back);
         assert_eq!(m.page, Page::Textures(Screen::Library));
-        assert_eq!(fs::read_dir(data.join("texture-packs"))?.count(), 0);
+        assert!(Library::read(&data)?.packs.is_empty());
+        // Returning to the library no longer waits on I/O. A job cancelled
+        // before its first read need not have created a directory at all.
+        let root = data.join("texture-packs");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while reader.strong_count() > 0 || (root.exists() && fs::read_dir(&root)?.next().is_some())
+        {
+            assert!(
+                Instant::now() < deadline,
+                "cancelled import left staging files"
+            );
+            thread::sleep(Duration::from_millis(1));
+        }
         for key in [Accept, Down, Accept] {
             m.action(key);
         }
