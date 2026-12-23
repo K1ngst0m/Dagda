@@ -57,10 +57,16 @@ fn source_examples_match_installed_scripts() -> Result<()> {
     let catalog = install::Catalog::read(data.path())?;
     for name in ["training", "payout"] {
         let dir = catalog.directory(data.path(), name).unwrap();
-        for entry in fs::read_dir(dir)? {
-            let file = entry?;
-            let example = Path::new("examples/mods").join(name).join(file.file_name());
-            assert_eq!(fs::read(&example)?, fs::read(file.path())?, "{example:?}");
+        assert_eq!(
+            fs::read_to_string(dir.join(".mido-install"))?,
+            dir.file_name().unwrap().to_string_lossy()
+        );
+        let source = Path::new("examples/mods").join(name);
+        let files = fs::read_dir(&source)?.collect::<std::io::Result<Vec<_>>>()?;
+        assert_eq!(fs::read_dir(&dir)?.count(), files.len() + 1);
+        for file in files {
+            let copy = dir.join(file.file_name());
+            assert_eq!(fs::read(file.path())?, fs::read(&copy)?, "{copy:?}");
         }
     }
     Ok(())

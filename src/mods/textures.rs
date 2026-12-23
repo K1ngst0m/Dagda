@@ -7,10 +7,6 @@ mod preview;
 use crate::{i18n as text, Result};
 pub(crate) use preview::preview;
 include!("../../engine/adapters/textures/library.rs");
-pub fn prepare(data: &Path, path: &Path) -> Result<()> {
-    let _lock = crate::saves::Session::lock(data)?;
-    install_pack(data, path)
-}
 
 // The field prompt and map markers are small STEX files read at
 // boot. Several can appear on the very first draw of a new area.

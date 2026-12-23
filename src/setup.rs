@@ -57,13 +57,38 @@ pub fn run() -> Result<()> {
         println!("progress 0.45 Checking Japanese FINAL voices, cutscenes and text");
         check("jp-donor", mods::verify_donor(path))?;
     }
+    let _lock = crate::saves::Session::lock(&data)?;
+    let mut batch = mido::mods::transaction::Batch::default();
     if let Some(source) = textures {
         println!("progress 0.55 Checking HD texture pack");
-        check("textures", mods::textures::prepare(&data, &source))?;
+        check(
+            "textures",
+            mods::textures::install_into(&data, &source, &mut batch),
+        )?;
     }
     if archive.is_some() || !extras.is_empty() {
         println!("progress 0.85 Installing Dagda mod");
-        check("mod", mods::install(&data, archive.as_deref(), &extras))?;
+        let mut prefs = crate::preferences::Preferences::load(&data)?;
+        if let Some(path) = &donor {
+            prefs.jp_donor = Some(path.clone());
+        }
+        let options = crate::Options {
+            prefs,
+            game: game.ok_or("Missing game")?,
+            data: data.clone(),
+            verify: true,
+            ..Default::default()
+        };
+        check(
+            "mod",
+            mods::install_into(
+                &data,
+                Some(&options),
+                archive.as_deref(),
+                &extras,
+                &mut batch,
+            ),
+        )?;
     }
     fs::create_dir_all(zakuro_core::mods::textures(&data, engine::TITLE))?;
     let marker = tempfile::NamedTempFile::new_in(&data)?;
@@ -77,7 +102,9 @@ pub fn run() -> Result<()> {
         }),
     )?;
     marker.as_file().sync_all()?;
+    batch.protect(&data.join("setup.json"))?;
     marker.persist(data.join("setup.json"))?;
+    batch.finish();
     println!("progress 1 Ready");
     Ok(())
 }
