@@ -23,8 +23,6 @@ const FIELD_SHEETS: &[u64] = &[
 const MIKADO_INTERIOR: u64 = 0xE8B1D523F2AB07A6;
 
 pub fn anticipate(data: &Path, pack: &mut Pack, scale: u32) {
-    let dir = data.join("cache");
-    let path = dir.join("texture-order.bin");
     // Font sheets and shared artwork from boot, Load and the battle HUD in
     // the US game. Unknown or deselected IDs are ignored by the pack.
     const START: &[u64] = &[
@@ -70,36 +68,7 @@ pub fn anticipate(data: &Path, pack: &mut Pack, scale: u32) {
         0xF7EBF1386751514D,
         0x1065562703657F13,
     ];
-    let order = fs::metadata(&path)
-        .ok()
-        .filter(|m| m.len() <= 4096)
-        .and_then(|_| fs::read(&path).ok())
-        .unwrap_or_default();
-    let mut ids: Vec<_> = order
-        .as_chunks::<8>()
-        .0
-        .iter()
-        .map(|b| u64::from_le_bytes(*b))
-        .collect();
-    ids.extend(
-        START
-            .iter()
-            .chain(FIELD_SHEETS)
-            .filter(|id| !order.as_chunks::<8>().0.contains(&id.to_le_bytes())),
-    );
-    let kept = (1024 * scale).next_power_of_two().clamp(4096, 8192);
-    pack.anticipate(&ids, kept, move |next| {
-        use std::io::Write;
-        let bytes: Vec<_> = next.iter().flat_map(|k| k.to_le_bytes()).collect();
-        if bytes == order || fs::create_dir_all(&dir).is_err() {
-            return;
-        }
-        if let Ok(mut file) = tempfile::NamedTempFile::new_in(&dir) {
-            if file.write_all(&bytes).is_ok() {
-                let _ = file.persist(&path);
-            }
-        }
-    });
+    mido::mods::prewarm::anticipate(data, pack, scale, START.iter().chain(FIELD_SHEETS).copied());
 }
 
 // Portraits depend on the save and the current lineup. Compute their

@@ -483,8 +483,7 @@ impl Art {
             };
             let (fmt, w, h, pixels) = texture(&raw)?;
             let material = p.find(pixels, fmt, w, h, &mut Vec::new())?;
-            let picture = material.picture(1024)?;
-            material.release();
+            let picture = p.ui_picture(&material, 1024)?;
             if picture.width != picture.height || !picture.width.is_multiple_of(256) {
                 return None;
             }
