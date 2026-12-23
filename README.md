@@ -74,9 +74,9 @@ Close the emulator and save your current progress. Open **F1 → Save backups �
 
 ### Manage mods
 
-Save first. Open **L3 or F1 → Mods → Install, update or remove**. Choose **Browse with controller** to find a package ZIP. A matching ID updates the installed copy. **Uninstall mod** removes a managed package.
+Save first. Open **L3 or F1 → Mods → Manage mods**. Choose **Browse with controller** to find a package ZIP. A matching ID updates the installed copy. **Uninstall mod** removes a managed package.
 
-**In use** shows what loaded this session. Review pending changes and choose **Apply and restart**. If two packages conflict, your previous setup stays in place. Switch one off and retry.
+**In use** shows what loaded this session. Review pending changes and choose **Apply and restart**. If two packages conflict, your previous setup stays in place. Switch one off and retry. For a missing dependency, enable it first. In **Manage mods → Change load order**, select the required package and move it above the one that needs it.
 
 ### RecompLauncher
 
