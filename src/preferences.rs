@@ -185,12 +185,15 @@ impl Preferences {
         }
         Ok(v)
     }
-    pub fn write(&self, data: &Path) -> Result<()> {
+    fn stage(&self, data: &Path) -> Result<tempfile::NamedTempFile> {
         fs::create_dir_all(data)?;
         let mut tmp = tempfile::NamedTempFile::new_in(data)?;
         tmp.write_all(toml::to_string_pretty(self)?.as_bytes())?;
         tmp.as_file().sync_all()?;
-        tmp.persist(data.join("settings.toml"))?;
+        Ok(tmp)
+    }
+    pub fn write(&self, data: &Path) -> Result<()> {
+        self.stage(data)?.persist(data.join("settings.toml"))?;
         Ok(())
     }
     pub fn gain(&self) -> f32 {
@@ -440,6 +443,21 @@ impl Menu {
             selected: 0,
         }
     }
+    pub fn finish_mods(&mut self, mut batch: mido::mods::transaction::Batch) -> crate::Result<()> {
+        if self.dirty && !self.isolated {
+            self.prefs
+                .stage(&self.data)
+                .and_then(|tmp| batch.publish(&self.data.join("settings.toml"), tmp))
+                .map_err(|e| {
+                    log::warn!("Settings: {e}");
+                    crate::i18n::COULD_NOT_WRITE_SETTINGS
+                })?;
+        }
+        batch.finish()?;
+        self.dirty = false;
+        Ok(())
+    }
+
     pub fn save_pending(&mut self) -> crate::Result<()> {
         if self.dirty && !self.isolated {
             self.prefs.write(&self.data).map_err(|e| {

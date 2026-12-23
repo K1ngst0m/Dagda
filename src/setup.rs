@@ -58,7 +58,7 @@ pub fn run() -> Result<()> {
         check("jp-donor", mods::verify_donor(path))?;
     }
     let _lock = crate::saves::Session::lock(&data)?;
-    let mut batch = mido::mods::transaction::Batch::default();
+    let mut batch = mido::mods::transaction::Batch::new(&data);
     if let Some(source) = textures {
         println!("progress 0.55 Checking HD texture pack");
         check(
@@ -102,9 +102,8 @@ pub fn run() -> Result<()> {
         }),
     )?;
     marker.as_file().sync_all()?;
-    batch.protect(&data.join("setup.json"))?;
-    marker.persist(data.join("setup.json"))?;
-    batch.finish();
+    batch.publish(&data.join("setup.json"), marker)?;
+    batch.finish()?;
     println!("progress 1 Ready");
     Ok(())
 }

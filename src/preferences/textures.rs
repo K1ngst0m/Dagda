@@ -20,8 +20,7 @@ impl Menu {
         self.rows().len() - 1
     }
     fn finish_packs(&mut self, batch: mido::mods::transaction::Batch) -> crate::Result<()> {
-        self.save_pending()?;
-        batch.finish();
+        self.finish_mods(batch)?;
         self.restart = Some(Restart::Game);
         Ok(())
     }

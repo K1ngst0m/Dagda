@@ -217,6 +217,9 @@ impl Options {
         }
         let isolated = data.is_some();
         let data = data.unwrap_or_else(default_data);
+        if !verify {
+            saves::Session::recover_mods(&data)?;
+        }
         let mut prefs = if console || safe_mode || verify {
             preferences::Preferences::default()
         } else {
@@ -652,11 +655,12 @@ fn play_session(
                                 }
                             }
                             if restart == preferences::Restart::Mods {
-                                if let Err(e) = host.menu.mods.apply(options).and_then(|batch| {
-                                    host.menu.save_pending()?;
-                                    batch.finish();
-                                    Ok(())
-                                }) {
+                                if let Err(e) = host
+                                    .menu
+                                    .mods
+                                    .apply(options)
+                                    .and_then(|batch| host.menu.finish_mods(batch))
+                                {
                                     log::error!("Cannot apply mod profile: {e}");
                                     host.menu.page = preferences::Page::Mods;
                                     host.menu.row = 0;
