@@ -1281,8 +1281,9 @@ impl Desktop {
                 .scanout
                 .align(&mut self.deadline, lag, self.presented < 24);
         }
+        let done = Instant::now();
+        self.playback.record_present(ready, submit, done);
         if let Some(started) = self.playback.started.take() {
-            let done = Instant::now();
             if self.fifo {
                 // A one-off wait on a GPU fence can also happen before
                 // SDL_RenderPresent. Avoid building permanent FIFO latency
@@ -1301,8 +1302,6 @@ impl Desktop {
                 }
             }
             let work = ready.duration_since(started);
-            self.playback.last_present = Some(done);
-            self.playback.measured = (work.as_micros(), done.duration_since(submit).as_micros());
             self.playback.observe(work + done.duration_since(submit));
             self.playback.prepare(work);
         }
