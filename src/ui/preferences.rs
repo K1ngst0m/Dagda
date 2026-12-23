@@ -48,13 +48,11 @@ impl Ui {
         };
         let summary = if let Tab::Textures(s) = m.page {
             m.textures.summary(s)
-        } else if m.page == Tab::Mods && m.mods.changed() && !m.notice.is_empty() {
-            Some((
-                crate::i18n::MOD_NO_CHANGE.into(),
-                crate::i18n::PENDING.into(),
-            ))
         } else if m.page == Tab::Mods {
-            m.mods.review()
+            match m.mods.retry_hint(&m.notice) {
+                Some(action) => Some((crate::i18n::MOD_NO_CHANGE.into(), action.into())),
+                None => m.mods.review(),
+            }
         } else {
             None
         };
@@ -283,7 +281,7 @@ impl Ui {
                     if m.mods.failure().is_none()
                         && (m.page != Tab::Mods || m.row + 1 == rows.len()) =>
                 {
-                    &[(South, crate::i18n::SELECT)]
+                    &[(South, crate::i18n::SELECT), (East, crate::i18n::BACK)]
                 }
                 Tab::Mods if m.mods.editable() => &[
                     (South, crate::i18n::SELECT),
@@ -321,7 +319,10 @@ impl Ui {
                     if m.mods.failure().is_none()
                         && (m.page != Tab::Mods || m.row + 1 == rows.len()) =>
                 {
-                    &[(crate::i18n::ENTER, crate::i18n::SELECT)]
+                    &[
+                        (crate::i18n::ENTER, crate::i18n::SELECT),
+                        ("Esc", crate::i18n::BACK),
+                    ]
                 }
                 Tab::Mods if m.mods.editable() && rows.len() > 1 => &[
                     (crate::i18n::ENTER, crate::i18n::TOGGLE_PACKAGE),
