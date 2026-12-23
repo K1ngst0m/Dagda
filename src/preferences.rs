@@ -783,7 +783,6 @@ impl Menu {
         self.touch();
     }
     pub fn accept_mod_drop(&mut self, path: PathBuf) -> bool {
-        use crate::mods::PackageAction;
         if matches!(self.page, Page::Textures(_)) {
             return self.accept_texture_drop(path);
         }
@@ -803,17 +802,38 @@ impl Menu {
         self.touch();
         self.notice.clear();
         self.row = 0;
-        match self.mods.import_file(path) {
-            Ok(PackageAction::Other(source)) => {
+        let result = self.mods.import_file(&self.data, path);
+        self.package_result(result);
+        true
+    }
+    pub fn poll_file(&mut self) {
+        if self.open && self.page == Page::Mods {
+            if let Some(result) = self.mods.poll_file() {
+                self.touch();
+                self.package_result(result);
+            }
+        }
+    }
+
+    fn package_result(&mut self, result: crate::Result<crate::mods::PackageAction>) {
+        use crate::mods::PackageAction::*;
+        match result {
+            Ok(Focus(i)) => self.row = i,
+            Ok(Apply) => {
+                self.page = Page::ApplyMods;
+                self.row = 0;
+            }
+            Ok(Picker) => self.pick_mod = true,
+            Ok(Other(_)) if self.mods.changed() => self.notice = crate::i18n::PACK_PENDING.into(),
+            Ok(Other(path)) => {
                 if self.open_textures() {
-                    self.import_textures(source);
+                    self.import_textures(path);
                 }
             }
-            Ok(PackageAction::Focus(i)) => self.row = i,
+            Ok(Extra(())) => self.notice = crate::i18n::PACK_NO_FILES.into(),
+            Ok(Back) => {}
             Err(e) => self.notice = e.to_string(),
-            _ => (),
         }
-        true
     }
 
     pub fn action(&mut self, d: Direction) -> bool {
@@ -827,7 +847,6 @@ impl Menu {
             }
         }
         if self.page == Page::Mods && !matches!(d, Up | Down) {
-            use crate::mods::PackageAction::{Apply, Focus, Other, Picker};
             if d == Back && self.mods.in_list() {
                 self.mods.reset();
             } else if self.mods.in_list() && !self.recovering && self.row + 1 == n {
@@ -836,24 +855,10 @@ impl Menu {
                 }
                 return false;
             } else {
-                match self
+                let result = self
                     .mods
-                    .command(&self.data, self.row, d == Back, d == Accept)
-                {
-                    Ok(Focus(i)) => self.row = i,
-                    Ok(Apply) => {
-                        self.page = Page::ApplyMods;
-                        self.row = 0;
-                    }
-                    Ok(Picker) => self.pick_mod = true,
-                    Ok(Other(path)) => {
-                        if self.open_textures() {
-                            self.import_textures(path);
-                        }
-                    }
-                    Ok(crate::mods::PackageAction::Back) => {}
-                    Err(e) => self.notice = e.to_string(),
-                }
+                    .command(&self.data, self.row, d == Back, d == Accept);
+                self.package_result(result);
                 return false;
             }
         }

@@ -702,6 +702,7 @@ impl Desktop {
         // A click can itself change the active input device. Hit-test the
         // HUD the player saw before that event, including camera drags.
         self.compact_field = !self.inspect_controls();
+        self.menu.poll_file();
         self.menu.poll_textures();
         if let Some(r) = request {
             if self.text.is_none() {
