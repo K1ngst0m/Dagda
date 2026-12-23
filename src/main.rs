@@ -1303,6 +1303,10 @@ fn play_session(
     if let Some(trace) = metrics {
         trace.finish()?;
     }
+    let live = desktop
+        .as_ref()
+        .map_or(&active.live_textures, |host| &host.menu.textures.live);
+    mido::metrics::texture_summary(live.mounted().as_deref());
     if let Some(mut file) = timings {
         use std::io::Write;
         file.flush()?;

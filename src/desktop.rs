@@ -4,7 +4,7 @@ use crate::{
     Result,
 };
 use sdl3::{
-    audio::{AudioFormat, AudioSpec, AudioStreamOwner},
+    audio::AudioStreamOwner,
     event::{Event, WindowEvent},
     gamepad::{Axis, Button, Gamepad},
     keyboard::{Keycode, Scancode as Key},
@@ -16,40 +16,16 @@ use sdl3::{
     EventPump, GamepadSubsystem, VideoSubsystem,
 };
 use std::time::{Duration, Instant};
-use zakuro_core::{
-    services::{
-        hid::{InputState, PadState as Pad},
-        keyboard::Request,
-    },
-    AUDIO_SAMPLE_RATE,
+use zakuro_core::services::{
+    hid::{InputState, PadState as Pad},
+    keyboard::Request,
 };
 
-use mido::pacing::{
-    after_present, configure, set_frequency, Cadence, Playback, MAX_BUFFER, PREBUFFER, STEP,
-    STEREO_BYTES,
-};
+use mido::pacing::{after_present, configure, set_frequency, Cadence, Playback, PREBUFFER, STEP};
 
 // Apocalypse keeps a two-tick reserve after a blocked presentation.
 fn spare_time(reserve: Option<Duration>) -> Duration {
     reserve.map_or(Duration::MAX, |time| time.saturating_sub(STEP * 2))
-}
-
-fn open_sound(sdl: &sdl3::Sdl) -> Result<AudioStreamOwner> {
-    let hz = AUDIO_SAMPLE_RATE.round() as i32;
-    let spec = AudioSpec {
-        freq: Some(hz),
-        channels: Some(2),
-        format: Some(AudioFormat::s16_sys()),
-    };
-    let audio = sdl.audio()?;
-    let stream = audio
-        .open_playback_device(&spec)?
-        .open_device_stream(Some(&spec))?;
-    println!(
-        "audio_driver={} source_hz={hz} prebuffer_samples={PREBUFFER}",
-        audio.current_audio_driver(),
-    );
-    Ok(stream)
 }
 
 fn viewport((out_w, out_h): (u32, u32), aspect: f32) -> FRect {
@@ -203,7 +179,9 @@ impl Desktop {
             share && std::env::var_os("DAGDA_READBACK").is_none(),
             window,
         )?;
-        let sound = open_sound(&sdl)
+        let mut playback = Playback::default();
+        let sound = playback
+            .open_audio(&sdl)
             .map_err(|e| log::warn!("Audio unavailable: {e}"))
             .ok();
         if let Some(stream) = &sound {
@@ -227,7 +205,7 @@ impl Desktop {
             controllers,
             pad: None,
             sound,
-            playback: Playback::default(),
+            playback,
             unpaced: false,
             deck_play: share && !bounded && mido::pacing::steam_deck(),
             fifo: false,
@@ -1064,47 +1042,12 @@ impl Desktop {
         let Some(stream) = &self.sound else {
             return Ok(());
         };
-        if samples.is_empty() {
-            return Ok(());
-        }
-        // SDL reports source bytes. Keep the buffer budget in device time
-        // while the stream consumes 1.5, 2 or 3 times as much guest PCM.
-        let speed = self.speed.ratio();
-        let queued = stream.queued_bytes()? as usize / STEREO_BYTES;
-        // Faster consumption leaves less time to recover from a room load.
-        // Keep an extra prebuffer only during fast-forward.
-        let reserve = if self.speed.boosted() { PREBUFFER } else { 0 };
-        let queued = ((queued as f32 / speed) as usize).saturating_sub(reserve);
-        self.playback.low = self.playback.playing && queued < PREBUFFER / 2;
-        self.playback.reserve = self
-            .playback
-            .playing
-            .then(|| Duration::from_secs_f64(queued as f64 / AUDIO_SAMPLE_RATE as f64));
-        // The resampler retains a handful of input samples even when the
-        // device has run out of playable output.
-        if self.playback.playing && queued < PREBUFFER && stream.available_bytes()? == 0 {
-            self.playback.starved += 1;
-            log::debug!(
-                "Playback starved after {} source samples and {} pictures",
-                self.audio_frames,
-                self.presented
-            );
-            stream.pause()?;
-            self.playback.playing = false;
-        }
-        if self.playback.playing {
-            set_frequency(stream, speed * self.playback.ratio(queued))?;
-        }
-        if queued < MAX_BUFFER {
-            stream.put_data_i16(samples.as_flattened())?;
-            self.audio_frames += samples.len() as u64;
-        } else {
-            self.playback.discarded += samples.len() as u64;
-        }
-        if !self.playback.playing && queued + (samples.len() as f32 / speed) as usize >= PREBUFFER {
-            stream.resume()?;
-            self.playback.playing = true;
-        }
+        // Apocalypse can consume up to three times the guest sample
+        // rate. Keep the extra headroom only while fast-forwarding.
+        let extra = if self.speed.boosted() { PREBUFFER } else { 0 };
+        self.audio_frames +=
+            self.playback
+                .push_audio(stream, samples, self.speed.ratio(), extra, false)?;
         Ok(())
     }
     pub fn draw_frame(&mut self, _frame: u64, dump: bool, movie: bool, started: Instant) -> bool {
