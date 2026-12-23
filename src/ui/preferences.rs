@@ -48,6 +48,11 @@ impl Ui {
         };
         let summary = if let Tab::Textures(s) = m.page {
             m.textures.summary(s)
+        } else if m.page == Tab::Mods && m.mods.changed() && !m.notice.is_empty() {
+            Some((
+                crate::i18n::MOD_NO_CHANGE.into(),
+                crate::i18n::PENDING.into(),
+            ))
         } else if m.page == Tab::Mods {
             m.mods.review()
         } else {
@@ -256,7 +261,8 @@ impl Ui {
         let contextual = m.page == Tab::Mods
             && (!m.mods.in_list()
                 || m.mods.changed()
-                || m.mods.hint(m.row) == crate::i18n::MOD_SKIPPED_LOCALE);
+                || m.mods.hint(m.row) == crate::i18n::MOD_SKIPPED_LOCALE)
+            || matches!(m.page, Tab::Textures(s) if m.textures.hint(s,m.row)==crate::i18n::MOD_EMPTY_PACK);
         if !contextual && m.pad_prompts && m.notice.is_empty() {
             // The host menu has fixed confirm/back controls even when
             // those gameplay actions have been rebound to other buttons.
@@ -355,7 +361,7 @@ impl Ui {
             crate::i18n::SAVES_MADE_WITH_MODS_MAY
         } else if m.page == Tab::Mods && m.mods.failure().is_some() && !m.mods.editable() {
             crate::i18n::FIX_THE_PROFILE_ON_DISK_AND_RESTART
-        } else if m.page == Tab::Mods && rows.len() == 1 {
+        } else if m.page == Tab::Mods && m.mods.in_list() && rows.len() == 1 && !m.mods.editable() {
             crate::i18n::LOAD_A_PROFILE_TOML_WITH
         } else if m.page == Tab::Mods {
             m.mods.hint(m.row)

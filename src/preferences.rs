@@ -442,7 +442,10 @@ impl Menu {
     }
     pub fn save_pending(&mut self) -> crate::Result<()> {
         if self.dirty && !self.isolated {
-            self.prefs.write(&self.data)?;
+            self.prefs.write(&self.data).map_err(|e| {
+                log::warn!("Settings: {e}");
+                crate::i18n::COULD_NOT_WRITE_SETTINGS
+            })?;
             self.dirty = false;
         }
         Ok(())
