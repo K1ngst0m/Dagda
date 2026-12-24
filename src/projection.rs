@@ -1104,24 +1104,8 @@ fn turn_quad(
     if !(effect || (base && addr == sheet && (paint || label || icon))) {
         return false;
     }
-    // The flare rotates about a translated origin. Apply corner scaling
-    // in screen space and map back through the full 2x2 sprite basis.
-    let [a, b, _, tx] = m[1];
-    let [c, d, _, ty] = m[0];
-    let det = a * d - b * c;
-    if det.abs() < 1e-12 {
-        return false;
-    }
     let kx = 0.76 * INTERFACE.get() * inverse.min(1.);
-    let ky = kx / inverse;
-    for v in vertices {
-        let [u, w, _, _] = v[0];
-        let dx = (a * u + b * w + tx + 1.) * (kx - 1.);
-        let dy = (c * u + d * w + ty - 1.) * (ky - 1.);
-        v[0][0] += (d * dx - b * dy) / det;
-        v[0][1] += (a * dy - c * dx) / det;
-    }
-    true
+    mido::sprites::scale_about(m, vertices, [-1., 1.], [kx, kx / inverse])
 }
 
 /// The game's orthographic top matrix is pivoted. Its second row maps

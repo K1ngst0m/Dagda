@@ -145,6 +145,10 @@ pub fn boot(
     system.memory.text_codec = active.codec.encoding();
     if !options.console {
         system.config.texture_read = Some(crate::mods::textures::preview);
+        if options.aspect != crate::projection::BASE {
+            system.gpu.sprite_transform =
+                Some((crate::projection::BASE / options.aspect, mido::sprites::fit));
+        }
         system.gpu.draw_uniforms = Some(crate::projection::mido);
         system.gpu.immediate_transform = Some((
             crate::projection::BASE / options.aspect,

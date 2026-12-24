@@ -28,11 +28,6 @@ fn spare_time(reserve: Option<Duration>) -> Duration {
     reserve.map_or(Duration::MAX, |time| time.saturating_sub(STEP * 2))
 }
 
-fn viewport((out_w, out_h): (u32, u32), aspect: f32) -> FRect {
-    let h = (out_w as f32 / aspect).min(out_h as f32);
-    let w = h * aspect;
-    FRect::new((out_w as f32 - w) / 2., (out_h as f32 - h) / 2., w, h)
-}
 fn stick(x: f32, y: f32) -> (f32, f32) {
     let len = x.hypot(y);
     if len <= 0.18 {
@@ -64,7 +59,7 @@ impl Taps {
     }
 }
 
-use mido::presenter;
+use mido::presenter::{self, viewport};
 
 /// Keep the full-window render target resident through movie playback.
 /// The F1 overlay always uses the most recently displayed picture.
@@ -1144,9 +1139,10 @@ impl Desktop {
         );
     }
     pub fn game_size(&self, aspect: f32) -> Result<(u32, u32)> {
-        let (w, h) = self.canvas.output_size()?;
-        let h = h.min((w as f32 / aspect).round() as u32).max(1);
-        Ok(((h as f32 * aspect).round() as u32, h))
+        Ok(presenter::pixel_size(viewport(
+            self.canvas.output_size()?,
+            aspect,
+        )))
     }
     pub(crate) fn target<'a, 't>(
         &'a mut self,
