@@ -33,6 +33,7 @@ const fn sheet(hash: u64, ascii: fn(u32) -> Option<u8>) -> DialogueSheet {
         hash,
         size: (256, 128),
         pitch: (17, 18),
+        speaker_line: None,
         ascii,
     }
 }
@@ -40,6 +41,19 @@ const fn sheet(hash: u64, ascii: fn(u32) -> Option<u8>) -> DialogueSheet {
 // Cell order differs from the name sheet. The last page before B..Z
 // supplies the digits and A. The rest of these pages include kana.
 pub(crate) const SHEETS: &[DialogueSheet] = &[
+    // The in-scene speaker strip uses the small 16×17 font, not the
+    // ASCII sheet that supplies missing letters to the dialogue body.
+    DialogueSheet {
+        hash: 0xA598_428C_B5C3_BBDF,
+        size: (512, 256),
+        pitch: (16, 17),
+        speaker_line: Some(175),
+        ascii: |i| match i {
+            314..=339 => Some(b'A' + (i - 314) as u8),
+            340..=365 => Some(b'a' + (i - 340) as u8),
+            _ => None,
+        },
+    },
     sheet(BODY, |i| match i {
         0..=24 => Some(b'B' + i as u8),
         25..=50 => Some(b'a' + (i - 25) as u8),
