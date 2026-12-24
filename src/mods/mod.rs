@@ -20,6 +20,7 @@ const FONTS: &[&str] = &[
 ];
 const TITLE_NAME: &str = "Dagda USA v2";
 const ARCHIVE: bool = true;
+const TRANSLATIONS: &[install::Translation] = &[];
 const EXTRA_EXTENSIONS: &[&str] = &[];
 pub type Extra = ();
 fn inspect_extra(_: &Path, _: &Path, _: fs::File, _: &dyn Fn(u8) -> bool) -> Result<Option<Extra>> {
