@@ -123,6 +123,11 @@ pub fn boot(
             system.gpu.prewarm_display_layers();
         }
         system.gpu.enable_anisotropy();
+        if options.prefs.text_locale == "en" && (managed.is_some() || active.textures.is_some()) {
+            system
+                .gpu
+                .set_dialogue_sheets(crate::mods::textures::dialogue::SHEETS);
+        }
         if let Some(entry) = managed {
             active.live_textures.mount(data, &mut system.gpu, &entry);
         } else if let Some(rules) = &active.textures {
