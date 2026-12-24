@@ -3,28 +3,60 @@
 use zakuro_gpu::pack::{Pack, Picture};
 
 const NAMES: u64 = 0x329A_B6F3_C8A0_5953;
+const PUNCTUATION: u64 = 0x199C_3A6A_BD88_63F1;
 const BODY: u64 = 0xD1C9_4625_8B1C_2E01;
 
 pub(crate) fn complete(pack: &mut Pack) {
+    pack.derive_atlas(PUNCTUATION, NAMES, (256, 128), |out, src| {
+        // The other cells are kana and full-width symbols. Keep them
+        // untouched even when an ASCII symbol looks similar.
+        for (dst, ascii) in [
+            (56, b','),
+            (57, b'.'),
+            (59, b':'),
+            (60, b';'),
+            (61, b'?'),
+            (62, b'!'),
+            (68, b'^'),
+            (83, b'/'),
+            (84, b'\\'),
+            (90, b'\''),
+            (92, b'"'),
+            (93, b'('),
+            (94, b')'),
+            (97, b'['),
+            (98, b']'),
+            (99, b'{'),
+            (100, b'}'),
+            (101, b'<'),
+            (102, b'>'),
+        ] {
+            cell(out, src, (ascii - b' ') as usize, dst);
+        }
+    });
     pack.derive_atlas(BODY, NAMES, (256, 128), |out, src| latin(out, src, true));
     pack.derive_atlas(NAMES, BODY, (256, 128), |out, src| latin(out, src, false));
 }
 
 fn latin(out: &mut [u8], src: &Picture, to_body: bool) {
-    let scale = src.width as usize / 256;
-    let stride = src.width as usize * 4;
-    let (width, height) = (17 * scale * 4, 18 * scale);
-    let start = |cell: usize| cell / 15 * height * stride + cell % 15 * width;
     // The preceding page contains A. Only B..Z and a..z are shared.
     // The name sheet starts at space and has six symbols after Z.
     for body in 0..51 {
         let name = body + if body < 25 { 34 } else { 40 };
         let (from, to) = if to_body { (name, body) } else { (body, name) };
-        for row in 0..height {
-            let a = start(from) + row * stride;
-            let b = start(to) + row * stride;
-            out[b..b + width].copy_from_slice(&src.texels[a..a + width]);
-        }
+        cell(out, src, from, to);
+    }
+}
+
+fn cell(out: &mut [u8], src: &Picture, from: usize, to: usize) {
+    let scale = src.width as usize / 256;
+    let stride = src.width as usize * 4;
+    let (width, height) = (17 * scale * 4, 18 * scale);
+    let start = |cell: usize| cell / 15 * height * stride + cell % 15 * width;
+    for row in 0..height {
+        let a = start(from) + row * stride;
+        let b = start(to) + row * stride;
+        out[b..b + width].copy_from_slice(&src.texels[a..a + width]);
     }
 }
 
@@ -48,7 +80,14 @@ fn two_font_orders_share_only_matching_letters() {
     }
     let mut back = page(254);
     latin(&mut back.texels, &out, false);
-    for (i, want) in [(33, 254), (34, 34), (59, 254), (65, 65), (90, 90), (91, 254)] {
+    for (i, want) in [
+        (33, 254),
+        (34, 34),
+        (59, 254),
+        (65, 65),
+        (90, 90),
+        (91, 254),
+    ] {
         assert_eq!(back.texels[at(i)], want);
     }
 }
