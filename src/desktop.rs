@@ -127,6 +127,9 @@ pub struct Desktop {
     overlay_aspect: f32,
     overlay_edges: bool,
     overlay_fit: crate::ui::layout::Fit,
+    pub field_camera: bool,
+    capture: mido::camera::Capture,
+    pub motion: mido::camera::Motion,
     pub field_keys: crate::map::FieldKeys,
     compact_field: bool,
     _sdl: sdl3::Sdl,
@@ -237,6 +240,9 @@ impl Desktop {
             overlay_edges: false,
             overlay_fit: Default::default(),
             field_keys: crate::map::FieldKeys::Walking,
+            field_camera: false,
+            capture: Default::default(),
+            motion: Default::default(),
             compact_field: false,
             _sdl: sdl,
         };
@@ -404,7 +410,7 @@ impl Desktop {
     fn keyboard_buttons(&self, down: impl Fn(Key) -> bool) -> Pad {
         let mut buttons = Pad::empty();
         for (i, action) in held_actions() {
-            if down(self.menu.keys[i]) {
+            if down(self.menu.keys[i]) && !(self.menu.keys[i] == Key::E && self.capture.owns_e()) {
                 buttons |= action
             }
         }
@@ -440,6 +446,9 @@ impl Desktop {
                 return true;
             }
             keyboard.is_scancode_pressed(key)
+                && !(key == Key::Tab
+                    && (keyboard.is_scancode_pressed(Key::LAlt)
+                        || keyboard.is_scancode_pressed(Key::RAlt)))
                 && (!self.naming
                     || matches!(
                         key,
@@ -462,7 +471,13 @@ impl Desktop {
             if left == (0., 0.) {
                 left = stick(axis(Axis::LeftX), -axis(Axis::LeftY))
             }
-            right = stick(axis(Axis::RightX), -axis(Axis::RightY));
+            let axes = (axis(Axis::RightX), -axis(Axis::RightY));
+            // Mido applies the radial dead zone itself during free look.
+            right = if self.field_camera && self.menu.prefs.camera.free_camera {
+                axes
+            } else {
+                stick(axes.0, axes.1)
+            };
         }
         InputState {
             buttons,
@@ -735,8 +750,28 @@ impl Desktop {
                     }
                     _ => (),
                 }
+                let interact = self.field_camera
+                    && !self.menu.open
+                    && !self.neutral
+                    && self.focus
+                    && request.is_none()
+                    && self.menu.prefs.camera.free_camera
+                    && mido::camera::Capture::default_interact(
+                        self.menu.keys[0],
+                        self.menu.keys[5],
+                    );
+                if self.capture.event(&event, interact) {
+                    continue;
+                }
                 if self.menu.open && self.menu.pad_prompts != previous_source {
                     self.menu.touch();
+                }
+                // Alt+Tab changes applications, even if both keys come
+                // through SDL before FocusLost. Tab alone still opens Camp.
+                if matches!(event,Event::KeyDown{scancode:Some(Key::Tab),keymod,..}
+                    if keymod.intersects(sdl3::keyboard::Mod::LALTMOD|sdl3::keyboard::Mod::RALTMOD))
+                {
+                    continue;
                 }
                 let toggle = matches!(
                     event,
@@ -760,6 +795,8 @@ impl Desktop {
                             | Event::MouseButtonDown { .. }
                     )
                 {
+                    self.capture
+                        .release(self.canvas.window(), &self._sdl.mouse());
                     self.stop_turning();
                     self.map_drag(false);
                     // A wheel or right-click from the same poll as pause must
@@ -834,6 +871,8 @@ impl Desktop {
                         win_event: WindowEvent::FocusLost,
                         ..
                     } => {
+                        self.capture
+                            .release(self.canvas.window(), &self._sdl.mouse());
                         self.focus = false;
                         self.speed.cancel();
                         self.taps = Taps::default();
@@ -994,6 +1033,37 @@ impl Desktop {
         if self.mouse_pulse.1 > 0 && request.is_none() {
             self.input.buttons |= self.mouse_pulse.0;
             self.mouse_pulse.1 -= 1;
+        }
+        let keys = self.events.keyboard_state();
+        let available = self.field_camera
+            && self.focus
+            && !self.neutral
+            && !self.menu.open
+            && !self.menu.replaying
+            && !self.naming
+            && request.is_none()
+            && !self.menu.pad_prompts
+            && self.input.c_stick_x.hypot(self.input.c_stick_y) <= 0.18
+            && !self.toggle_map
+            && !self.inspect_controls()
+            && !self.input.buttons.contains(Pad::Y)
+            && !keys.is_scancode_pressed(Key::F2)
+            && !keys.is_scancode_pressed(Key::LAlt)
+            && !keys.is_scancode_pressed(Key::RAlt);
+        let (motion, pressed) = self.capture.finish(
+            self.canvas.window(),
+            &self._sdl.mouse(),
+            self.menu.prefs.camera,
+            available,
+            self.field_keys == crate::map::FieldKeys::Walking,
+        );
+        self.motion = motion;
+        self.input.buttons |= pressed;
+        if motion.captured {
+            self.pointer = None;
+            self.clicked = false;
+            self.stop_turning();
+            self.map_drag(false);
         }
         if self.neutral {
             self.neutral = self.menu.open || !self.input.buttons.is_empty();

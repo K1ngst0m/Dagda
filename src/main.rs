@@ -1,6 +1,7 @@
 mod achievements;
 mod actions;
 mod battle;
+mod camera;
 mod camp;
 mod controls;
 mod data;
@@ -598,6 +599,7 @@ fn play_session(
         .then(|| fs::File::create(options.data.join("state.jsonl")).map(std::io::BufWriter::new))
         .transpose()?;
     let mut look = look::Look::default();
+    let mut camera = mido::camera::Camera::new();
     let mut map_actions = mapper::Actions::default();
     #[cfg(debug_assertions)]
     let scenes = scene::Scene::begin(
@@ -636,6 +638,11 @@ fn play_session(
                     .map
                     .as_ref()
                     .map_or(map::FieldKeys::Off, |m| m.keys);
+                host.field_camera = !options.console
+                    && replay.is_none()
+                    && observer.view.page == game::Page::Field
+                    && observer.view.choice.is_none()
+                    && observer.map.as_ref().is_some_and(map::Map::free_look);
                 if !host.poll(system.keyboard_request())? {
                     if let Some(restart) = host.menu.restart.take() {
                         if replay.is_none() {
@@ -773,12 +780,25 @@ fn play_session(
                 }
             }
             let field = observer.view.page == game::Page::Field && observer.view.choice.is_none();
-            look.update(
-                observer.map.as_ref().filter(|_| field),
-                &mut input,
-                turn,
-                toggle,
-            );
+            let free = desktop
+                .as_ref()
+                .map_or(options.prefs.camera.free_camera, |h| {
+                    h.menu.prefs.camera.free_camera
+                });
+            let motion = desktop.as_ref().map_or(Default::default(), |h| h.motion);
+            let walking =
+                field && !toggle && observer.map.as_ref().is_some_and(map::Map::free_look);
+            camera.update(free, walking, &input, motion);
+            if free {
+                look = Default::default();
+            } else {
+                look.update(
+                    observer.map.as_ref().filter(|_| field),
+                    &mut input,
+                    turn,
+                    toggle,
+                );
+            }
             map_actions.update(field, toggle, &mut input.buttons);
         }
         let confirm = input

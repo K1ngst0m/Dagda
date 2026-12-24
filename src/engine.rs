@@ -167,6 +167,7 @@ pub fn boot(
     .to_vec();
     if !options.console {
         hooks.push((crate::mapper::PC, crate::mapper::hook));
+        hooks.extend_from_slice(crate::camera::HOOKS);
     }
     crate::mods::logic::install(std::mem::take(&mut active.logic), &mut hooks);
     let hook_pcs = hooks.iter().map(|h| h.0).collect::<Vec<_>>();

@@ -35,6 +35,8 @@ pub struct Preferences {
     pub fullscreen: bool,
     pub follow_launcher: bool,
     pub interpolation: bool,
+    #[serde(flatten)]
+    pub camera: mido::camera::Settings,
     pub speed_tenths: u8,
     pub speed_toggle: bool,
     pub speed_trigger: bool,
@@ -65,6 +67,7 @@ impl Default for Preferences {
             fullscreen: false,
             follow_launcher: true,
             interpolation: true,
+            camera: Default::default(),
             speed_tenths: 20,
             speed_toggle: false,
             speed_trigger: false,
@@ -180,6 +183,7 @@ impl Preferences {
         v.sharpness = v.sharpness.min(100);
         v.ui_scale = v.ui_scale.clamp(70, 100);
         v.volume = v.volume.min(100);
+        v.camera.mouse_sensitivity = v.camera.mouse_sensitivity.clamp(10, 300);
         if !SPEEDS.contains(&v.speed_tenths) {
             v.speed_tenths = Self::default().speed_tenths;
         }
@@ -304,6 +308,7 @@ impl Rows {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Page {
     Main,
+    Camera,
     Speed,
     Custom,
     Style,
@@ -580,10 +585,22 @@ impl Menu {
                     crate::i18n::LANGUAGES.into(),
                     crate::i18n::language(&p.ui_locale),
                 ),
+                (crate::i18n::CAMERA.into(), p.camera.mode().into()),
                 (crate::i18n::UI_SCALE.into(), format!("{}%", p.ui_scale)),
                 (crate::i18n::DISPLAY_PRESET.into(), p.preset_label().into()),
                 (crate::i18n::CUSTOM_FILTER.into(), ">".into()),
                 (crate::i18n::GAME_SPEED.into(), speed()),
+            ],
+            Page::Camera => vec![
+                (crate::i18n::CAMERA.into(), p.camera.mode().into()),
+                (
+                    crate::i18n::CAMERA_SENSITIVITY.into(),
+                    format!("{}%", p.camera.mouse_sensitivity),
+                ),
+                (
+                    crate::i18n::CAMERA_INVERT.into(),
+                    on(p.camera.invert_mouse_y),
+                ),
             ],
             Page::Speed => vec![
                 (crate::i18n::MULTIPLIER.into(), speed()),
@@ -911,8 +928,9 @@ impl Menu {
                     self.row = self.selected - self.offset + 1;
                 } else {
                     self.row = match self.page {
-                        Page::Speed => 16,
-                        Page::Custom => 15,
+                        Page::Camera => 13,
+                        Page::Speed => 17,
+                        Page::Custom => 16,
                         Page::Languages => 12,
                         Page::Keys => 6,
                         Page::Buttons => 7,
@@ -950,11 +968,11 @@ impl Menu {
                                 .into();
                         }
                         5 => p.interpolation = !p.interpolation,
-                        14 => {
+                        15 => {
                             p.preset(Filter::ALL[(p.filter as i32 + delta).rem_euclid(3) as usize]);
                             self.dirty = true;
                         }
-                        13 => {
+                        14 => {
                             p.ui_scale = if d == Accept && p.ui_scale == 100 {
                                 70
                             } else {
@@ -962,11 +980,15 @@ impl Menu {
                             };
                             self.dirty = true;
                         }
-                        16 if d == Accept => {
+                        13 if d == Accept => {
+                            self.page = Page::Camera;
+                            self.row = 0;
+                        }
+                        17 if d == Accept => {
                             self.page = Page::Speed;
                             self.row = 0;
                         }
-                        15 if d == Accept => {
+                        16 if d == Accept => {
                             self.page = Page::Custom;
                             self.row = 0;
                         }
@@ -1007,6 +1029,15 @@ impl Menu {
                     }
                     if (1..=5).contains(&self.row) {
                         self.dirty = true;
+                    }
+                }
+                Page::Camera => {
+                    self.dirty = true;
+                    match self.row {
+                        0 => self.prefs.camera.free_camera = !self.prefs.camera.free_camera,
+                        1 => self.prefs.camera.adjust(delta),
+                        2 => self.prefs.camera.invert_mouse_y = !self.prefs.camera.invert_mouse_y,
+                        _ => {}
                     }
                 }
                 Page::Speed => {
@@ -1555,7 +1586,7 @@ fn independent_display_layers_and_legacy_settings() -> Result<()> {
     fs::write(dir.path().join("settings.toml"), "filter='crt'")?;
     assert_eq!(Preferences::load(dir.path())?.filter_gain, 11);
     let mut m = Menu::new(old, dir.path().to_owned());
-    assert_eq!(m.rows().len(), 17);
+    assert_eq!(m.rows().len(), 18);
     for style in Filter::ALL {
         m.prefs.preset(style);
         assert_eq!(m.prefs.layers(), 3);
@@ -1690,5 +1721,33 @@ fn launcher_keys_round_trip_through_the_pc_menu() -> Result<()> {
             }
         }
     }
+    Ok(())
+}
+
+#[test]
+fn camera_defaults_and_profile_round_trip() -> Result<()> {
+    use Direction::*;
+    let dir = tempfile::tempdir()?;
+    fs::write(dir.path().join("settings.toml"), "custom='keep'\n")?;
+    let mut m = Menu::new(Preferences::load(dir.path())?, dir.path().to_owned());
+    assert!(m.prefs.camera.free_camera);
+    m.toggle();
+    for _ in 0..5 {
+        m.action(Up);
+    }
+    m.action(Accept);
+    assert_eq!(m.page, Page::Camera);
+    m.action(Accept);
+    m.action(Down);
+    m.action(Left);
+    m.action(Down);
+    m.action(Right);
+    m.action(Back);
+    assert_eq!(m.rows()[m.row].1, crate::i18n::CAMERA_CLASSIC);
+    m.flush();
+    let p = Preferences::load(dir.path())?;
+    assert_eq!(p.extra["custom"].as_str(), Some("keep"));
+    assert!(!p.camera.free_camera && p.camera.invert_mouse_y);
+    assert_eq!(p.camera.mouse_sensitivity, 90);
     Ok(())
 }

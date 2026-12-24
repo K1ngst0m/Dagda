@@ -60,6 +60,12 @@ Use one decrypted USA DLC `.cia` (Title ID `0004008C0019A200`) with the USA v2 g
 
 Check the detected count under **Add-On Content**, then load your existing save. As the story progresses, check **Quests → Challenge quests** and your inbox. The count includes bonuses and difficulty options. One add-on can provide several quests.
 
+### Exploring in 3D
+
+Move with **WASD** and look around with the mouse or right stick. Left-click to attack, right-click to center and press **E** or Enter to interact. Remapping Confirm or R disables the extra E shortcut. Hold **Alt** for the cursor or press **M** for Mapper. Menus, dialogue and battles release the cursor automatically.
+
+Open **F1 or L3 → Camera** to adjust mouse sensitivity, invert Y or restore horizontal stick turning and left-button dragging with **Classic**.
+
 ### Fast-forward
 
 Hold **Left Shift** for 2× speed. Open **F1 or L3 → Fast-forward** to choose 1.5×, 2× or 3×, switch between Hold and Toggle, or assign RT/R2 to fast-forward in place of ZR. Opening settings returns to normal speed.

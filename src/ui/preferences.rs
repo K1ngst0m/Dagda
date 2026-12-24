@@ -32,6 +32,7 @@ impl Ui {
             Tab::Languages => crate::i18n::LANGUAGES,
             Tab::Main => crate::i18n::PC_SETTINGS,
             Tab::Speed => crate::i18n::GAME_SPEED,
+            Tab::Camera => crate::i18n::CAMERA,
             Tab::Keys => crate::i18n::KEYBOARD,
             Tab::Buttons => crate::i18n::CONTROLLER,
             Tab::ModFailure => crate::i18n::COULD_NOT_LOAD_MODS,
@@ -354,7 +355,7 @@ impl Ui {
             crate::i18n::PRESS_A_KEY_OR_BUTTON_ESC_CANCELS
         } else if m.page == Tab::Main && (3..=5).contains(&m.row) {
             crate::i18n::RESTART_GAME_TO_APPLY
-        } else if m.page == Tab::Main && m.row == 13 {
+        } else if m.page == Tab::Main && m.row == 14 {
             crate::i18n::UI_SCALE_HINT
         } else if m.page == Tab::Main && m.row == 2 {
             crate::i18n::LEFT_RIGHT_ADJUST_ENTER_MUTE
@@ -368,6 +369,14 @@ impl Ui {
             m.mods.hint(m.row)
         } else if m.page == Tab::ApplyMods {
             crate::i18n::RESTARTING_DISCARDS_UNSAVED_PROGRESS
+        } else if m.page == Tab::Camera {
+            match m.row {
+                1 => crate::i18n::CAMERA_SPEED_HELP,
+                2 => crate::i18n::CAMERA_INVERT_HELP,
+                _ if !m.prefs.camera.free_camera => crate::i18n::CAMERA_IVA_DRAG,
+                _ if m.pad_prompts => crate::i18n::CAMERA_PAD,
+                _ => crate::i18n::CAMERA_HELP,
+            }
         } else if m.page == Tab::Speed {
             m.speed_hint()
         } else if m.page == Tab::Sources {
