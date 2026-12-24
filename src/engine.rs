@@ -128,6 +128,9 @@ pub fn boot(
         } else if let Some(rules) = &active.textures {
             let dir = mods::textures(data, TITLE);
             let mut pack = zakuro_gpu::pack::Pack::open_with(&dir, rules);
+            if let Some(pack) = pack.as_mut() {
+                crate::mods::textures::dialogue::complete(pack);
+            }
             if let Some(pack) = pack.as_mut().filter(|_| rules.prewarm) {
                 crate::mods::textures::anticipate(data, pack, system.gpu.scale());
             }

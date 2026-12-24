@@ -4,6 +4,7 @@
 use crate::engine::TITLE;
 const PREWARM_BY_DEFAULT: bool = false;
 mod preview;
+pub(crate) mod dialogue;
 use crate::{i18n as text, Result};
 pub(crate) use preview::preview;
 include!("../../engine/adapters/textures/library.rs");
@@ -366,6 +367,9 @@ impl Live {
     pub fn mount(&mut self, data: &Path, gpu: &mut zakuro_gpu::Gpu, entry: &Entry) {
         self.directory = Some(entry.directory.clone());
         let mut pack = entry.open_with(data, None);
+        if let Some(pack) = pack.as_mut() {
+            dialogue::complete(pack);
+        }
         if let Some(pack) = pack.as_mut().filter(|_| entry.prewarm) {
             anticipate(data, pack, gpu.scale());
         }
