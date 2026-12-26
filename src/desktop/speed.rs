@@ -15,6 +15,7 @@ pub(super) struct Speed {
     blocked: bool,
     active: bool,
     phase: u8,
+    owed: bool,
     last_picture: Option<Instant>,
     tenths: u8,
 }
@@ -82,6 +83,7 @@ impl Speed {
         }
         self.tenths = next;
         self.phase = 0;
+        self.owed = false;
         self.last_picture = None;
         true
     }
@@ -103,7 +105,9 @@ impl Speed {
     // alternates one and two ticks per picture without rounding the rate.
     pub fn draw(&mut self, deadline: Instant, required: bool) -> bool {
         let now = Instant::now();
-        let due = self.advance();
+        // A 30 Hz scene alternates heavy and light ticks. Carry a late picture
+        // to the next tick, or 2x can stay locked to the heavy one.
+        let due = self.advance() | self.owed;
         // When GPU work falls behind, prefer fresh input and audio over
         // already late pictures. Always request a picture after 50 ms.
         if !required
@@ -112,8 +116,10 @@ impl Speed {
                 .is_some_and(|last| now.duration_since(last) < STEP * 3)
             && (!due || now.saturating_duration_since(deadline) > self.step())
         {
+            self.owed = due;
             return false;
         }
+        self.owed = false;
         self.last_picture = Some(now);
         true
     }
@@ -197,6 +203,29 @@ mod tests {
         menu.action(Accept);
         assert_eq!(menu.speed_hint(), crate::i18n::TRIGGER_TOGGLE);
         Ok(())
+    }
+
+    #[test]
+    fn late_heavy_ticks_hand_their_picture_to_the_light_ones() {
+        for heavy in [0, 1] {
+            let mut speed = Speed {
+                tenths: 20,
+                ..Speed::default()
+            };
+            let start = Instant::now();
+            speed.draw(start + STEP, false);
+            let shown = (1..=21)
+                .filter(|tick| {
+                    let now = Instant::now();
+                    let late = tick % 2 == heavy;
+                    let deadline = if late { now - STEP } else { now + STEP };
+                    speed.draw(deadline, false)
+                })
+                .count();
+            // The 50 ms fallback must not be what produced the pictures.
+            assert!(start.elapsed() < STEP * 3);
+            assert_eq!(shown, 10);
+        }
     }
 
     #[test]
