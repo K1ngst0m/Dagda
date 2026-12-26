@@ -117,6 +117,7 @@ def package():
     p.add_argument("--moltenvk", type=Path, help="Apple Silicon libMoltenVK.dylib")
     p.add_argument("--moltenvk-license", type=Path)
     p.add_argument("--appimage", action="store_true")
+    p.add_argument("--arm64", action="store_true", help="Package an ARM64 Linux binary")
     p.add_argument("--mod-guide", type=Path, help="Include the mod author guide in the archive")
     args = p.parse_args()
     win = args.platform == "windows"
@@ -125,6 +126,8 @@ def package():
         p.error("Provide MoltenVK and its license together for macOS")
     if args.appimage and (win or mac):
         p.error("AppImage is a Linux distribution format")
+    if args.arm64 and (args.platform != "linux" or args.appimage):
+        p.error("--arm64 packages a Linux tar.gz")
     if bool(args.fonts) != bool(args.font_license):
         p.error("Provide the font directory and its license together")
     with args.binary.open("rb") as stream:
@@ -135,6 +138,8 @@ def package():
         "linux": ("x86_64-unknown-linux-gnu", "Linux-x64"),
         "windows": ("x86_64-pc-windows-gnu", "Windows-x64"),
     }[args.platform]
+    if args.arm64:
+        target, suffix = "aarch64-unknown-linux-gnu", "Linux-arm64"
     stem = f"Dagda-{VERSION}-{suffix}"
     DIST.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=DIST) as tmp:
@@ -145,7 +150,8 @@ def package():
         else:
             exe = tree / ("dagda.exe" if win else "dagda")
             shutil.copy2(args.binary, exe)
-            strip = shutil.which("x86_64-w64-mingw32-strip" if win else "strip")
+            strip = shutil.which("x86_64-w64-mingw32-strip" if win else
+                                 "aarch64-linux-gnu-strip" if args.arm64 else "strip")
             if strip:
                 subprocess.run([strip, "--strip-debug", exe], check=True)
         for doc in ("LICENSE","README.md","engine/vendor/LICENSE-zakuro","engine/vendor/LICENSE-uprising"):
