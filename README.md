@@ -37,6 +37,8 @@ Run `dagda` (`dagda.exe` on Windows) and pick your decrypted game file, or pass 
 dagda --game /path/to/smt4a-usa-v2.3ds
 ```
 
+On **Steam Deck**, extract the Linux x64 archive in Desktop Mode, run `dagda` once to select your game, then add it to Steam as a non-Steam game. Leave Proton disabled. If the AppImage exits on launch in Steam Game Mode, open **Properties → Launch Options** for the shortcut and enter `APPIMAGE_EXTRACT_AND_RUN=1 %command%`. This runs the AppImage without a FUSE mount.
+
 To enable Japanese voices or text (also configurable in-game via `F1`):
 
 ```bash
