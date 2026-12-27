@@ -205,7 +205,10 @@ impl Desktop {
             sound,
             playback,
             unpaced: false,
-            deck_play: share && !bounded && mido::pacing::steam_deck(),
+            deck_play: share
+                && !bounded
+                && (mido::pacing::steam_deck()
+                    || cfg!(all(target_os = "linux", target_arch = "aarch64"))),
             fifo: false,
             cadence: Cadence::default(),
             deadline: Instant::now(),
