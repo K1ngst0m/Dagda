@@ -4,7 +4,6 @@ use crate::{
     Result,
 };
 use sdl3::{
-    audio::AudioStreamOwner,
     event::{Event, WindowEvent},
     gamepad::{Axis, Button, Gamepad},
     keyboard::{Keycode, Scancode as Key},
@@ -89,7 +88,7 @@ pub struct Desktop {
     video: VideoSubsystem,
     controllers: Option<GamepadSubsystem>,
     pad: Option<Gamepad>,
-    sound: Option<AudioStreamOwner>,
+    sound: Option<::mido::pacing::Output>,
     pub(crate) playback: Playback,
     unpaced: bool,
     ramp_play: bool,

@@ -96,8 +96,6 @@ When RecompLauncher provides an achievement list, Dagda reports new milestones a
 
 ### Display and texture packs
 
-If Vulkan loses the device during startup, Dagda can retry once with slower 1× software rendering. Your display settings stay intact for the next launch.
-
 The PC interface renders at the window’s pixel density. Eligible 3D materials use up to 16× anisotropic filtering. In **F1 → Display preset**, Native HD skips post-processing. Handheld LCD and Retro CRT use 1.1× brightness compensation and leave UI and text sharp. Open **Custom** to set the filter, brightness, sharpness and three independent layers. UI and text includes both game HUD and PC controls.
 
 Drop a Citra or Azahar texture ZIP or folder onto the game window, or select it in RecompLauncher’s **Easy Setup → HD Texture Pack**. Keep all numbered Google Drive ZIPs in one folder and select any part. If you extracted the parts separately, keep their numbered folders together.
@@ -109,6 +107,12 @@ One installed pack can be active at a time. When all are off, Dagda uses the exi
 The game caches decoded UI sheets and generated language fonts under `cache/` in your data directory. You can remove this directory with the game closed. The next launch rebuilds it from your game and enabled mods.
 
 To record a session, use `--data DIR --record NEW_FILE` with a separate copy of your saves. Play back from the same starting saves with `--raw-replay NEW_FILE`. Recording includes the game clock and button inputs, including name entry. Existing files are never overwritten.
+
+### Recovering from a graphics crash
+
+If the game closes unexpectedly during startup, launch it again. After an interrupted start with shared Vulkan, the next interactive launch tries a separate Vulkan device. If that start also fails, the game can try software rendering. Your saved graphics settings stay unchanged.
+
+To request the separate device directly, set the environment variable `MIDO_RENDERER=upload`. In Steam on Linux, enter `MIDO_RENDERER=upload %command%` in Launch Options. Remove the override to restore automatic selection. As a last resort, `MIDO_RENDERER=software` runs at 1×. Slow systems may skip pictures and stretch or briefly repeat audio while rendering catches up.
 
 ### Reporting a startup problem
 

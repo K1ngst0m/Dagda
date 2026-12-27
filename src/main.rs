@@ -494,6 +494,9 @@ fn play_session(
     let clock = hid::clock(replay.as_ref(), options.clock, options.record.is_some());
     let shared = desktop.as_ref().and_then(|d| d.shared.clone());
     let mut system = engine::boot(options, clock, &mut active, shared, renderer)?;
+    if let Some(d) = desktop.as_mut() {
+        d.playback.renderer(system.gpu.draws_on_gpu());
+    }
     if desktop.is_some() && !options.console {
         system.gpu.compose_transfers();
         let profile = include_str!("../profiles/usa.fragments");
