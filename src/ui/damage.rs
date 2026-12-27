@@ -146,8 +146,6 @@ fn painted_bands_cover_ink_rotation_and_clipped_rectangles() {
     assert_eq!(rows[2], [90, 64, 110, 96]);
     assert!(rows[3][0] >= rows[3][2]);
     assert_eq!(rows.last().unwrap()[2..], [1920, 1080]);
-    damage.bitmap_text();
-    assert!(damage.bounds.is_none());
 }
 
 #[test]
@@ -389,12 +387,6 @@ impl Damage {
         if let Some(bands) = &mut self.bounds {
             bands.include(bounds);
         }
-    }
-
-    pub fn bitmap_text(&mut self) {
-        // The original bitmap font applies its own transform and shadow.
-        // Use the full coverage scan when a string falls back to that font.
-        self.bounds = None;
     }
 
     pub fn rotated(&mut self, [x, y, w, h]: [i32; 4], cx: i32, cy: i32) {

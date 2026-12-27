@@ -1,0 +1,43 @@
+# Vulkan warm-up for CPU-placed geometry. See engine/FEATURES.md.
+# Depth attachment, six sources, six operands, six combiners, six scales, update, texture, lighting, alpha and depth mode. Hex.
+# + also used with the field mesh program from the local cartridge.
++1 eee0eee fff0fff fff0fff fff0fff fff0fff fff0fff 4 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 2000 0 10 5
++1 e400e40 e1f0e5f eef0eef eef0eef eef0ee3 e3f0fde 0 0 0 0 21 0 10001 1 0 0 1 4 0 1 0 0 0 0 800 7 0 10 0
+1 e300e30 e1f0e4f 33f031f e1f0e1f e1f0e1f e1f0e1f 0 0 0 0 0 0 10001 1 3 0 0 0 0 0 0 0 0 0 0 3 1 10 0
+0 e030e03 fff0fff fff0fff fff0fff fff0fff fff0fff 0 0 0 0 0 0 80008 0 0 0 0 0 0 0 0 0 0 0 0 2001 0 10 0
++1 e300e31 e1f0f42 e1f0e1f e1f0e1f e1f0e1f e1f0e1f 0 0 0 0 0 0 10001 8 0 0 0 0 0 0 0 0 0 0 0 3 1 10 0
+0 e030e00 fff0fff fff0fff fff0fff fff0fff fff0fff 0 0 0 0 0 0 10000 0 0 0 0 0 0 0 0 0 0 0 0 2001 0 10 0
++1 e300e30 e1f0e1f e1f0e3f e1f0eef e1f0e1f e1f0e1f 0 0 0 0 0 0 10001 3 1 1 0 0 0 0 0 1 0 0 0 1 1 10 0
+1 e300e30 e1f0e4f 33f031f e1f0e1f e1f0e1f e1f0e1f 0 0 0 0 0 0 10001 1 3 0 0 0 0 1 0 0 0 0 0 3 1 10 0
+0 ee00ee0 fff0fff fff0fff fff0fff fff0fff fff0fff 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 2000 0 10 0
+1 e300e30 e1f0e0f e1f0eef e1f0eef e1f0e1f e1f0e1f 0 0 0 0 0 0 10001 1 1 2 3 0 0 0 0 0 2 0 0 1 1 10 0
++1 e300e31 e1f0e1f e1f0e1f e1f0e1f e1f0e1f e1f0e1f 0 0 0 0 0 0 10001 0 0 0 0 0 0 0 0 0 0 0 0 1 1 10 0
+1 e300e30 e1f0e1f e1f0e4f e1f0eef e1f0e1f e1f0e1f 0 0 0 0 0 0 10001 3 1 1 0 0 0 0 0 2 0 0 0 3 1 10 0
+1 e300e30 34f00ff e1f0eff e1f0e1f e1f0e1f e1f0e1f 1 20000 0 0 0 0 10008 10001 1 0 0 0 1 10000 0 0 0 0 0 3 0 10 0
+1 e300e30 e1f0e0f e1f0eef e1f0e1f e1f0e1f e1f0e1f 0 0 0 0 0 0 10001 1 1 0 0 0 0 2 2 0 0 0 0 3 0 10 0
+1 e400e40 e1f0e5f eef0eef eef0eef eef0ee3 e3f0fde 0 0 0 0 21 0 10001 1 0 0 1 4 0 1 0 0 0 0 800 7 0 61 0
+1 e300e30 e1f0e4f e1f0e4f 33f031f e1f0e1f e1f0e1f 0 0 0 0 0 0 10001 1 1 3 0 0 0 1 0 0 0 0 0 3 1 10 0
+1 e030e00 fff0fff fff0fff fff0fff fff0fff fff0fff 0 0 0 0 0 0 10000 0 0 0 0 0 0 0 0 0 0 0 0 2001 0 10 0
+1 e300e30 e1f0eef 33f031f e1f0e1f e1f0e1f e1f0e1f 0 0 0 0 0 0 10002 1 3 0 0 0 0 0 0 0 0 0 0 1 1 10 0
+1 ee00ee0 fff0fff fff0fff fff0fff fff0fff fff0fff 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 2000 0 10 0
+1 e400e40 e1f0e5f e1f0e5f eef0eef eef0ee3 e3f0fde 0 0 0 0 21 0 10001 1 1 0 1 4 0 1 0 0 0 0 800 7 0 10 0
++1 e300e30 e1f0eef e1f0e1f e1f0e1f e1f0e1f e1f0e1f 0 0 0 0 0 0 10002 1 0 0 0 0 0 0 0 0 0 0 0 1 0 10 0
+1 e300e30 e1f0e4f 33f031f e1f0e1f e1f0e1f e1f0e1f 0 0 0 0 0 0 10001 1 3 0 0 0 0 0 0 0 0 0 0 3 1 61 0
+1 e300e30 e1f0e3f e1f0e0f e1f0eef e1f0e1f e1f0e1f 0 0 0 0 0 0 10001 1 1 1 0 0 2 0 2 2 0 0 0 1 0 10 0
+1 e030e03 fff0fff fff0fff fff0fff fff0fff fff0fff 0 0 0 0 0 0 80008 0 0 0 0 0 0 0 0 0 0 0 0 2001 0 10 0
+1 e300e30 e1f0e4f 33f031f e1f0e1f e1f0e1f e1f0e1f 0 0 0 0 0 0 10001 1 3 0 0 0 0 1 0 0 0 0 0 3 1 61 0
+1 f300f30 fff0fef fff0fff fff0fff fff0fff fff0fff 0 0 0 0 0 0 10001 2 0 0 0 0 0 0 0 0 0 0 0 1 0 61 0
+1 e300e30 e1f0e1f e1f0e1f e1f0e1f e1f0e1f e1f0e1f 0 0 0 0 0 0 10001 0 0 0 0 0 0 0 0 0 0 0 0 1 0 10 0
+1 e300e30 e1f0e4f e1f0e0f e1f0eef e1f0e1f e1f0e1f 0 0 0 0 0 0 10001 1 1 1 0 0 0 1 1 2 0 0 0 3 0 10 0
+1 e300e30 33f031f e1f0e1f e1f0e1f e1f0e1f e1f0e1f 0 0 0 0 0 0 10001 3 0 0 0 0 0 0 0 0 0 0 0 1 1 60 0
+1 e300e30 e1f0e0f e1f0eef e1f0e1f e1f0e1f e1f0e1f 0 0 0 0 0 0 10001 1 1 0 0 0 0 0 2 0 0 0 0 1 0 10 0
+1 e300e31 e1f0e1f e1f0e1f e1f0e1f e1f0e1f e1f0e1f 0 0 0 0 0 0 10001 0 0 0 0 0 0 0 0 0 0 0 0 1 1 61 0
+1 e300e43 e1f0ef0 e1f0eef e1f0eef e1f0e1f e1f0e1f 0 0 0 0 0 0 10002 1 1 1 0 0 0 1 0 2 0 0 0 3 0 10 0
+1 e300e30 e1f0e1f e1f0e1f e1f0e1f e1f0e1f e1f0e1f 0 0 0 0 0 0 10001 0 0 0 0 0 1 0 0 0 0 0 0 1 0 60 0
+1 e300e30 e1f0eef e1f0eef e1f0e3f e1f0e1f e1f0e1f 0 0 0 0 0 0 10001 2 1 1 0 0 0 0 0 2 0 0 0 1 0 10 0
+1 e400e40 eef0eef eef0eef eef0eef eef0ee3 e3f0fde 0 0 0 0 21 0 10001 0 0 0 1 4 0 0 0 0 0 0 800 3 0 60 0
+1 ee00e00 e1f0e1f e1f0e1f e1f0e1f e1f0e1f e1f0e1f 0 0 0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 0 1 0 11 0
+0 e030e03 fff0fff fff0fff fff0fff fff0fff fff0fff 0 0 0 0 0 0 80008 0 0 0 0 0 0 0 0 0 0 0 0 2001 0 61 0
+1 e300e3e e1f0e1f e1f0e1f e1f0e1f e1f0e1f e1f0e1f 0 0 0 0 0 0 10001 0 0 0 0 0 0 0 0 0 0 0 0 1 0 60 0
+1 e030e03 fff0fff fff0fff fff0fff fff0fff fff0fff 0 0 0 0 0 0 80008 0 0 0 0 0 0 0 0 0 0 0 0 2001 0 61 0
+1 ee00ee0 fff0fff fff0fff fff0fff fff0fff fff0fff 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 2000 0 61 0

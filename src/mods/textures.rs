@@ -3,8 +3,8 @@
 
 use crate::engine::TITLE;
 const PREWARM_BY_DEFAULT: bool = false;
-mod preview;
 pub(crate) mod dialogue;
+mod preview;
 use crate::{i18n as text, Result};
 pub(crate) use preview::preview;
 include!("../../engine/adapters/textures/library.rs");

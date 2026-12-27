@@ -492,6 +492,12 @@ fn play_session(
     let mut system = engine::boot(options, clock, &mut active, shared, renderer)?;
     if desktop.is_some() && !options.console {
         system.gpu.compose_transfers();
+        let profile = include_str!("../profiles/usa.fragments");
+        let layered = options.prefs.filtered();
+        system.gpu.prewarm_fragments(profile, layered);
+        system
+            .gpu
+            .prewarm_mesh(profile, layered, || display::mesh(system.title.as_ref()?));
     }
     if let Some(session) = achievements {
         session.boot(active.modified);

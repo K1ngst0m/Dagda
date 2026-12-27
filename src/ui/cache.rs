@@ -38,6 +38,7 @@ pub(super) struct Cache {
     rows: Option<Pixmap>,
     staging: Option<(Pixmap, Vec<Option<crate::battle::Unit>>)>,
     pub(super) glyphs: Glyphs,
+    pub(super) lines: Lines,
     pub(super) scaled: super::scaled::Scaled,
 }
 
@@ -216,23 +217,8 @@ impl Ui {
         if let Some(tile) = self.cache.tiles.get_mut(&key) {
             // Protect speculative work from eviction only until first use.
             tile.prefetched = false;
-            let pixels = &mut self.canvas.data_mut()[first..];
-            if tile.before.as_ref().is_none_or(|image| {
-                image
-                    .data()
-                    .chunks_exact(pitch)
-                    .zip(pixels.chunks(stride))
-                    .all(|(a, b)| a == &b[..pitch])
-            }) {
+            if tile.restore(&mut self.canvas, first, stride, pitch) {
                 tile.used = self.generation;
-                for (src, dst) in tile
-                    .after
-                    .data()
-                    .chunks_exact(pitch)
-                    .zip(pixels.chunks_mut(stride))
-                {
-                    dst[..pitch].copy_from_slice(src);
-                }
                 return;
             }
             // A changing background (e.g. an animated selection) is cheaper
@@ -291,6 +277,86 @@ impl Ui {
             },
         );
         self.cache.bytes += bytes;
+    }
+}
+
+impl Tile {
+    fn restore(&self, canvas: &mut Pixmap, first: usize, stride: usize, pitch: usize) -> bool {
+        let pixels = &mut canvas.data_mut()[first..];
+        if self.before.as_ref().is_some_and(|image| {
+            image
+                .data()
+                .chunks_exact(pitch)
+                .zip(pixels.chunks(stride))
+                .any(|(a, b)| a != &b[..pitch])
+        }) {
+            return false;
+        }
+        for (src, dst) in self
+            .after
+            .data()
+            .chunks_exact(pitch)
+            .zip(pixels.chunks_mut(stride))
+        {
+            dst[..pitch].copy_from_slice(src);
+        }
+        true
+    }
+}
+
+// Only replay a caption against exactly the backdrop that received the
+// shadow and ink. A brightening command or a moving portrait must repaint.
+#[derive(Default)]
+pub(super) struct Lines {
+    tiles: HashMap<([u32; 4], u32, bool), (String, Tile)>,
+    bytes: usize,
+}
+impl Lines {
+    pub(super) fn paint(
+        &mut self,
+        canvas: &mut Pixmap,
+        rect: IntRect,
+        tf: Transform,
+        text: &str,
+        color: u32,
+        bold: bool,
+        paint: impl FnOnce(&mut Pixmap),
+    ) {
+        let key = ([tf.tx, tf.ty, tf.sx, tf.sy].map(f32::to_bits), color, bold);
+        let stride = canvas.width() as usize * 4;
+        let first = rect.top() as usize * stride + rect.left() as usize * 4;
+        let pitch = rect.width() as usize * 4;
+        if let Some((caption, tile)) = self.tiles.get(&key) {
+            if caption == text && tile.restore(canvas, first, stride, pitch) {
+                return;
+            }
+            return paint(canvas);
+        }
+        let bytes = 2 * pitch * rect.height() as usize + text.len();
+        if bytes > 1 << 20 {
+            return paint(canvas);
+        }
+        if self.bytes + bytes > 8 << 20 || self.tiles.len() >= 512 {
+            self.tiles.clear();
+            self.bytes = 0;
+        }
+        let before = canvas.clone_rect(rect);
+        paint(canvas);
+        if let (Some(before), Some(after)) = (before, canvas.clone_rect(rect)) {
+            self.tiles.insert(
+                key,
+                (
+                    text.to_owned(),
+                    Tile {
+                        used: 0,
+                        prefetched: false,
+                        before: Some(before),
+                        after,
+                    },
+                ),
+            );
+            self.bytes += bytes;
+        }
     }
 }
 

@@ -617,8 +617,6 @@ pub(super) fn shade_grid(canvas: &mut Pixmap, [x, y, w, h]: [i32; 4], rgb: u32, 
     if fractional
         && !(w > 0
             && h > 0
-            && sx >= 1.
-            && sy >= 1.
             && x >= 0
             && y >= 0
             && x + w <= W as i32
@@ -631,7 +629,7 @@ pub(super) fn shade_grid(canvas: &mut Pixmap, [x, y, w, h]: [i32; 4], rgb: u32, 
     let [l, t, r, b] = edges.map(|n| n as usize);
     let end_x = r.min(stride);
     let end_y = b.min(canvas.height() as usize);
-    if l >= end_x || t >= end_y {
+    if !fractional && (l >= end_x || t >= end_y) {
         return true;
     }
     let [_, red, green, blue] = rgb.to_be_bytes();
@@ -640,8 +638,7 @@ pub(super) fn shade_grid(canvas: &mut Pixmap, [x, y, w, h]: [i32; 4], rgb: u32, 
     let factor = 255 - u16::from(a);
     let pixels = canvas.data_mut().as_chunks_mut::<4>().0;
     if fractional {
-        // Transform on the same 4x4 subpixel grid as tiny-skia. At least
-        // one device pixel of width separates the two fractional edges.
+        // Transform on the same 4x4 subpixel grid as tiny-skia.
         let [l, t, r, b] = edges.map(|v| ((v * 256.) as usize + 32) >> 6);
         let first = l.div_ceil(4);
         let last = r / 4;
@@ -649,6 +646,14 @@ pub(super) fn shade_grid(canvas: &mut Pixmap, [x, y, w, h]: [i32; 4], rgb: u32, 
             let end = b.min(4 * y + 4);
             let rows = end - t.max(4 * y);
             let row = &mut pixels[y * stride..][..stride];
+            // At reduced UI scales both ends of a thin stroke can fall in
+            // the same device pixel. Blend their shared coverage only once.
+            if l / 4 == r / 4 {
+                if l < r {
+                    shade_span(&mut row[last..last + 1], src, (r - l) * rows * 16);
+                }
+                continue;
+            }
             if l % 4 != 0 {
                 shade_span(&mut row[first - 1..first], src, (4 - l % 4) * rows * 16);
             }
@@ -834,6 +839,9 @@ fn fractional_gradient_matches_each_painted_column() {
 #[test]
 fn fractional_fills_match_the_painter() {
     for (w, h) in [
+        (768, 432),
+        (961, 541),
+        (1152, 648),
         (3456, 1944),
         (1728, 972),
         (1601, 901),

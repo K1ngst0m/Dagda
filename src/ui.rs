@@ -327,15 +327,21 @@ impl Ui {
         };
         let s = short.as_deref().unwrap_or(&translated);
         let bitmap = !self.vector_text(s, bold);
-        if bitmap {
-            self.damage.bitmap_text();
-        }
         if bitmap
-            && self
-                .art
-                .font
-                .as_ref()
-                .is_some_and(|f| f.draw(&mut self.canvas, x, baseline, px, col, bold, s, max))
+            && self.art.font.as_ref().is_some_and(|f| {
+                f.draw(
+                    &mut self.canvas,
+                    &mut self.cache.lines,
+                    &mut self.damage,
+                    x,
+                    baseline,
+                    px,
+                    col,
+                    bold,
+                    s,
+                    max,
+                )
+            })
         {
             return;
         }

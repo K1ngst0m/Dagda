@@ -591,6 +591,8 @@ impl BitmapFont {
     pub fn draw(
         &self,
         canvas: &mut Pixmap,
+        cache: &mut super::cache::Lines,
+        damage: &mut super::damage::Damage,
         x: i32,
         y: i32,
         px: f32,
@@ -605,28 +607,6 @@ impl BitmapFont {
         };
         let sx = (px / 20.).min(max as f32 / span as f32);
         let scale = (px / 20.).min(sx * 1.26);
-        let mut line = Pixmap::new(span as u32 + 4, self.height as u32 + 2).unwrap();
-        let mut pen = 2;
-        for c in s.chars() {
-            let g = &self.glyphs[&c];
-            for (i, &a) in g.ink.iter().enumerate() {
-                if a == 0 {
-                    continue;
-                }
-                let dx = pen + g.left as i32 + (i % g.w as usize) as i32;
-                let dy = 1 + i / g.w as usize;
-                if dx < 0 || dx >= line.width() as i32 {
-                    continue;
-                }
-                let offset = dy * line.width() as usize + dx as usize;
-                line.pixels_mut()[offset] = PremultipliedColorU8::from_rgba(0, 0, 0, a).unwrap();
-            }
-            pen += g.advance as i32;
-        }
-        let paint = PixmapPaint {
-            quality: FilterQuality::Bilinear,
-            ..Default::default()
-        };
         let tf = Transform::from_row(
             sx,
             0.,
@@ -639,49 +619,144 @@ impl BitmapFont {
             canvas.width() as f32 / super::W as f32,
             canvas.height() as f32 / super::H as f32,
         );
-        // A4 coverage is very light after filtering. Reinforce the right
-        // edge of each stroke in source space, then outline the silhouette
-        // once. Drawing several shifted copies blurs the counters at 720p.
-        let stride = line.width() as usize;
-        let mut ink = vec![0u8; line.pixels().len()];
-        for (i, p) in line.pixels().iter().enumerate() {
-            let a = u16::from(p.alpha());
-            if a == 0 {
-                continue;
-            }
-            ink[i] = ink[i].max((a * 5 / 4).min(255) as u8);
-            if i % stride + 1 < stride {
-                ink[i + 1] = ink[i + 1].max((a * if bold { 7 } else { 4 } / 16) as u8);
-            }
+        // Filtering and the shadow both depend on the absolute device position.
+        // Include a device pixel around both transformed quads.
+        let left = (tf.tx.floor() as i32 - 1).max(0);
+        let top = (tf.ty.floor() as i32 - 1).max(0);
+        let right =
+            ((tf.tx + (span + 4) as f32 * tf.sx).ceil() as i32 + 2).min(canvas.width() as i32);
+        let bottom = ((tf.ty + (self.height + 2) as f32 * tf.sy).ceil() as i32 + 2)
+            .min(canvas.height() as i32);
+        let Some(rect) = tiny_skia::IntRect::from_ltrb(left, top, right, bottom) else {
+            return true;
+        };
+        let area = [left as u32, top as u32, right as u32, bottom as u32];
+        damage.include_pixels(area);
+        if !damage.hits(canvas, area) {
+            return true;
         }
-        if col > 0x333333 {
-            let pixels = line.pixels_mut();
-            for i in stride + 1..ink.len() - stride {
-                let a = ink[i]
-                    .max(ink[i - stride])
-                    .max(ink[i + stride])
-                    .max(ink[i - 1])
-                    .max(ink[i + 1])
-                    .max(ink[i - stride - 1]);
-                if a > 0 {
-                    pixels[i] = PremultipliedColorU8::from_rgba(0, 0, 0, a).unwrap();
+        cache.paint(canvas, rect, tf, s, col, bold, |canvas| {
+            let mut line = Pixmap::new(span as u32 + 4, self.height as u32 + 2).unwrap();
+            let mut pen = 2;
+            for c in s.chars() {
+                let g = &self.glyphs[&c];
+                for (i, &a) in g.ink.iter().enumerate() {
+                    if a == 0 {
+                        continue;
+                    }
+                    let dx = pen + g.left as i32 + (i % g.w as usize) as i32;
+                    let dy = 1 + i / g.w as usize;
+                    if dx < 0 || dx >= line.width() as i32 {
+                        continue;
+                    }
+                    let offset = dy * line.width() as usize + dx as usize;
+                    line.pixels_mut()[offset] =
+                        PremultipliedColorU8::from_rgba(0, 0, 0, a).unwrap();
+                }
+                pen += g.advance as i32;
+            }
+            let paint = PixmapPaint {
+                quality: FilterQuality::Bilinear,
+                ..Default::default()
+            };
+            // A4 coverage is very light after filtering. Reinforce the right
+            // edge of each stroke in source space, then outline the silhouette
+            // once. Drawing several shifted copies blurs the counters at 720p.
+            let stride = line.width() as usize;
+            let mut ink = vec![0u8; line.pixels().len()];
+            for (i, p) in line.pixels().iter().enumerate() {
+                let a = u16::from(p.alpha());
+                if a == 0 {
+                    continue;
+                }
+                ink[i] = ink[i].max((a * 5 / 4).min(255) as u8);
+                if i % stride + 1 < stride {
+                    ink[i + 1] = ink[i + 1].max((a * if bold { 7 } else { 4 } / 16) as u8);
                 }
             }
-            canvas.draw_pixmap(
-                0,
-                0,
-                line.as_ref(),
-                &paint,
-                tf.post_translate(0.4, 0.65),
-                None,
-            );
-        }
-        for (p, a) in line.pixels_mut().iter_mut().zip(ink) {
-            let ch = |s: u32| (((col >> s) & 255) * a as u32 / 255) as u8;
-            *p = PremultipliedColorU8::from_rgba(ch(16), ch(8), ch(0), a).unwrap();
-        }
-        canvas.draw_pixmap(0, 0, line.as_ref(), &paint, tf, None);
+            if col > 0x333333 {
+                let pixels = line.pixels_mut();
+                for i in stride + 1..ink.len() - stride {
+                    let a = ink[i]
+                        .max(ink[i - stride])
+                        .max(ink[i + stride])
+                        .max(ink[i - 1])
+                        .max(ink[i + 1])
+                        .max(ink[i - stride - 1]);
+                    if a > 0 {
+                        pixels[i] = PremultipliedColorU8::from_rgba(0, 0, 0, a).unwrap();
+                    }
+                }
+                canvas.draw_pixmap(
+                    0,
+                    0,
+                    line.as_ref(),
+                    &paint,
+                    tf.post_translate(0.4, 0.65),
+                    None,
+                );
+            }
+            for (p, a) in line.pixels_mut().iter_mut().zip(ink) {
+                let ch = |s: u32| (((col >> s) & 255) * a as u32 / 255) as u8;
+                *p = PremultipliedColorU8::from_rgba(ch(16), ch(8), ch(0), a).unwrap();
+            }
+            canvas.draw_pixmap(0, 0, line.as_ref(), &paint, tf, None);
+        });
         true
+    }
+}
+
+#[test]
+fn cached_bitmap_line_matches_new_paint_on_changed_backdrops() {
+    let glyph = |ink| Glyph {
+        left: -1,
+        advance: 3,
+        w: 3,
+        ink,
+    };
+    let font = BitmapFont {
+        glyphs: HashMap::from([
+            ('A', glyph(vec![0, 255, 0, 255, 160, 255, 127, 0, 127])),
+            ('V', glyph(vec![205, 0, 205, 100, 128, 100, 0, 255, 0])),
+        ]),
+        height: 3,
+        baseline: 2,
+    };
+    for (width, height) in [(1152, 648), (1728, 972)] {
+        let mut lines = Default::default();
+        let mut dst = Pixmap::new(width, height).unwrap();
+        let mut reference = dst.clone();
+        for (x, y, text, shade) in [
+            (6, 11, "AV", 32),
+            (6, 11, "AV", 32),
+            (6, 11, "AV", 170),
+            (6, 11, "VA", 32),
+            (0, 1, "AV", 0),
+            (0, 1, "AV", 0),
+            (1275, 719, "AV", 32),
+            (1275, 719, "AV", 32),
+        ] {
+            let color = tiny_skia::Color::from_rgba8(shade, 50, 80, 175);
+            for (page, cache) in [
+                (&mut dst, &mut lines),
+                (&mut reference, &mut Default::default()),
+            ] {
+                page.fill(color);
+                assert!(font.draw(
+                    page,
+                    cache,
+                    &mut Default::default(),
+                    x,
+                    y,
+                    27.5,
+                    0xf0f1ff,
+                    true,
+                    text,
+                    26
+                ));
+            }
+            assert!(dst.data() == reference.data(), "{width} {x} {text} {shade}");
+        }
     }
 }
 

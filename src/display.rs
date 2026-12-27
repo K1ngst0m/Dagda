@@ -5,6 +5,35 @@
 use std::collections::HashMap;
 use zakuro_fs::Title;
 
+/// The first field uses this program from the USA v2 default shader
+/// container. The base RomFS only supplies a prediction. Mido verifies the
+/// program and operands uploaded by the running game, including mods.
+pub fn mesh(title: &Title) -> Option<(zakuro_gpu::shader::ShaderUnit, [u32; 24])> {
+    const FILE: &str = "ddefshader.bch";
+    let file = title.romfs.as_ref()?.lookup(FILE).ok()?;
+    if file.data_size != 82_688 {
+        return None;
+    }
+    let bytes = title.read_romfs(&file, 0, 3600)?;
+    let mut unit = zakuro_gpu::shader::ShaderUnit::new();
+    // 473 instruction words followed by operand and mask pairs.
+    for word in bytes[1068..2960].chunks_exact(4) {
+        unit.upload_program(u32::from_le_bytes(word.try_into().ok()?));
+    }
+    for pair in bytes[2960..3600].chunks_exact(8) {
+        unit.upload_descriptor(u32::from_le_bytes(pair[..4].try_into().ok()?));
+    }
+    if unit.fingerprint() != 0x956a_fb65_0394_cdc3 {
+        return None;
+    }
+    const UNUSED: u32 = u32::MAX;
+    let outputs = [
+        0, 1, 2, 3, 12, 13, 14, 15, 16, 17, 20, 21, 24, 25, 4, 5, 6, 7, 8, 9, 10, 18, UNUSED,
+        UNUSED,
+    ];
+    Some((unit, outputs))
+}
+
 pub fn layers(title: &Title) -> HashMap<u64, u8> {
     let mut keys = mido::art::layer_profile(include_str!("../profiles/usa-v2.layers"));
     // Decoded model colour maps, verified on the lit player batches.
