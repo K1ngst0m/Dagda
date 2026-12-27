@@ -143,6 +143,7 @@ impl Desktop {
         let fullscreen = prefs.full_screen();
         let sdl = sdl3::init()?;
         let video = sdl.video()?;
+        ::mido::support::backend("video", video.current_video_driver());
         let ratio = prefs.ratio()?;
         let height = if ratio == crate::projection::TALL {
             800
@@ -652,24 +653,23 @@ impl Desktop {
         data: &std::path::Path,
         change: crate::dlc::Change,
     ) -> Result<Option<crate::dlc::Package>> {
-        let package = match change {
-            crate::dlc::Change::Select => {
-                self.pause_audio()?;
-                let Some(path) = crate::preferences::picker(
+        self.pause_audio()?;
+        let locale = self.menu.prefs.ui_locale.clone();
+        Ok(crate::content::change(
+            data,
+            "dlc.toml",
+            change == crate::dlc::Change::Remove,
+            || {
+                crate::preferences::picker(
                     &mut self.events,
                     Some(self.canvas.window()),
                     crate::preferences::Picker::Dlc,
-                    &self.menu.prefs.ui_locale,
-                )?
-                else {
-                    return Ok(None);
-                };
-                Some(crate::dlc::check(&path, &self.menu.prefs.ui_locale)?)
-            }
-            crate::dlc::Change::Remove => None,
-        };
-        crate::preferences::remember_dlc(data, package.as_ref().map(|p| p.path.as_path()))?;
-        Ok(package)
+                    &locale,
+                )
+            },
+            |path| crate::dlc::check(path, &locale),
+        )?
+        .flatten())
     }
     pub fn choose_game(&mut self) -> Result<Option<std::path::PathBuf>> {
         let path = crate::preferences::picker(

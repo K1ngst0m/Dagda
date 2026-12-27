@@ -15,6 +15,9 @@ pub struct Package {
 }
 
 pub fn select(slot: &mut Option<PathBuf>, path: PathBuf) -> Result<()> {
+    if crate::content::omitted(&path) {
+        return Ok(());
+    }
     if slot.is_some() || path.as_os_str().is_empty() {
         return Err("Choose one decrypted USA DLC CIA.".into());
     }
@@ -43,6 +46,7 @@ impl Package {
                 == self.count as usize
     }
     pub fn check(path: &Path) -> Result<Self> {
+        mido::support::stage("validate DLC");
         let dlc = Dlc::load(path).map_err(|e| match e {
             FsError::EncryptedCia => i18n::DLC_ENCRYPTED,
             FsError::Io(_) => i18n::DLC_MISSING,
@@ -88,6 +92,7 @@ impl Package {
         if count == 0 {
             return Err(i18n::DLC_EMPTY.into());
         }
+        mido::support::content("dlc", dlc.version.into(), count as usize);
         Ok(Self {
             path: std::path::absolute(path)?,
             version: dlc.version,
@@ -128,7 +133,7 @@ pub fn record(m: &Memory, offset: u32, stride: u32, id_at: u32, id: u16) -> Opti
 }
 
 pub fn launcher() -> bool {
-    std::env::var_os("RECOMPLAUNCHER_DATA").is_some()
+    !crate::content::local_session(true)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

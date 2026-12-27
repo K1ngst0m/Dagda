@@ -110,6 +110,14 @@ The game caches decoded UI sheets and generated language fonts under `cache/` in
 
 To record a session, use `--data DIR --record NEW_FILE` with a separate copy of your saves. Play back from the same starting saves with `--raw-replay NEW_FILE`. Recording includes the game clock and button inputs, including name entry. Existing files are never overwritten.
 
+### Reporting a startup problem
+
+Run `dagda --logs` to open the report folder, even if the game never reaches the title screen. On Windows you can also open `%APPDATA%\Mido\reports\Dagda`. On Linux use `$XDG_DATA_HOME/Mido/reports/Dagda` (normally `~/.local/share/Mido/reports/Dagda`).
+
+The error dialog offers **Open logs** and **Copy report**. For a sudden exit, look for the session at the time of the failure. The next launch marks an unfinished session as `interrupted`. A forced exit can also leave that marker. A failure before the program starts can leave no report.
+
+Review the file before attaching it to an issue. Include what you did, your OS, whether you used Steam Game Mode or RecompLauncher, and the exact build. Reports stay local. The game keeps up to ten recent logs, each limited to 32 KiB. Please keep game files and saves private.
+
 ## Playthrough status
 
 The Bonds route has been completed on Skirmish in recorded chapters, including the final battle, credits, and both New Game Plus restarts. Single-screen and dual-screen replays produced matching saves for each chapter tested in both modes.

@@ -130,6 +130,7 @@ impl Options {
         let mut trace = false;
         let mut clock = None;
         let mut frames = None;
+        ::mido::support::stage("load game and content");
         let mut replay = None;
         let mut record = None;
         let mut raw_replay = false;
@@ -313,13 +314,13 @@ impl Options {
             || safe_mode
             || verify
             || replay.is_some()
-            || dlc::launcher()
+            || !content::local_session(true)
         {
             None
         } else {
-            match preferences::recalled_dlc(&data)
-                .and_then(|p| p.map(|p| dlc::check(&p, &prefs.ui_locale)).transpose())
-            {
+            match content::fallback(&data, "dlc.toml", true, false, |p| {
+                dlc::check(p, &prefs.ui_locale)
+            }) {
                 Ok(package) => package,
                 Err(e) => {
                     let catalog = i18n::Catalog::new(&prefs.ui_locale, Default::default());
@@ -374,6 +375,9 @@ fn save_ppm(path: &Path, rgba: &[u8], w: u32, h: u32) -> Result<()> {
     output.flush()?;
     Ok(())
 }
+#[path = "../engine/adapters/content.rs"]
+mod content;
+
 fn run() -> Result<()> {
     if env::args_os().any(|arg| arg == "--prepare") {
         return setup::run();
@@ -1370,28 +1374,7 @@ fn play_session(
 }
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
-    if let Err(e) = run() {
-        eprintln!("dagda: {e}");
-        if !std::env::args_os().any(|x| {
-            matches!(
-                x.to_str(),
-                Some(
-                    "--headless"
-                        | "--prepare"
-                        | "--record"
-                        | "--verify"
-                        | "--backup"
-                        | "--restore"
-                        | "--list-backups"
-                        | "--frames"
-                )
-            )
-        }) {
-            use sdl3::messagebox::{show_simple_message_box, MessageBoxFlag};
-            let _ = show_simple_message_box(MessageBoxFlag::ERROR, "Dagda", &e.to_string(), None);
-        }
-        std::process::exit(1)
-    }
+    ::mido::support::run("Dagda", env!("CARGO_PKG_VERSION"), run);
 }
 
 #[cfg(test)]

@@ -97,7 +97,10 @@ def package():
     p.add_argument("--appimage", action="store_true")
     p.add_argument("--arm64", action="store_true", help="Package an ARM64 Linux binary")
     p.add_argument("--mod-guide", type=Path, help="Include the mod author guide in the archive")
+    p.add_argument("--uruntime", type=Path, help="Build a Steam Deck compatible AppImage with uruntime v0.8.5")
     args = p.parse_args()
+    if args.uruntime:
+        args.appimage = True
     win = args.platform == "windows"
     mac = args.platform == "macos"
     if mac and not (args.moltenvk and args.moltenvk_license):
@@ -172,7 +175,10 @@ def package():
             (tree/"AppRun").symlink_to("dagda")
             (tree/"dagda.desktop").write_text("[Desktop Entry]\nType=Application\nName=Dagda\nExec=dagda %f\nIcon=dagda\nCategories=Game;RolePlaying;\nTerminal=false\n")
             shutil.copyfile(ROOT / "scripts/dagda.svg", tree / "dagda.svg")
-            subprocess.run(["appimagetool","--no-appstream",tree,file],check=True)
+            if args.uruntime:
+                linux_package.deck_appimage(tree, file, args.uruntime)
+            else:
+                subprocess.run(["appimagetool","--no-appstream",tree,file],check=True)
             digest(file)
 if __name__=="__main__":
     package()

@@ -196,11 +196,7 @@ impl Preferences {
         Ok(())
     }
     pub fn gain(&self) -> f32 {
-        if self.mute {
-            0.
-        } else {
-            self.volume as f32 / 100.
-        }
+        ::mido::pacing::gain(self.volume, self.mute)
     }
 }
 pub const ACTIONS: [(&str, Pad, Key, Button); 13] = [
@@ -1409,41 +1405,19 @@ mod tests {
 
 // Paths chosen in the interactive picker belong to the local machine.
 // Keep them separate from portable settings, saves and mod profiles.
-#[derive(Deserialize, Serialize)]
-struct LocalGame {
-    path: PathBuf,
-}
 pub fn remember(data: &Path, game: &Path) -> Result<()> {
-    remember_path(data, "game.toml", game)
+    crate::content::remember(data, "game.toml", Some(game))
 }
+#[cfg(test)]
 pub fn remember_dlc(data: &Path, path: Option<&Path>) -> Result<()> {
-    if let Some(path) = path {
-        return remember_path(data, "dlc.toml", path);
-    }
-    match fs::remove_file(data.join("dlc.toml")) {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(e.into()),
-    }
+    crate::content::remember(data, "dlc.toml", path)
 }
+#[cfg(test)]
 pub fn recalled_dlc(data: &Path) -> Result<Option<PathBuf>> {
-    match fs::read_to_string(data.join("dlc.toml")) {
-        Ok(s) => Ok(Some(toml::from_str::<LocalGame>(&s)?.path)),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e.into()),
-    }
-}
-fn remember_path(data: &Path, key: &str, game: &Path) -> Result<()> {
-    let choice = LocalGame {
-        path: std::path::absolute(game)?,
-    };
-    let tmp = mido::mods::transaction::stage_text(data, &toml::to_string(&choice)?)?;
-    tmp.persist(data.join(key))?;
-    Ok(())
+    crate::content::read(data, "dlc.toml")
 }
 pub fn recalled(data: &Path) -> Option<PathBuf> {
-    let raw = fs::read_to_string(data.join("game.toml")).ok()?;
-    let game = toml::from_str::<LocalGame>(&raw).ok()?.path;
+    let game = crate::content::read(data, "game.toml").ok()??;
     (game.is_absolute() && game.is_file() && crate::engine::verify(&game).is_ok()).then_some(game)
 }
 pub fn select_game(locale: &str) -> Result<Option<PathBuf>> {
@@ -1470,50 +1444,14 @@ pub fn picker(
     let donor_label = dict.get(crate::i18n::JAPANESE_DONOR);
     let zip_label = dict.get(crate::i18n::PACK_ZIP);
     let all = dict.get(crate::i18n::ALL_FILES);
-    use sdl3::dialog::{show_open_file_dialog, DialogError, DialogFileFilter};
-    let (tx, rx) = std::sync::mpsc::channel();
-    let callback: sdl3::dialog::DialogCallback = Box::new(move |res, _| {
-        let _ = tx.send(match res {
-            Ok(paths) => Ok(paths.first().filter(|p| !p.as_os_str().is_empty()).cloned()),
-            Err(DialogError::Canceled) => Ok(None),
-            Err(e) => Err(e.to_string()),
-        });
-    });
-    if matches!(kind, Picker::Folder) {
-        sdl3::dialog::show_open_folder_dialog(None::<PathBuf>, false, window, callback);
-    } else {
-        let (name, pattern) = match kind {
-            Picker::Dlc => ("USA DLC", "cia"),
-            Picker::Game => ("SMT IV: Apocalypse (USA v2)", "3ds;cci"),
-            Picker::Donor => (donor_label.as_ref(), "cia;3ds;cci"),
-            Picker::Textures => (zip_label.as_ref(), "zip"),
-            Picker::Folder => unreachable!(),
-        };
-        show_open_file_dialog(
-            &[
-                DialogFileFilter { name, pattern },
-                DialogFileFilter {
-                    name: &all,
-                    pattern: "*",
-                },
-            ],
-            None::<PathBuf>,
-            false,
-            window,
-            callback,
-        )
-        .map_err(|e| e.to_string())?;
-    }
-    loop {
-        events.pump_events();
-        match rx.recv_timeout(std::time::Duration::from_millis(25)) {
-            Ok(result) => return Ok(result?),
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                return Err("File picker disconnected".into())
-            }
-            Err(_) => {}
-        }
-    }
+    let (name, pattern) = match kind {
+        Picker::Dlc => ("USA DLC", "cia"),
+        Picker::Game => ("SMT IV: Apocalypse (USA v2)", "3ds;cci"),
+        Picker::Donor => (donor_label.as_ref(), "cia;3ds;cci"),
+        Picker::Textures => (zip_label.as_ref(), "zip"),
+        Picker::Folder => ("", ""),
+    };
+    mido::profile::pick_file(window, &all, events, name, pattern)
 }
 
 #[test]
