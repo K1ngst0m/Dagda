@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Stage only host files. Game data, user paths, caches and test fixtures stay outside."""
 import argparse
-import hashlib
 import json
 import plistlib
 from pathlib import Path
@@ -15,42 +14,18 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "engine/scripts"))
 import linux_package
+from package_common import notices, checksum as digest
 
 DIST = ROOT / "dist"
 # Cargo.toml is the single version source for archive names and bundle metadata.
 VERSION = tomllib.loads((ROOT / "Cargo.toml").read_text())["package"]["version"]
 
-def notices(folder, target):
-    metadata = json.loads(subprocess.check_output([
-        "cargo", "metadata", "--locked", "--format-version", "1",
-        "--filter-platform", target, "--features", "bundled-sdl"], cwd=ROOT))
-    with (folder / "NOTICES.txt").open("w", encoding="utf-8") as out:
-        print((ROOT / "engine/vendor/zakuro-gpu/shaders/NOTICES.txt").read_text(encoding="utf-8"), file=out)
-        sdk = ROOT / "vendor/recomp-achievements"
-        for part in (".", "third_party/cjson", "third_party/rcheevos"):
-            print("Recomp Achievements", part, file=out)
-            print((sdk / part / "LICENSE").read_text(encoding="utf-8"), file=out)
-        print("Dagda Menu, a subset of Noto Sans SC", file=out)
-        print((ROOT / "engine/vendor/LICENSE-menu-font").read_text(encoding="utf-8"), file=out)
-        for pkg in sorted(metadata["packages"], key=lambda p: p["name"]):
-            if not pkg["source"]:
-                continue
-            print(pkg["name"], pkg["version"], pkg["license"], file=out)
-            path = Path(pkg["manifest_path"]).parent
-            for name in sorted(path.iterdir()):
-                if name.is_file() and name.name.upper().startswith(("LICENSE", "LICENCE", "COPYING", "NOTICE")):
-                    print(name.name, name.read_text(errors="replace"), file=out)
-            if pkg["name"] == "sdl3-src":
-                print((path / "SDL/LICENSE.txt").read_text(), file=out)
+def achievement_licenses():
+    sdk = ROOT / "vendor/recomp-achievements"
+    for part in (".", "third_party/cjson", "third_party/rcheevos"):
+        yield f"Recomp Achievements {part}"
+        yield (sdk / part / "LICENSE").read_text(encoding="utf-8")
 
-def digest(file):
-    with file.open("rb") as stream:
-        h = hashlib.sha256()
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            h.update(chunk)
-        sha = h.hexdigest()
-    file.with_name(file.name + ".sha256").write_text(f"{sha}  {file.name}\n")
-    print(file, sha)
 
 def macos_minimum(path, dylib, otool="otool"):
     """Require arm64 code whose runtime dependencies ship with the OS."""
@@ -161,7 +136,7 @@ def package():
             shutil.copy(ROOT / "engine/vendor/LICENSE-winpthreads", tree)
         if args.mod_guide:
             shutil.copyfile(args.mod_guide, tree / "MODDING.md")
-        notices(tree, target)
+        notices(ROOT, tree, target, achievement_licenses())
         for source in (ROOT / "examples").rglob("*"):
             if source.suffix not in (".toml", ".rhai") or source.is_symlink():
                 continue

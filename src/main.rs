@@ -14,6 +14,8 @@ mod engine;
 mod film;
 mod fusion;
 mod game;
+#[path = "../engine/adapters/hid.rs"]
+mod hid;
 mod inventory;
 mod journal;
 mod look;
@@ -48,6 +50,7 @@ use zakuro_core::{replay::Replay, FrameOutcome};
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const HELP: &str = "dagda --game <USA v2 .3ds or .cci> [--data <directory>] [--resolution 1..4]
     [--aspect 5:3|16:9|21:9|16:10] [--no-interpolation] [--fullscreen] [--headless --frames N] [--console] [--trace] [--replay inputs.txt | --raw-replay inputs.txt] [--dump 100,200] [--clock milliseconds]
+    --record NEW_FILE --data DIR    Record live guest input until exit or restart. Play with --raw-replay.
     [--dlc FILE | --no-dlc] [--jp-donor FILE] [--voice-locale en|ja] [--movie-policy auto|en|ja]
     [--text-locale LOCALE] [--ui-locale en|ja|zh-Hans]
     [--profile profile.toml | --safe-mode] [--manage-mods]
@@ -68,6 +71,7 @@ struct Options {
 
     headless: bool,
     replay: Option<PathBuf>,
+    record: Option<PathBuf>,
     raw_replay: bool,
     clock: Option<u64>,
     frames: Option<u64>,
@@ -80,18 +84,10 @@ struct Options {
     prefs: preferences::Preferences,
 }
 fn default_data() -> PathBuf {
-    if let Some(v) = env::var_os("RECOMPLAUNCHER_DATA") {
-        return v.into();
+    if let Some(data) = mido::profile::launcher() {
+        return data;
     }
-    let root = if cfg!(windows) {
-        env::var_os("APPDATA").map(PathBuf::from)
-    } else if cfg!(target_os = "macos") {
-        env::var_os("HOME").map(|x| PathBuf::from(x).join("Library/Application Support"))
-    } else {
-        env::var_os("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .or_else(|| env::var_os("HOME").map(|x| PathBuf::from(x).join(".local/share")))
-    };
+    let root = mido::profile::data_root();
     data_under(root.as_deref().unwrap_or(Path::new(".")))
 }
 
@@ -135,6 +131,7 @@ impl Options {
         let mut clock = None;
         let mut frames = None;
         let mut replay = None;
+        let mut record = None;
         let mut raw_replay = false;
         let mut dump = BTreeSet::new();
         let mut args = env::args_os().skip(1);
@@ -181,6 +178,7 @@ impl Options {
                 "--verify" => verify = true,
                 "--frames" => frames = Some(value()?.to_string_lossy().parse()?),
                 "--resolution" => resolution = Some(value()?.to_string_lossy().parse()?),
+                "--record" => hid::select(&mut record, value()?.into())?,
                 "--replay" | "--raw-replay" => {
                     if replay.is_some() {
                         return Err("Specify one input recording".into());
@@ -198,6 +196,11 @@ impl Options {
                 _ => return Err(format!("Unknown option {name}\n{HELP}").into()),
             }
         }
+        hid::validate(
+            record.as_deref(),
+            data.is_some(),
+            !(headless || console || verify || manage_mods || manage.is_some() || replay.is_some()),
+        )?;
         if let Some(command) = manage {
             let data = data.unwrap_or_else(default_data);
             {
@@ -255,7 +258,7 @@ impl Options {
                     .into_owned()
             })?;
             path
-        } else if headless || verify || replay.is_some() || console {
+        } else if headless || verify || replay.is_some() || record.is_some() || console {
             return Err(HELP.into());
         } else if let Some(path) = (!safe_mode).then(|| preferences::recalled(&data)).flatten() {
             path
@@ -347,6 +350,7 @@ impl Options {
 
             headless,
             replay,
+            record,
             raw_replay,
             clock,
             frames,
@@ -382,7 +386,11 @@ fn run_with(
     mut options: Options,
     mut before_poll: impl FnMut(u64, &mut desktop::Desktop, &Options, &ui::Ui) -> Result<()>,
 ) -> Result<()> {
-    let mut achievements = achievements::Session::start(&options);
+    let mut achievements = if options.record.is_none() {
+        achievements::Session::start(&options)
+    } else {
+        None
+    };
     let _session = (!options.verify)
         .then(|| saves::Session::acquire(&options.data))
         .transpose()?;
@@ -407,6 +415,9 @@ fn run_with(
         options.aspect = prefs.ratio()?;
         options.interpolate = prefs.interpolation;
         options.prefs = prefs;
+        if options.record.take().is_some() {
+            println!("Recording ended at restart");
+        }
         println!("restarting");
     }
 }
@@ -476,7 +487,7 @@ fn play_session(
     startup: &mut mido::presenter::Startup,
 ) -> Result<Option<(preferences::Restart, preferences::Preferences)>> {
     let mut replay = options.replay.as_deref().map(Replay::open).transpose()?;
-    let clock = replay.as_ref().map(Replay::clock).or(options.clock);
+    let clock = hid::clock(replay.as_ref(), options.clock, options.record.is_some());
     let shared = desktop.as_ref().and_then(|d| d.shared.clone());
     let mut system = engine::boot(options, clock, &mut active, shared, renderer)?;
     if desktop.is_some() && !options.console {
@@ -616,6 +627,7 @@ fn play_session(
         && !options.dump.is_empty()
         && env::var_os("DAGDA_COMPARE_FILTERS").is_some();
     let mut layered = false;
+    let mut recorder = hid::start(options.record.as_deref(), clock, startup)?;
     'play: for frame in first_tick.saturating_add(1)..=frames {
         let begin = bench.then(std::time::Instant::now);
         let mut input = Default::default();
@@ -838,6 +850,9 @@ fn play_session(
             if files || matches!(observer.view.page, game::Page::Camp | game::Page::List) {
                 host.expect_navigation(&input, files);
             }
+        }
+        if let Some(recorder) = &mut recorder {
+            recorder.record(input);
         }
         system.set_input(input);
         let faults = system.memory.fault_summary().len();
@@ -1357,6 +1372,7 @@ fn main() {
                 Some(
                     "--headless"
                         | "--prepare"
+                        | "--record"
                         | "--verify"
                         | "--backup"
                         | "--restore"

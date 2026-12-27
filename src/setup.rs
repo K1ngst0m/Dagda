@@ -9,7 +9,7 @@ use std::{
 fn check<T>(input: &str, result: Result<T>) -> Result<T> {
     result.map_err(|e| {
         let line = e.to_string().replace(['\r', '\n'], " ");
-        println!("wrong-input {input} {line}");
+        mido::profile::wrong_input(input, &line);
         line.into()
     })
 }
@@ -91,18 +91,12 @@ pub fn run() -> Result<()> {
         )?;
     }
     fs::create_dir_all(zakuro_core::mods::textures(&data, engine::TITLE))?;
-    let marker = tempfile::NamedTempFile::new_in(&data)?;
-    serde_json::to_writer(
-        marker.as_file(),
-        &serde_json::json!({
-            "version":env!("CARGO_PKG_VERSION"),
-            "usa":engine::CODE_SHA,
-            "dlc":dlc.map(|p|serde_json::json!({"version":p.version,"contents":p.count})),
-            "japanese":donor.is_some().then_some(engine::JP.code)
-        }),
-    )?;
-    marker.as_file().sync_all()?;
-    batch.publish(&data.join("setup.json"), marker)?;
+    batch.receipt(serde_json::json!({
+        "version":env!("CARGO_PKG_VERSION"),
+        "usa":engine::CODE_SHA,
+        "dlc":dlc.map(|p|serde_json::json!({"version":p.version,"contents":p.count})),
+        "japanese":donor.is_some().then_some(engine::JP.code)
+    }))?;
     batch.finish()?;
     println!("progress 1 Ready");
     Ok(())

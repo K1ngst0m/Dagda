@@ -1,7 +1,7 @@
 use crate::Result;
 use sha2::{Digest, Sha256};
 use std::{path::Path, time::Instant};
-use zakuro_core::{loader, mods, recompiled::Library, Config, System};
+use zakuro_core::{loader, mods, Config, System};
 
 pub struct Revision {
     pub id: u64,
@@ -193,22 +193,12 @@ pub fn boot(
         },
         |_, _| {},
     );
-    let count = image.entries.len();
-    if count == 0 || !image.entries.windows(2).all(|w| w[0].0 < w[1].0) {
-        return Err("AOT compiler returned invalid entries".into());
-    }
-    let mut library = Library::direct(
-        image
-            .into_loaded_exec()?
-            .with_overrides(&hooks)
-            .with_plugin_state(crate::projection::state(options.aspect)),
-    );
-    let stale = library.check(&mut system.memory);
-    if stale != 0 {
-        return Err(
-            format!("Executable changed since compilation ({stale} stale functions)").into(),
-        );
-    }
+    let (library, count) = mido::bind_image(
+        image,
+        &hooks,
+        crate::projection::state(options.aspect),
+        &mut system.memory,
+    )?;
     println!("program={TITLE:016X} backend=direct abi={} hints={} entries={count} patched={patched} codegen_ms={}",recomp_abi::ABI,hints.len(),start.elapsed().as_millis());
     system.recompiled = Some(library);
     Ok(system)

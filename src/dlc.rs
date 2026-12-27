@@ -3,7 +3,7 @@
 use crate::{i18n, Result};
 use std::path::{Path, PathBuf};
 use zakuro_core::memory::Memory;
-use zakuro_fs::{Dlc, FsError, NcchHeader, RomFs};
+use zakuro_fs::{Dlc, FsError};
 
 const TITLE: u64 = 0x0004_008c_0019_a200;
 
@@ -54,57 +54,37 @@ impl Package {
         if dlc.contents.first().map(|c| c.index) != Some(0) || dlc.contents.len() > 33 {
             return Err(i18n::DLC_FORMAT.into());
         }
-        let image = dlc.image();
         let mut count = 0;
-        for (row, c) in dlc.contents.iter().enumerate() {
-            if dlc.contents[..row]
-                .iter()
-                .any(|other| other.index == c.index)
-            {
-                return Err(i18n::DLC_DAMAGED.into());
-            }
-            let Some(offset) = c.offset else { continue };
-            // Keep the parser inside this record even if another NCCH follows.
-            let end = offset
-                .checked_add(c.size)
-                .filter(|&e| e <= image.len() as u64)
-                .ok_or(i18n::DLC_DAMAGED)?;
-            let data = &image.data()[offset as usize..end as usize];
-            let ncch = NcchHeader::parse(data).map_err(|_| i18n::DLC_DAMAGED)?;
-            if ncch.program_id != TITLE {
-                return Err(i18n::DLC_REGION.into());
-            }
-            if !ncch.is_decrypted() {
-                return Err(i18n::DLC_ENCRYPTED.into());
-            }
-            if !ncch.has_romfs() || ncch.romfs_offset + ncch.romfs_size > c.size {
-                return Err(i18n::DLC_DAMAGED.into());
-            }
-            let partition = &data[..(ncch.romfs_offset + ncch.romfs_size) as usize];
-            let fs = RomFs::parse(partition, ncch.romfs_offset).map_err(|_| i18n::DLC_DAMAGED)?;
-            if row != 0 {
-                let file = fs.lookup("aoc_base.bin").map_err(|_| i18n::DLC_DAMAGED)?;
-                let start = fs.base + u64::from(fs.header.file_data_offset);
-                let start = start
-                    .checked_add(file.data_offset)
-                    .ok_or(i18n::DLC_DAMAGED)?;
-                let end = start
-                    .checked_add(file.data_size)
-                    .filter(|&n| n <= partition.len() as u64)
-                    .ok_or(i18n::DLC_DAMAGED)?;
-                let manifest = &partition[start as usize..end as usize];
-                if manifest.len() < 96
-                    || (manifest.len() - 32) % 64 != 0
-                    || manifest[20..24] != ((manifest.len() - 32) as u32).to_le_bytes()
-                    || manifest[24..28] != 64u32.to_le_bytes()
-                    || !manifest.starts_with(b"TBCR")
-                    || &manifest[16..20] != b"TBL1"
-                {
-                    return Err(i18n::DLC_DAMAGED.into());
+        mido::mods::check_dlc(
+            &dlc,
+            TITLE,
+            [i18n::DLC_REGION, i18n::DLC_ENCRYPTED, i18n::DLC_DAMAGED],
+            |row, fs, partition| {
+                if row != 0 {
+                    let file = fs.lookup("aoc_base.bin").map_err(|_| i18n::DLC_DAMAGED)?;
+                    let start = fs.base + u64::from(fs.header.file_data_offset);
+                    let start = start
+                        .checked_add(file.data_offset)
+                        .ok_or(i18n::DLC_DAMAGED)?;
+                    let end = start
+                        .checked_add(file.data_size)
+                        .filter(|&n| n <= partition.len() as u64)
+                        .ok_or(i18n::DLC_DAMAGED)?;
+                    let manifest = &partition[start as usize..end as usize];
+                    if manifest.len() < 96
+                        || (manifest.len() - 32) % 64 != 0
+                        || manifest[20..24] != ((manifest.len() - 32) as u32).to_le_bytes()
+                        || manifest[24..28] != 64u32.to_le_bytes()
+                        || !manifest.starts_with(b"TBCR")
+                        || &manifest[16..20] != b"TBL1"
+                    {
+                        return Err(i18n::DLC_DAMAGED.into());
+                    }
+                    count += 1;
                 }
-                count += 1;
-            }
-        }
+                Ok(())
+            },
+        )?;
         if count == 0 {
             return Err(i18n::DLC_EMPTY.into());
         }

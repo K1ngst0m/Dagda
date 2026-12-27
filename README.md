@@ -106,6 +106,10 @@ Press **F1** or **L3** and open **Mods → Texture Packs** to install, update or
 
 One installed pack can be active at a time. When all are off, Dagda uses the existing `mods/000400000019A200/textures` folder and `[textures]` settings in `profile.toml`.
 
+The game caches decoded UI sheets and generated language fonts under `cache/` in your data directory. You can remove this directory with the game closed. The next launch rebuilds it from your game and enabled mods.
+
+To record a session, use `--data DIR --record NEW_FILE` with a separate copy of your saves. Play back from the same starting saves with `--raw-replay NEW_FILE`. Recording includes the game clock and button inputs, including name entry. Existing files are never overwritten.
+
 ## Playthrough status
 
 The Bonds route has been completed on Skirmish in recorded chapters, including the final battle, credits, and both New Game Plus restarts. Single-screen and dual-screen replays produced matching saves for each chapter tested in both modes.

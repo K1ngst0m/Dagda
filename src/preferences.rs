@@ -8,7 +8,6 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     fs,
-    io::Write,
     path::{Path, PathBuf},
 };
 pub use textures::Screen as TextureScreen;
@@ -190,11 +189,7 @@ impl Preferences {
         Ok(v)
     }
     fn stage(&self, data: &Path) -> Result<tempfile::NamedTempFile> {
-        fs::create_dir_all(data)?;
-        let mut tmp = tempfile::NamedTempFile::new_in(data)?;
-        tmp.write_all(toml::to_string_pretty(self)?.as_bytes())?;
-        tmp.as_file().sync_all()?;
-        Ok(tmp)
+        mido::mods::transaction::stage_text(data, &toml::to_string_pretty(self)?)
     }
     pub fn write(&self, data: &Path) -> Result<()> {
         self.stage(data)?.persist(data.join("settings.toml"))?;
@@ -347,8 +342,8 @@ pub enum Restart {
 
 const BACKUP_PAGE: usize = 7;
 fn timestamp(id: &str) -> String {
-    id.split_once('-')
-        .and_then(|(s, _)| s.parse::<i64>().ok())
+    mido::saves::timestamp(id)
+        .and_then(|v| i64::try_from(v).ok())
         .map(|ns| {
             chrono::DateTime::from_timestamp_nanos(ns)
                 .with_timezone(&chrono::Local)
@@ -788,11 +783,7 @@ impl Menu {
                     self.touch();
                     return;
                 }
-                if let Some(i) = self.keys.iter().position(|a| *a == k) {
-                    self.keys.swap(i, self.row)
-                } else {
-                    self.keys[self.row] = k
-                }
+                mido::assign(&mut self.keys, self.row, k);
                 for i in 0..self.keys.len() {
                     let s = default_key(i).0;
                     self.prefs
@@ -802,11 +793,7 @@ impl Menu {
             }
             Page::Buttons => {
                 let Some(b) = button else { return };
-                if let Some(i) = self.buttons.iter().position(|a| *a == b) {
-                    self.buttons.swap(i, self.row)
-                } else {
-                    self.buttons[self.row] = b
-                }
+                mido::assign(&mut self.buttons, self.row, b);
                 for (i, (s, _, _, _)) in ACTIONS.iter().enumerate() {
                     self.prefs
                         .gamepad
@@ -1450,9 +1437,7 @@ fn remember_path(data: &Path, key: &str, game: &Path) -> Result<()> {
     let choice = LocalGame {
         path: std::path::absolute(game)?,
     };
-    let mut tmp = tempfile::NamedTempFile::new_in(data)?;
-    tmp.write_all(toml::to_string(&choice)?.as_bytes())?;
-    tmp.as_file().sync_all()?;
+    let tmp = mido::mods::transaction::stage_text(data, &toml::to_string(&choice)?)?;
     tmp.persist(data.join(key))?;
     Ok(())
 }

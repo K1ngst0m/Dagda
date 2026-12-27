@@ -6,55 +6,16 @@ use tiny_skia::{Pixmap, PremultipliedColorU8};
 use zakuro_fs::Title;
 use zakuro_gpu::texture::{sample_texel, TextureFormat};
 
-pub(crate) fn read(title: &Title, path: &str) -> Option<Vec<u8>> {
-    if let Some((_, replacement)) = title
-        .layered
-        .as_ref()
-        .and_then(|l| l.modded_files(|p| p.eq_ignore_ascii_case(path)).pop())
-    {
-        return Some(replacement.to_vec());
-    }
-    let file = title.romfs.as_ref()?.lookup(path).ok()?;
-    if file.data_size > 16 << 20 {
-        return None;
-    }
-    Some(
-        title
-            .read_romfs(&file, 0, file.data_size as usize)?
-            .to_vec(),
-    )
-}
-fn stex(d: &[u8]) -> Option<Pixmap> {
-    if d.first() == Some(&17) {
-        let raw = decompress(d)?;
-        return decode(&raw);
-    }
-    decode(d)
-}
-pub(crate) fn texture(d: &[u8]) -> Option<(TextureFormat, u32, u32, &[u8])> {
-    if d.len() < 128 || &d[..4] != b"STEX" {
-        return None;
-    }
-    let (w, h) = (word(d, 12), word(d, 16));
-    if !(8..=4096).contains(&w) || !(8..=4096).contains(&h) || w % 8 != 0 || h % 8 != 0 {
-        return None;
-    }
-    let fmt = match (word(d, 20), word(d, 24)) {
-        (0x8034, _) => TextureFormat::Rgba5551,
-        (0x8033, _) => TextureFormat::Rgba4,
-        (0x8363, _) => TextureFormat::Rgb565,
-        (0x1401, 0x6752) => TextureFormat::Rgba8,
-        (0x1401, 0x6758) => TextureFormat::La8,
-        (0x1401, 0x675b) => TextureFormat::Etc1A4,
-        (0x1401, 0x675a) => TextureFormat::Etc1,
-        (0x1401, 0x6757) => TextureFormat::A8,
-        _ => return None,
-    };
-    let pixels = d.get(word(d, 32) as usize..)?;
-    let len = (w * h * fmt.bits_per_pixel() / 8) as usize;
-    Some((fmt, w, h, pixels.get(..len)?))
-}
+pub(crate) use mido::art::{read, texture};
+use mido::{art::premultiply, cache::Assets};
 
+fn stex(d: &[u8]) -> Option<Pixmap> {
+    decode(d, None)
+}
+fn decode(d: &[u8], cache: Option<(&Assets, &str)>) -> Option<Pixmap> {
+    let (w, h, bytes) = mido::art::decode_sheet(d, cache)?;
+    Pixmap::from_vec(bytes, tiny_skia::IntSize::from_wh(w, h)?)
+}
 fn portrait_source(title: &Title, id: u16) -> Option<Vec<u8>> {
     let key = match id {
         0 => "pc001".to_owned(),
@@ -74,26 +35,6 @@ pub(crate) fn portrait_hash(title: &Title, id: u16, pack: &zakuro_gpu::pack::Pac
     pack.predict(pixels, fmt, w, h)
 }
 
-fn decode(d: &[u8]) -> Option<Pixmap> {
-    let (fmt, w, h, pixels) = texture(d)?;
-    let mut out = Pixmap::new(w, h)?;
-    let rgba = out.data_mut().as_chunks_mut::<4>().0;
-    if !zakuro_gpu::raster::decode_texture(fmt, w, h, pixels, rgba) {
-        return None;
-    }
-    premultiply(rgba);
-    Some(out)
-}
-fn premultiply(rgba: &mut [[u8; 4]]) {
-    // Keep the original straight-to-premultiplied rounding, including
-    // transparent sprite edges. Pixels are valid before handing back to skia.
-    for [r, g, b, a] in rgba {
-        let mul = |v: u8| ((v as u16 * u16::from(*a) + 127) / 255) as u8;
-        *r = mul(*r);
-        *g = mul(*g);
-        *b = mul(*b);
-    }
-}
 // The party menu uses the same bust sheets as battle, including stock units
 // that have never appeared on the field. TTD groups point into variable-length
 // runs of sprite records. The first tile gives the portrait's focal rectangle.
@@ -327,7 +268,8 @@ fn ink_bounds(img: &Pixmap) -> Option<tiny_skia::IntRect> {
 }
 
 impl Art {
-    pub fn new(t: &Title, codec: &zakuro_core::memory::TextCodec) -> Self {
+    pub fn new(t: &Title, codec: &zakuro_core::memory::TextCodec, data: &std::path::Path) -> Self {
+        let cache = Assets::new(data, t.program_id());
         let mut sheets = HashMap::new();
         let mut partner_bounds = HashMap::new();
         for (key, name) in [
@@ -365,7 +307,8 @@ impl Art {
             ("isabeau", "faceiconall/info_face_izabo"),
             ("flynn", "faceiconall/info_face_hurin"),
         ] {
-            if let Some(img) = read(t, &format!("tex/stex/{name}.stex")).and_then(|d| stex(&d)) {
+            let path = format!("tex/stex/{name}.stex");
+            if let Some(img) = read(t, &path).and_then(|d| decode(&d, Some((&cache, &path)))) {
                 if name.starts_with("faceiconall/info_face_") {
                     if let Some(rect) = ink_bounds(&img) {
                         partner_bounds.insert(key, rect);
@@ -770,7 +713,7 @@ fn standalone_atlases_match_individual_texels_including_alpha_edges() {
         }
         d.extend((0..24 * 16 * 4).map(|i| (i * 137 + i / 7) as u8));
         let (format, w, h, bytes) = texture(&d).unwrap();
-        let image = decode(&d).unwrap();
+        let image = stex(&d).unwrap();
         for y in 0..h {
             for x in 0..w {
                 let [r, g, b, a] = sample_texel(bytes, format, w, x, y);
@@ -783,6 +726,6 @@ fn standalone_atlases_match_individual_texels_including_alpha_edges() {
                 );
             }
         }
-        assert!(decode(&d[..128 + bytes.len() - 1]).is_none());
+        assert!(stex(&d[..128 + bytes.len() - 1]).is_none());
     }
 }

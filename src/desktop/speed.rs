@@ -128,9 +128,8 @@ impl Speed {
     }
 
     fn advance(&mut self) -> bool {
-        let show = self.phase < 10;
-        self.phase = (self.phase + 10) % self.rate();
-        show
+        let rate = self.rate();
+        mido::pacing::fast_picture(&mut self.phase, rate)
     }
 
     pub fn indicator(&self, canvas: &mut WindowCanvas, height: u32) -> crate::Result<()> {

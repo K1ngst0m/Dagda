@@ -181,7 +181,7 @@ impl Ui {
             preview: None,
             plates: Default::default(),
             cache: Default::default(),
-            art: assets::Art::new(title, codec),
+            art: assets::Art::new(title, codec, data),
             previews: database::Previews::new(title, codec),
             hints: Default::default(),
             camera: Default::default(),

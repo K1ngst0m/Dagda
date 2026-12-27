@@ -21,7 +21,9 @@ use zakuro_core::services::{
     keyboard::Request,
 };
 
-use mido::pacing::{after_present, configure, set_frequency, Cadence, Playback, PREBUFFER, STEP};
+#[cfg(test)]
+use mido::pacing::after_present;
+use mido::pacing::{configure, set_frequency, Cadence, Playback, PREBUFFER, STEP};
 
 // Apocalypse keeps a two-tick reserve after a blocked presentation.
 fn spare_time(reserve: Option<Duration>) -> Duration {
@@ -95,6 +97,7 @@ pub struct Desktop {
     cadence: Cadence,
     deadline: Instant,
     focus: bool,
+    input_focus: mido::input::Focus,
     pub pointer: Option<(f32, f32)>,
     pub clicked: bool,
     dragging: bool,
@@ -210,6 +213,7 @@ impl Desktop {
             cadence: Cadence::default(),
             deadline: Instant::now(),
             focus: true,
+            input_focus: Default::default(),
             pointer: None,
             clicked: false,
             dragging: false,
@@ -310,15 +314,9 @@ impl Desktop {
         Ok(())
     }
     fn reconnect(&mut self) {
-        if self.pad.as_ref().is_some_and(Gamepad::connected) {
+        if !mido::input::reconnect(self.controllers.as_ref(), &mut self.pad) {
             return;
         }
-        self.pad = self.controllers.as_ref().and_then(|c| {
-            c.gamepads()
-                .ok()?
-                .into_iter()
-                .find_map(|id| c.open(id).ok())
-        });
         // The launcher reports Xbox even when no pad is attached.
         self.menu.pad_prompts = std::env::var("RECOMPLAUNCHER_MODE").as_deref() == Ok("bigpicture")
             || self.pad.is_some();
@@ -721,6 +719,9 @@ impl Desktop {
                     }
                     continue;
                 }
+                if !self.input_focus.accepts(self.canvas.window(), &event) {
+                    continue;
+                }
                 let previous_source = self.menu.pad_prompts;
                 match event {
                     // Polling and event-driven shortcuts must belong to the
@@ -869,6 +870,7 @@ impl Desktop {
                         self.capture
                             .release(self.canvas.window(), &self._sdl.mouse());
                         self.focus = false;
+                        self.neutral = true;
                         self.speed.cancel();
                         self.taps = Taps::default();
                         taps = Taps::default();
@@ -1012,7 +1014,7 @@ impl Desktop {
             std::thread::sleep(Duration::from_millis(30));
             self.deadline = Instant::now();
         }
-        self.input = if request.is_some() {
+        self.input = if request.is_some() || !self.input_focus.ready(self.canvas.window()) {
             InputState::default()
         } else {
             self.read_pad()
@@ -1276,38 +1278,25 @@ impl Desktop {
         let submit = Instant::now();
         self.canvas.present();
         #[cfg(target_os = "linux")]
-        if self.cadence.scanout.target_us > 0 && !self.speed.boosted() {
-            // SAFETY: SDL updates the renderer property on this same thread.
-            let lag = unsafe {
-                sdl3::sys::properties::SDL_GetNumberProperty(
-                    sdl3::sys::render::SDL_GetRendererProperties(self.canvas.raw()),
-                    c"dagda.present_us".as_ptr(),
-                    0,
-                )
-            };
-            self.cadence
-                .scanout
-                .align(&mut self.deadline, lag, self.presented < 24);
+        if !self.speed.boosted() {
+            self.cadence.align_submit(
+                &self.canvas,
+                &mut self.deadline,
+                self.presented < 24,
+                Duration::MAX,
+            );
         }
         let done = Instant::now();
         self.playback.record_present(ready, submit, done);
         if let Some(started) = self.playback.started.take() {
             if self.fifo {
-                // A one-off wait on a GPU fence can also happen before
-                // SDL_RenderPresent. Avoid building permanent FIFO latency
-                // after either kind of stall. Keep overload on its clock.
-                let since = if self.playback.work < STEP * 19 / 20 {
-                    started.max(self.deadline)
-                } else {
-                    submit
-                };
-                let due = self.deadline;
-                self.deadline = after_present(due, since, done, spare_time(self.playback.reserve));
-                if done.saturating_duration_since(since) >= STEP * 2 {
-                    self.cadence.recovery = done
-                        .saturating_duration_since(self.deadline + STEP / 2)
-                        .min(STEP * 2);
-                }
+                self.deadline = self.cadence.fifo_deadline(
+                    &self.playback,
+                    self.deadline,
+                    started,
+                    submit,
+                    done,
+                );
             }
             let work = ready.duration_since(started);
             self.playback.observe(work + done.duration_since(submit));
@@ -1898,6 +1887,7 @@ fn guest_test_options(
         console: false,
         headless: false,
         replay: None,
+        record: None,
         raw_replay: false,
         clock: Some(4002434418345),
         frames: Some(1840),

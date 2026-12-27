@@ -44,7 +44,7 @@ mod tests {
         while m.page == Page::Textures(Screen::Reading) {
             assert!(Instant::now() < deadline);
             m.poll_textures();
-            thread::sleep(Duration::from_millis(1))
+            std::thread::sleep(Duration::from_millis(1))
         }
         assert_eq!(m.page, Page::Textures(Screen::Apply), "{}", m.notice);
     }
@@ -71,7 +71,7 @@ mod tests {
         m.busy = false;
         assert!(m.accept_texture_drop(path.clone()));
         assert!(!m.accept_texture_drop(path.clone()));
-        let reader = std::sync::Arc::downgrade(&m.textures.job.as_ref().unwrap().progress);
+        let reader = m.textures.job.as_ref().unwrap().worker();
         m.action(Back);
         assert_eq!(m.page, Page::Textures(Screen::Library));
         assert!(Library::read(&data)?.packs.is_empty());
@@ -85,7 +85,7 @@ mod tests {
                 Instant::now() < deadline,
                 "cancelled import left staging files"
             );
-            thread::sleep(Duration::from_millis(1));
+            std::thread::sleep(Duration::from_millis(1));
         }
         for key in [Accept, Down, Accept] {
             m.action(key);

@@ -4,34 +4,9 @@
 //! and player BCH colour maps including both outfit lighting variants.
 use std::collections::HashMap;
 use zakuro_fs::Title;
-use zakuro_gpu::pack::texture_id;
-
-fn glyph_pages(bytes: &[u8], keys: &mut HashMap<u64, u8>) -> Option<()> {
-    let word = |at: usize| {
-        Some(u32::from_le_bytes(bytes.get(at..at.checked_add(4)?)?.try_into().ok()?) as usize)
-    };
-    let sheet = word(36)?;
-    let size = word(sheet + 4)?;
-    let pages = word(sheet + 8)? & 65535;
-    let start = word(sheet + 20)?;
-    if size == 0 || pages == 0 {
-        return None;
-    }
-    let end = start.checked_add(size.checked_mul(pages)?)?;
-    for page in bytes.get(start..end)?.chunks_exact(size) {
-        keys.insert(texture_id(page), 4);
-    }
-    Some(())
-}
 
 pub fn layers(title: &Title) -> HashMap<u64, u8> {
-    let mut keys: HashMap<u64, u8> = include_str!("../profiles/usa-v2.layers")
-        .lines()
-        .map(|line| {
-            let (id, layer) = line.split_once(' ').expect("texture profile");
-            (u64::from_str_radix(id, 16).unwrap(), layer.parse().unwrap())
-        })
-        .collect();
+    let mut keys = mido::art::layer_profile(include_str!("../profiles/usa-v2.layers"));
     // Decoded model colour maps, verified on the lit player batches.
     for id in [
         0x9D957315EEC30C38,
@@ -44,34 +19,9 @@ pub fn layers(title: &Title) -> HashMap<u64, u8> {
     ] {
         keys.insert(id, 2);
     }
-    for name in [
-        "TsukuMin_9_9",
-        "TsukuMin_12_12",
-        "TsukuMin_14_14",
-        "TsukuMin_16_16",
-        "demo_font",
-    ] {
-        if let Some(font) = crate::ui::assets::read(title, &format!("font/{name}.bcfnt")) {
-            glyph_pages(&font, &mut keys);
-        }
-    }
+    mido::art::font_layers(title, &mut keys);
     keys
 }
-#[test]
-fn all_font_sheets_are_ui() {
-    let mut bytes = [0u8; 80];
-    bytes[36] = 40;
-    bytes[44] = 8;
-    bytes[48] = 2;
-    bytes[60] = 64;
-    bytes[79] = 3;
-    let mut keys = HashMap::new();
-    glyph_pages(&bytes, &mut keys).unwrap();
-    assert_eq!(keys.len(), 2);
-    assert_eq!(keys[&texture_id(&bytes[72..])], 4);
-    assert!(glyph_pages(&bytes[..79], &mut keys).is_none());
-}
-
 /// Compose at window resolution before reading back the game and HUD.
 /// Native HD needs neither material tags nor the filter's source grid.
 pub fn render<'a>(

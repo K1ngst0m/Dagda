@@ -3,7 +3,7 @@
 use super::{hash, publish, slot_file, Preview};
 use crate::Result;
 use std::{
-    env, fs,
+    fs,
     io::{Read, Write},
     path::{Path, PathBuf},
 };
@@ -11,21 +11,6 @@ use std::{
 const CART: &str = "title/00040000/0019a200/data/00000001";
 const SD: &str = "extdata/00000000/000019A2/user/sdds4";
 const INDEX: &str = "sdds4game98.sav";
-
-fn profiles(root: &Path) -> impl Iterator<Item = PathBuf> {
-    fs::read_dir(root)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|e| {
-            let id = e.file_name();
-            let name = id.to_str()?;
-            (name.len() == 32
-                && name.bytes().all(|b| b.is_ascii_hexdigit())
-                && e.file_type().ok()?.is_dir())
-            .then(|| e.path())
-        })
-}
 
 fn has_archives(root: &Path) -> bool {
     [
@@ -38,33 +23,8 @@ fn has_archives(root: &Path) -> bool {
     .any(|dir| root.join(dir).is_dir())
 }
 
-fn scan(cards: &Path, out: &mut Vec<PathBuf>) {
-    for id in profiles(cards) {
-        out.extend(profiles(&id).filter(|p| has_archives(p)));
-    }
-}
-
 pub fn discover() -> Vec<PathBuf> {
-    let mut bases = Vec::new();
-    if let Some(home) = env::var_os("HOME").map(PathBuf::from) {
-        bases.push(home.join(".local/share"));
-        bases.push(home.join("Library/Application Support"));
-        for app in ["org.citra_emu.citra", "org.azahar_emu.Azahar"] {
-            bases.push(home.join(".var/app").join(app).join("data"));
-        }
-    }
-    for key in ["XDG_DATA_HOME", "APPDATA"] {
-        bases.extend(env::var_os(key).map(PathBuf::from));
-    }
-    let mut found = vec![];
-    for base in bases {
-        for app in ["citra-emu", "azahar-emu", "Citra", "Azahar"] {
-            scan(&base.join(app).join("sdmc/Nintendo 3DS"), &mut found);
-        }
-    }
-    found.sort();
-    found.dedup();
-    found
+    mido::saves::emulators(has_archives)
 }
 
 // Accept a user directory, SD card, profile, or the folder opened by
@@ -73,7 +33,7 @@ pub fn locate(folder: &Path) -> Result<Vec<PathBuf>> {
     let folder = folder.canonicalize()?;
     let mut found = vec![];
     for suffix in ["sdmc/Nintendo 3DS", "Nintendo 3DS", ""] {
-        scan(&folder.join(suffix), &mut found);
+        mido::saves::scan_profiles(&folder.join(suffix), &mut found, has_archives);
     }
     for root in folder.ancestors().take(6) {
         let rel = folder

@@ -1,18 +1,7 @@
 //! Change the game's perspective at camera setup and at direct matrix construction.
-use zakuro_aot::{AotExecContext, OverrideFn, PluginState};
-pub const BASE: f32 = 400. / 240.;
-pub const TALL: f32 = 16. / 10.;
-pub const WIDE: f32 = 16. / 9.;
-pub const ULTRA: f32 = 21. / 9.;
+pub use mido::camera::projection::{matches_top, state, BASE, TALL, ULTRA, WIDE};
+use zakuro_aot::{AotExecContext, OverrideFn};
 pub const HOOKS: &[(u32, OverrideFn)] = &[(0x1523b8, camera), (0x16fba0, perspective)];
-
-pub fn state(aspect: f32) -> PluginState {
-    PluginState([aspect.to_bits() as u64, 0, 0, 0])
-}
-
-fn matches_top(aspect: f32) -> bool {
-    (aspect - BASE).abs() < 0.001
-}
 
 /// The AOT entry expects the original PC, ARM state, and one live guest call.
 /// Do not retain a Rust borrow while the original can call another override.
