@@ -135,10 +135,12 @@ Requires Rust 1.95+. The build script uses bundled SDL3 with CMake and falls bac
 ./scripts/build-linux.sh
 ```
 
-### Linux ARM64 (Experimental)
-Builds natively on ARM64, or cross-builds from Debian/Ubuntu with `gcc-aarch64-linux-gnu`, the `aarch64-unknown-linux-gnu` Rust target, and the `arm64` versions of the libraries in `engine/scripts/linux-packages.txt`:
+### Linux ARM64 (experimental)
 
-```bash
+Build on ARM64 Linux with the dependencies in `engine/scripts/linux-packages.txt`. For cross-compilation on Debian or Ubuntu, install the ARM64 versions of the development libraries, `gcc-aarch64-linux-gnu` and `g++-aarch64-linux-gnu`. The output is a Linux tarball.
+
+```sh
+rustup target add aarch64-unknown-linux-gnu
 ./scripts/build-linux-arm64.sh
 python3 scripts/package.py linux target/aarch64-unknown-linux-gnu/release/dagda --arm64
 ```

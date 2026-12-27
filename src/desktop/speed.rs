@@ -104,10 +104,13 @@ impl Speed {
     // Cap display work at the normal refresh rate. A fractional ratio
     // alternates one and two ticks per picture without rounding the rate.
     pub fn draw(&mut self, deadline: Instant, required: bool) -> bool {
-        let now = Instant::now();
+        self.draw_at(Instant::now(), deadline, required)
+    }
+
+    fn draw_at(&mut self, now: Instant, deadline: Instant, required: bool) -> bool {
         // A 30 Hz scene alternates heavy and light ticks. Carry a late picture
         // to the next tick, or 2x can stay locked to the heavy one.
-        let due = self.advance() | self.owed;
+        let due = self.advance() || self.owed;
         // When GPU work falls behind, prefer fresh input and audio over
         // already late pictures. Always request a picture after 50 ms.
         if !required
@@ -213,19 +216,38 @@ mod tests {
                 ..Speed::default()
             };
             let start = Instant::now();
-            speed.draw(start + STEP, false);
-            let shown = (1..=21)
-                .filter(|tick| {
-                    let now = Instant::now();
-                    let late = tick % 2 == heavy;
-                    let deadline = if late { now - STEP } else { now + STEP };
-                    speed.draw(deadline, false)
+            assert!(speed.draw_at(start, start, false));
+            let step = speed.step();
+            let shown: Vec<_> = (1..=21)
+                .filter(|&tick| {
+                    let now = start + step * tick;
+                    let deadline = if tick % 2 == heavy { now - STEP } else { now };
+                    speed.draw_at(now, deadline, false)
                 })
-                .count();
-            // The 50 ms fallback must not be what produced the pictures.
-            assert!(start.elapsed() < STEP * 3);
-            assert_eq!(shown, 10);
+                .collect();
+            assert_eq!(shown, (2 + (1 - heavy)..=21).step_by(2).collect::<Vec<_>>());
         }
+    }
+
+    #[test]
+    fn a_required_frame_pays_the_debt_and_changing_speed_clears_it() {
+        let mut speed = Speed {
+            tenths: 30,
+            ..Speed::default()
+        };
+        let t = Instant::now();
+        assert!(speed.draw_at(t, t, false));
+        for tick in 1..=3 {
+            assert!(!speed.draw_at(t + speed.step() * tick, t, false));
+        }
+        assert!(speed.owed);
+        assert!(speed.draw_at(t + speed.step() * 4, t, true));
+        assert!(!speed.draw_at(t + speed.step() * 5, t + STEP * 2, false));
+        assert!(!speed.draw_at(t + STEP * 2, t, false));
+        assert!(speed.owed);
+        assert!(speed.update(&Preferences::default()));
+        assert!(!speed.owed);
+        assert!(speed.draw_at(t + STEP * 3, t, false));
     }
 
     #[test]

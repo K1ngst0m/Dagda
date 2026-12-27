@@ -7,12 +7,15 @@ import plistlib
 from pathlib import Path
 import shutil
 import subprocess
-import tarfile
+import sys
 import tempfile
 import tomllib
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "engine/scripts"))
+import linux_package
+
 DIST = ROOT / "dist"
 # Cargo.toml is the single version source for archive names and bundle metadata.
 VERSION = tomllib.loads((ROOT / "Cargo.toml").read_text())["package"]["version"]
@@ -126,20 +129,17 @@ def package():
         p.error("Provide MoltenVK and its license together for macOS")
     if args.appimage and (win or mac):
         p.error("AppImage is a Linux distribution format")
-    if args.arm64 and (args.platform != "linux" or args.appimage):
-        p.error("--arm64 packages a Linux tar.gz")
     if bool(args.fonts) != bool(args.font_license):
         p.error("Provide the font directory and its license together")
-    with args.binary.open("rb") as stream:
-        if not mac and not stream.read(4).startswith(b"MZ" if win else b"\x7fELF"):
-            p.error("Binary and platform disagree")
-    target, suffix = {
+    linux = linux_package.target(p, args)
+    if win:
+        with args.binary.open("rb") as stream:
+            if stream.read(2) != b"MZ":
+                p.error("Binary and platform disagree")
+    target, suffix = linux or {
         "macos": ("aarch64-apple-darwin", "macOS-arm64"),
-        "linux": ("x86_64-unknown-linux-gnu", "Linux-x64"),
         "windows": ("x86_64-pc-windows-gnu", "Windows-x64"),
     }[args.platform]
-    if args.arm64:
-        target, suffix = "aarch64-unknown-linux-gnu", "Linux-arm64"
     stem = f"Dagda-{VERSION}-{suffix}"
     DIST.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=DIST) as tmp:
@@ -150,9 +150,10 @@ def package():
         else:
             exe = tree / ("dagda.exe" if win else "dagda")
             shutil.copy2(args.binary, exe)
-            strip = shutil.which("x86_64-w64-mingw32-strip" if win else
-                                 "aarch64-linux-gnu-strip" if args.arm64 else "strip")
-            if strip:
+            if linux:
+                exe.chmod(0o755)
+                linux_package.strip_debug(exe, args.arm64)
+            elif strip := shutil.which("x86_64-w64-mingw32-strip"):
                 subprocess.run([strip, "--strip-debug", exe], check=True)
         for doc in ("LICENSE","README.md","engine/vendor/LICENSE-zakuro","engine/vendor/LICENSE-uprising"):
             shutil.copy(ROOT / doc, tree)
@@ -188,9 +189,7 @@ def package():
                     if child.is_file():
                         z.write(child,child.relative_to(tree))
         else:
-            file=DIST/(stem+".tar.gz")
-            with tarfile.open(file,"w:gz") as tar:
-                tar.add(tree,arcname=stem)
+            file = linux_package.archive(DIST, tree)
         digest(file)
         if args.appimage:
             file=DIST/"Dagda-x86_64.AppImage"

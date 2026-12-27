@@ -90,7 +90,7 @@ pub struct Desktop {
     sound: Option<AudioStreamOwner>,
     pub(crate) playback: Playback,
     unpaced: bool,
-    deck_play: bool,
+    ramp_play: bool,
     fifo: bool,
     cadence: Cadence,
     deadline: Instant,
@@ -205,10 +205,7 @@ impl Desktop {
             sound,
             playback,
             unpaced: false,
-            deck_play: share
-                && !bounded
-                && (mido::pacing::steam_deck()
-                    || cfg!(all(target_os = "linux", target_arch = "aarch64"))),
+            ramp_play: share && !bounded && mido::pacing::prefer_ramp(),
             fifo: false,
             cadence: Cadence::default(),
             deadline: Instant::now(),
@@ -266,7 +263,7 @@ impl Desktop {
         );
         self.cadence.sampling(
             std::env::var_os("DAGDA_SAMPLING").as_deref(),
-            self.deck_play && self.menu.prefs.interpolation,
+            self.ramp_play && self.menu.prefs.interpolation,
         );
     }
 

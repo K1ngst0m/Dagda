@@ -12,9 +12,9 @@ pub(super) struct Scaled {
     pub(super) covered: Option<[usize; 4]>,
 }
 
-use mido::art::{blend, over, taps, Axis, UNIT};
+use mido::art::{blend, over, taps, UNIT};
 #[cfg(target_arch = "x86_64")]
-use mido::art::{blend_two, sample_pairs};
+use mido::art::{blend_two, sample_pairs, Axis};
 
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
