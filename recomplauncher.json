@@ -51,6 +51,7 @@
   },
   "saves": ["{data}/user"],
   "folders": {
+    "diagnostics": [{"path": "{data}/diagnostics"}],
     "saves": [{"path":"{data}/user"}],
     "backups": [{"path":"{data}/backups"}],
     "settings": [{"path":"{data}"}],
@@ -94,6 +95,17 @@
         {"label":"Play","args":[]},
         {"label":"Manage mods","args":["--manage-mods"]},
         {"label":"Safe mode","args":["--safe-mode"]}
+      ],
+      "group": "Launch"
+    },
+    {
+      "id": "diagnostics",
+      "label": "Diagnostics",
+      "help": "Turn on, reproduce the issue, then quit. The game opens the local ZIP folder. Turn off after testing. Nothing is uploaded.",
+      "in": "args",
+      "choices": [
+        {"label": "Off", "args": []},
+        {"label": "On", "args": ["--diagnose"]}
       ],
       "group": "Launch"
     },
@@ -280,6 +292,13 @@
     "done": ["{data}/setup.json"],
     "options": [
       {
+        "id": "diagnose",
+        "label": "Create a setup diagnostic ZIP",
+        "note": "Only for setup problems. Leave unchecked for normal installation.",
+        "default": false,
+        "args": ["--diagnose"]
+      },
+      {
         "id": "wardrobe",
         "label": "Install Wardrobe",
         "note": "Swaps a player outfit using your game files. Manage in F1 or L3 after installation.",
@@ -303,6 +322,7 @@
     ]
   },
   "actions": [
+    {"id": "reports", "label": "Open Diagnostic Reports", "open": "diagnostics"},
     {"id":"mods","label":"Open Mods Folder","open":"mods"},
     {"id":"textures","label":"Open Texture Packs Folder","open":"textures"},
     {"id":"saves","label":"Open Saves Folder","open":"saves"},

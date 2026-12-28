@@ -1,0 +1,43 @@
+name: Bug report
+description: Report a crash, visual glitch or other problem with Dagda.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ### Capture one run
+        Use the same game, settings and mods that show the problem. Choose **one** method.
+
+        - **RecompLauncher** — Open the game's settings and set **Launch → Diagnostics → On**. Press **Play**. For an error during setup, tick **Create a setup diagnostic ZIP** in Easy Setup instead.
+        - **Standalone** — Add `--diagnose` to your usual launch command or Steam launch options. For example, run `.\dagda.exe --diagnose` on Windows or `./dagda --diagnose` on Linux.
+
+        Reproduce the problem and quit. If the game crashes, launch it again. Turn Diagnostics off or remove the flag after testing.
+
+        Attach the ZIP for the affected run from the folder that opens. In RecompLauncher, use **Open Diagnostic Reports**. For standalone, run `dagda --logs` and look in **diagnostics**. Check the contents before sharing. Nothing is sent automatically. **Do not attach game files or saves.**
+
+        If your build lacks this option or the game never starts, you can still report the bug below.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened?
+      description: Tell us what you saw and what you expected.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we reproduce it?
+      description: Include the location, menu or action just before the problem. Mention how often it happens.
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Diagnostic ZIP
+      description: Drag the ZIP here. If unavailable, say why and include the game build, operating system and how you launched it.
+    validations:
+      required: true
+  - type: textarea
+    id: media
+    attributes:
+      label: Screenshots or video
+      description: Optional. A short clip is especially useful for flicker or timing issues. Hide personal information first.

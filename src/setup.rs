@@ -15,7 +15,7 @@ fn check<T>(input: &str, result: Result<T>) -> Result<T> {
 }
 
 pub fn run() -> Result<()> {
-    let mut args = std::env::args_os().skip(1);
+    let mut args = ::mido::support::diagnostics::arguments();
     let mut data = default_data();
     let (mut game, mut donor, mut archive) = (None, None, None);
     let mut dlc_path = None;

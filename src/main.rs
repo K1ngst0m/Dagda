@@ -50,6 +50,7 @@ use zakuro_core::{replay::Replay, FrameOutcome};
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const HELP: &str = "dagda --game <USA v2 .3ds or .cci> [--data <directory>] [--resolution 1..4]
     [--aspect 5:3|16:9|21:9|16:10] [--no-interpolation] [--fullscreen] [--headless --frames N] [--console] [--trace] [--replay inputs.txt | --raw-replay inputs.txt] [--dump 100,200] [--clock milliseconds]
+    --diagnose   Save a local support ZIP for this run. Use --logs to open the reports folder.
     --record NEW_FILE --data DIR    Record live guest input until exit or restart. Play with --raw-replay.
     [--dlc FILE | --no-dlc] [--jp-donor FILE] [--voice-locale en|ja] [--movie-policy auto|en|ja]
     [--text-locale LOCALE] [--ui-locale en|ja|zh-Hans]
@@ -135,7 +136,7 @@ impl Options {
         let mut record = None;
         let mut raw_replay = false;
         let mut dump = BTreeSet::new();
-        let mut args = env::args_os().skip(1);
+        let mut args = ::mido::support::diagnostics::arguments();
         while let Some(arg) = args.next() {
             let name = arg.to_string_lossy();
             let mut value = || {
@@ -493,7 +494,32 @@ fn play_session(
     let mut replay = options.replay.as_deref().map(Replay::open).transpose()?;
     let clock = hid::clock(replay.as_ref(), options.clock, options.record.is_some());
     let shared = desktop.as_ref().and_then(|d| d.shared.clone());
+    active.selection.diagnose();
     let mut system = engine::boot(options, clock, &mut active, shared, renderer)?;
+    use ::mido::support::diagnostics as diag;
+    let p = &options.prefs;
+    diag::display(
+        &system.gpu,
+        options.resolution,
+        p.full_screen(),
+        options.safe_mode,
+        p.volume,
+        p.mute,
+    );
+    diag::language("text", &p.text_locale);
+    diag::language("ui", &p.ui_locale);
+    diag::language("voice", &p.voice_locale);
+    diag::facts(&[
+        ("dlc_mounted", system.dlc.len() as u64),
+        ("dlc_warning", options.dlc_error.is_some() as u64),
+        ("filter", p.filter as u64),
+        ("filter_layers", p.layers() as u64),
+        ("ui_scale", p.ui_scale as u64),
+        (
+            "texture_pack",
+            active.live_textures.mounted().is_some() as u64,
+        ),
+    ]);
     if let Some(d) = desktop.as_mut() {
         d.playback.renderer(system.gpu.draws_on_gpu());
     }

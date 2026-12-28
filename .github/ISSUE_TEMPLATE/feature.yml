@@ -1,0 +1,15 @@
+name: Feature request
+description: Suggest an improvement to Dagda. No diagnostics needed.
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: What would you like to do?
+      description: Describe the situation and how this would help you.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: How should it work?
+      description: Optional. Include an example if helpful.

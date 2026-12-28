@@ -76,6 +76,7 @@ pub fn boot(
             })
             .flatten()
     });
+    crate::mods::textures::Library::diagnose(data);
     let managed = if options.safe_mode || options.console || active.selection.failure().is_some() {
         None
     } else {

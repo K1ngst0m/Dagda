@@ -114,13 +114,20 @@ If the game closes unexpectedly during startup, launch it again. After an interr
 
 To request the separate device directly, set the environment variable `MIDO_RENDERER=upload`. In Steam on Linux, enter `MIDO_RENDERER=upload %command%` in Launch Options. Remove the override to restore automatic selection. As a last resort, `MIDO_RENDERER=software` runs at 1×. Slow systems may skip pictures and stretch or briefly repeat audio while rendering catches up.
 
-### Reporting a startup problem
+### Reporting a problem
+
+To [report a bug](https://github.com/K1ngst0m/Dagda/issues/new?template=bug.yml), capture one run with the same settings and mods.
+
+- **RecompLauncher** — Select **Launch → Diagnostics → On** in game settings, then press **Play**. For a setup failure, tick **Create a setup diagnostic ZIP** during Easy Setup instead.
+- **Standalone or Steam** — Add `--diagnose` to your usual launch arguments. For example, use `.\dagda.exe --diagnose` on Windows or `./dagda --diagnose` on Linux.
+
+Reproduce the problem and quit. The diagnostics folder opens automatically on desktop. You can also select **Open Diagnostic Reports** in RecompLauncher or run `--logs` in standalone mode. After a crash, relaunch to find the interrupted run. Turn off Diagnostics or remove the flag when done. The ZIP under **diagnostics** includes local session events, selected technical settings and runtime counters. It excludes raw commands, personal paths, saves and game files. Review it before attaching it to your issue. Nothing is uploaded automatically.
 
 Run `dagda --logs` to open the report folder, even if the game never reaches the title screen. On Windows you can also open `%APPDATA%\Mido\reports\Dagda`. On Linux use `$XDG_DATA_HOME/Mido/reports/Dagda` (normally `~/.local/share/Mido/reports/Dagda`).
 
 The error dialog offers **Open logs** and **Copy report**. For a sudden exit, look for the session at the time of the failure. The next launch marks an unfinished session as `interrupted`. A forced exit can also leave that marker. A failure before the program starts can leave no report.
 
-Review the file before attaching it to an issue. Include what you did, your OS, whether you used Steam Game Mode or RecompLauncher, and the exact build. Reports stay local. The game keeps up to ten recent logs, each limited to 32 KiB. Please keep game files and saves private.
+If you cannot generate a ZIP, describe the problem and include your OS, build and launch method. Reports stay local. The game keeps up to ten recent logs, each limited to 32 KiB. Please keep game files and saves private.
 
 ## Playthrough status
 
