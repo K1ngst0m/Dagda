@@ -4,7 +4,7 @@
 >
 > Adapting the 3DS layouts and controls to a single screen takes a lot of work. With limited time, I’ve been able to polish some screens more than others. A few are still basic while I look for a better approach.
 >
-> If something looks off or feels awkward to use, please [open an issue](https://github.com/K1ngst0m/Dagda/issues). Design ideas are welcome too. Your feedback helps me refine the UI.
+> If something looks off or feels awkward to use, please [open an issue](https://github.com/K1ngst0m/Dagda/issues/new?template=ui-ux.yml). Design ideas are welcome too. Your feedback helps me refine the UI.
 
 Native PC port of *Shin Megami Tensei IV: Apocalypse* (*Shin Megami Tensei IV: FINAL* / 真・女神転生IV FINAL).
 

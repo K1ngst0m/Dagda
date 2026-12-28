@@ -1,0 +1,27 @@
+name: "🎨 UI / UX Feedback"
+description: Share feedback on the single-screen layout or controls. No logs needed.
+labels: ["ui/ux"]
+body:
+  - type: textarea
+    id: screen
+    attributes:
+      label: "🖼️ Which screen?"
+      description: |
+        Please attach a screenshot or short video. Feel free to highlight the area you’d like to see improved.
+        If you can’t share one, briefly describe how to find the screen.
+    validations:
+      required: true
+  - type: textarea
+    id: feedback
+    attributes:
+      label: "💬 What feels wrong?"
+      description: What looks off, feels confusing, or is awkward to use?
+    validations:
+      required: true
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: "💡 Suggested improvement (optional)"
+      description: Ideas, mockups, and examples from other games are welcome.
+    validations:
+      required: false
