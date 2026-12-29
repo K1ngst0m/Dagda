@@ -175,17 +175,43 @@ impl Ui {
         alpha: f32,
         rotation: Option<(f32, i32, i32)>,
     ) {
+        self.sampled_sprite(false, key, crop, dest, tint, alpha, rotation)
+    }
+
+    pub(super) fn sampled_sprite(
+        &mut self,
+        pixel_art: bool,
+        key: &str,
+        crop: [i32; 4],
+        dest: [i32; 4],
+        tint: u32,
+        alpha: f32,
+        rotation: Option<(f32, i32, i32)>,
+    ) {
         if party_glow(key, crop) && rotation.is_none() {
             self.damage.track(&mut self.canvas, dest, false);
             if !self.damage.begin_draw(dest) {
                 return;
             }
-            return self.paint_sprite(key, crop, dest, tint, alpha, None);
+            return self.paint_sprite(key, crop, dest, tint, alpha, None, FilterQuality::Bilinear);
         }
         if let Some((_, cx, cy)) = rotation {
             self.damage.rotated(dest, cx, cy);
         } else if !self.damage.begin_draw(dest) {
             return;
+        }
+        // The ordinary cache stores bilinearly scaled sprites. Keep the
+        // inset's black pixel borders intact, including on rotating marks.
+        if pixel_art {
+            return self.paint_sprite(
+                key,
+                crop,
+                dest,
+                tint,
+                alpha,
+                rotation,
+                FilterQuality::Nearest,
+            );
         }
         if rotation.is_none() && dest[2] * dest[3] >= 256 {
             if let Some((&name, _)) = self.art.sheets.get_key_value(key) {
@@ -193,12 +219,28 @@ impl Ui {
                     Layer::Sprite(name, crop, tint, alpha.to_bits()),
                     dest,
                     |ui| {
-                        ui.paint_sprite(key, crop, dest, tint, alpha, None);
+                        ui.paint_sprite(
+                            key,
+                            crop,
+                            dest,
+                            tint,
+                            alpha,
+                            None,
+                            FilterQuality::Bilinear,
+                        );
                     },
                 );
             }
         }
-        self.paint_sprite(key, crop, dest, tint, alpha, rotation)
+        self.paint_sprite(
+            key,
+            crop,
+            dest,
+            tint,
+            alpha,
+            rotation,
+            FilterQuality::Bilinear,
+        )
     }
 
     fn paint_sprite(
@@ -209,6 +251,7 @@ impl Ui {
         tint: u32,
         alpha: f32,
         rotation: Option<(f32, i32, i32)>,
+        quality: FilterQuality,
     ) {
         let Some(sheet) = self.art.sheets.get(key) else {
             return;
@@ -251,7 +294,8 @@ impl Ui {
             }
         }
         let [x, y, w, h] = dest;
-        if let Some((a, cx, cy)) = rotation {
+        if rotation.is_some() || matches!(quality, FilterQuality::Nearest) {
+            let (a, cx, cy) = rotation.unwrap_or((0., x, y));
             let tf = Transform::from_scale(
                 w as f32 / piece.width() as f32,
                 h as f32 / piece.height() as f32,
@@ -265,7 +309,7 @@ impl Ui {
                 piece.as_ref(),
                 &PixmapPaint {
                     opacity: alpha,
-                    quality: FilterQuality::Bilinear,
+                    quality,
                     ..Default::default()
                 },
                 tf,

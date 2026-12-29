@@ -70,7 +70,7 @@ Check the detected count under **Add-On Content**, then load your existing save.
 
 ### Exploring in 3D
 
-Move with **WASD** and look around with the mouse or right stick. Left-click to attack, right-click to center and press **E** or Enter to interact. Remapping Confirm or R disables the extra E shortcut. Hold **Alt** for the cursor or press **M** for Mapper. Menus, dialogue and battles release the cursor automatically.
+Move with **WASD** and look around with the mouse or right stick. Left-click to attack, right-click to center and press **E** or Enter to interact. Remapping Confirm or R disables the extra E shortcut. Hold **Alt** for the cursor or press **M** or **Select / View** for Mapper. Press **N** or click the right stick (**R3**) to switch the local minimap between close and wide views. Menus, dialogue and battles release the cursor automatically.
 
 Open **F1 or L3 → Camera** to adjust mouse sensitivity, invert Y or restore horizontal stick turning and left-button dragging with **Classic**.
 

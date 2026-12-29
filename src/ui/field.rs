@@ -338,6 +338,10 @@ impl Ui {
             }
         }
     }
+    pub fn toggle_minimap(&mut self) {
+        self.close_minimap = !self.close_minimap;
+        self.invalidate();
+    }
     pub(super) fn field(&mut self, game: &Game) {
         // The scan report occupies the right side of the scene. Keep the
         // chart above the hunter's head until the map is interactive again.
@@ -349,6 +353,7 @@ impl Ui {
             return;
         };
         let big = map.open;
+        let local = !big && map.world.is_none() && map.scanning.is_none();
         // Relic totals and the crawl camera take over the chart area.
         // Neither modal needs the map or a separate control strip.
         if !big
@@ -389,7 +394,13 @@ impl Ui {
                 },
                 cx: map.x,
                 cy: map.y,
-                zoom: if map.world.is_some() { 1. } else { 0.84 },
+                zoom: if local && self.close_minimap {
+                    1.25
+                } else if map.world.is_some() {
+                    1.
+                } else {
+                    0.84
+                },
             }
         };
         let Plane { l, t, w, h, .. } = view;
@@ -505,7 +516,13 @@ impl Ui {
             .map(|m| view.destination(m.x, m.y))
             .collect();
         view.separate(&mut pins);
-        let radius = if big { 11 } else { 8 };
+        let radius = if local && self.close_minimap {
+            12
+        } else if big {
+            11
+        } else {
+            8
+        };
         for marker in &map.markers {
             let (x, y) = view.screen(marker.x, marker.y);
             if tracked(&marker)
@@ -528,7 +545,8 @@ impl Ui {
                 let (width, height) = marker_size(w, h, r * 2 + 1);
                 let (left, top) = (x - width / 2, y - height / 2);
                 self.shade(left - 1, top - 1, width + 2, height + 2, BG, 218);
-                self.art(
+                self.sampled_sprite(
+                    local,
                     "map",
                     [u, v, w, h],
                     [left, top, width, height],
@@ -548,12 +566,14 @@ impl Ui {
                         _ => 0xffffff,
                     },
                     1.,
+                    None,
                 );
             }
         }
         for &(x, y, bearing) in &pins {
             if let Some(angle) = bearing {
-                self.sprite(
+                self.sampled_sprite(
+                    local,
                     "compass",
                     [10, 2, 12, 7],
                     [x - 7, y + 10, 14, 9],
@@ -562,12 +582,14 @@ impl Ui {
                     Some((angle, x, y)),
                 );
             }
-            self.art(
+            self.sampled_sprite(
+                local,
                 "map",
                 [66, 79, 20, 20],
                 [x - 10, y - 10, 20, 20],
                 0xffffff,
                 1.,
+                None,
             );
         }
         if let Some(region) = map.world.as_ref().filter(|r| r.names) {
@@ -671,7 +693,8 @@ impl Ui {
             let facing = Some((-(map.heading as f32), x, y));
             let c = 0x12e6ff;
             if view.contains(x, y, 22) {
-                self.sprite(
+                self.sampled_sprite(
+                    local,
                     "compass",
                     [1, 11, 28, 21],
                     [x - 16, y, 32, 24],
@@ -680,7 +703,8 @@ impl Ui {
                     facing,
                 );
             }
-            self.sprite(
+            self.sampled_sprite(
+                local,
                 "compass",
                 [10, 2, 12, 7],
                 [x - 8, y + 6, 16, 10],
@@ -688,7 +712,15 @@ impl Ui {
                 1.,
                 facing,
             );
-            self.art("compass", [0, 0, 10, 10], [x - 6, y - 6, 12, 12], c, 1.);
+            self.sampled_sprite(
+                local,
+                "compass",
+                [0, 0, 10, 10],
+                [x - 6, y - 6, 12, 12],
+                c,
+                1.,
+                None,
+            );
         }
         if big {
             self.label(

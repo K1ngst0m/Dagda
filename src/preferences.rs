@@ -207,8 +207,8 @@ pub const ACTIONS: [(&str, Pad, Key, Button); 13] = [
     ("L", Pad::L, Key::Q, Button::LeftShoulder),
     ("R", Pad::R, Key::E, Button::RightShoulder),
     ("Start", Pad::START, Key::F, Button::Start),
-    ("Select", Pad::SELECT, Key::R, Button::Back),
-    ("Mapper", Pad::ZL, Key::M, Button::RightStick),
+    ("Select", Pad::SELECT, Key::R, Button::RightStick),
+    ("Mapper", Pad::ZL, Key::M, Button::Back),
     ("Up", Pad::UP, Key::Up, Button::DPadUp),
     ("Down", Pad::DOWN, Key::Down, Button::DPadDown),
     ("Left", Pad::LEFT, Key::Left, Button::DPadLeft),
@@ -400,13 +400,18 @@ impl Menu {
                 .and_then(|s| Key::from_name(s))
                 .unwrap_or(k)
         });
-        let buttons = ACTIONS.map(|(s, _, _, b)| {
-            prefs
+        // An older partial profile may bind Mapper to the new zoom default.
+        // Resolve collisions just like a live rebind so one press has one owner.
+        let mut buttons = ACTIONS.map(|a| a.3);
+        for (row, (name, ..)) in ACTIONS.iter().enumerate() {
+            if let Some(b) = prefs
                 .gamepad
-                .get(s)
+                .get(*name)
                 .and_then(|s| Button::from_string(s))
-                .unwrap_or(b)
-        });
+            {
+                mido::assign(&mut buttons, row, b);
+            }
+        }
         Self {
             staged: prefs.clone(),
             pick_donor: false,
@@ -662,7 +667,11 @@ impl Menu {
             Page::Keys | Page::Buttons => (0..self.binding_count())
                 .map(|i| {
                     (
-                        crate::i18n::binding(default_key(i).0).into(),
+                        if self.page == Page::Buttons && ACTIONS[i].1 == Pad::SELECT {
+                            format!("{} / {}", crate::i18n::SELECT, crate::i18n::ZOOM)
+                        } else {
+                            crate::i18n::binding(default_key(i).0).into()
+                        },
                         if self.listening && self.row == i {
                             "...".into()
                         } else if self.page == Page::Keys {
@@ -1339,11 +1348,24 @@ mod tests {
     }
 
     #[test]
-    fn mapper_can_swap_keys_and_stick_clicks() -> Result<()> {
+    fn legacy_mapper_button_does_not_also_zoom() {
+        let mut prefs = Preferences::default();
+        prefs
+            .gamepad
+            .insert("Mapper".into(), Button::RightStick.string());
+        let menu = Menu::new(prefs, PathBuf::new());
+        assert_eq!(menu.buttons[MAPPER], Button::RightStick);
+        assert_eq!(menu.buttons[7], Button::Back);
+    }
+
+    #[test]
+    fn mapper_can_swap_keys_and_buttons() -> Result<()> {
         let tmp = tempfile::tempdir()?;
         let mut menu = Menu::new(Preferences::default(), tmp.path().to_owned());
         menu.toggle();
         assert_eq!(ACTIONS[MAPPER].1, Pad::ZL);
+        assert_eq!(menu.buttons[MAPPER], Button::Back);
+        assert_eq!(menu.buttons[7], Button::RightStick);
         for page in [Page::Keys, Page::Buttons] {
             menu.page = page;
             menu.row = MAPPER;
@@ -1353,7 +1375,7 @@ mod tests {
         menu.toggle();
         let m = Menu::new(Preferences::load(tmp.path())?, tmp.path().to_owned());
         assert_eq!((m.keys[MAPPER], m.buttons[MAPPER]), (Key::I, Button::North));
-        assert_eq!((m.keys[2], m.buttons[2]), (Key::M, Button::RightStick));
+        assert_eq!((m.keys[2], m.buttons[2]), (Key::M, Button::Back));
         Ok(())
     }
     #[test]

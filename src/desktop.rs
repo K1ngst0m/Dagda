@@ -108,6 +108,9 @@ pub struct Desktop {
     pub muted: bool,
     speed: speed::Speed,
     pub toggle_map: bool,
+    pub local_minimap: bool,
+    pub scale_tap: bool,
+    scale_button: bool,
     pub audio_frames: u64,
     pub presented: u64,
     pub input: InputState,
@@ -225,6 +228,9 @@ impl Desktop {
             muted: prefs.mute,
             speed: Default::default(),
             toggle_map: false,
+            local_minimap: false,
+            scale_tap: false,
+            scale_button: false,
             audio_frames: 0,
             presented: 0,
             input: InputState::default(),
@@ -699,6 +705,7 @@ impl Desktop {
         self.confirm_text = None;
         self.clicked = false;
         self.toggle_map = false;
+        self.scale_tap = false;
         let mut extra = Pad::empty();
         let mut taps = Taps::default();
         loop {
@@ -817,10 +824,20 @@ impl Desktop {
                             repeat: false,
                             ..
                         } => {
+                            if self.local_minimap && key == Key::N && !self.menu.keys.contains(&key)
+                            {
+                                self.scale_tap = true;
+                            }
                             taps.keyboard |= self.keyboard_buttons(|k| k == key);
                         }
                         Event::GamepadButtonDown { button, .. } => {
-                            taps.controller |= self.gamepad_buttons(|b| b == button);
+                            let action = self.gamepad_buttons(|b| b == button);
+                            if self.local_minimap && action.contains(Pad::SELECT) {
+                                self.scale_tap = true;
+                                self.scale_button = true;
+                            } else {
+                                taps.controller |= action;
+                            }
                         }
                         _ => {}
                     }
@@ -1018,7 +1035,13 @@ impl Desktop {
         } else {
             self.read_pad()
         };
+        // Don't emit a guest Select or a second tap when the HUD changes.
+        if self.scale_button {
+            self.scale_button = self.input.buttons.contains(Pad::SELECT);
+            self.input.buttons.remove(Pad::SELECT);
+        }
         if self.neutral || !self.focus || self.naming || request.is_some() {
+            self.scale_tap = false;
             self.taps = Taps::default();
         } else {
             self.input.buttons = self.taps.sample(taps, self.input.buttons);
@@ -1823,7 +1846,7 @@ fn virtual_pad_round_trip(host: &mut Desktop) -> crate::Result<()> {
     let second = connect()?;
     let spare = hub.open(second.id())?;
     assert!(host.poll(None)?);
-    spare.set_virtual_button(Button::RightStick as u32, true)?;
+    spare.set_virtual_button(Button::Back as u32, true)?;
     assert!(host.poll(None)?);
     assert!(!host.toggle_map);
     drop(stick);

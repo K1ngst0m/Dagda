@@ -694,6 +694,8 @@ fn play_session(
                     && observer.view.page == game::Page::Field
                     && observer.view.choice.is_none()
                     && observer.map.as_ref().is_some_and(map::Map::free_look);
+                host.local_minimap =
+                    host.field_camera && observer.map.as_ref().is_some_and(|m| m.world.is_none());
                 if !host.poll(system.keyboard_request())? {
                     if let Some(restart) = host.menu.restart.take() {
                         if replay.is_none() {
@@ -775,6 +777,9 @@ fn play_session(
                 && replay.is_none()
             {
                 toggle = host.map_input(observer.map.as_ref());
+                if host.scale_tap && !toggle && !host.peek {
+                    ui.as_mut().unwrap().toggle_minimap();
+                }
                 if observer.map.as_ref().is_some_and(map::Map::free_look) {
                     turn = host.turn_delta();
                 } else {
