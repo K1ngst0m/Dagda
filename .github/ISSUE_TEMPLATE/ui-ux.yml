@@ -2,6 +2,10 @@ name: "🎨 UI / UX Feedback"
 description: Share feedback on the single-screen layout or controls. No logs needed.
 labels: ["ui/ux"]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        [See an example of UI feedback about minimap icons in Dagda](https://github.com/K1ngst0m/Dagda/issues/9).
   - type: textarea
     id: screen
     attributes:
