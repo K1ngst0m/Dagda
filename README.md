@@ -92,6 +92,12 @@ Save first. Open **L3 or F1 → Mods → Manage mods**. Choose **Browse with con
 
 **In use** shows what loaded this session. Review pending changes and choose **Apply and restart**. If two packages conflict, your previous setup stays in place. Switch one off and retry. For a missing dependency, enable it first. In **Manage mods → Change load order**, select the required package and move it above the one that needs it.
 
+### Optional screen effects
+
+The USA v2 game supports two optional packages in `examples/mods`. Open **F1 or L3 → Mods → Manage mods**, install one ZIP, then choose **Apply and restart**. Choose `Dagda-focus.zip` to reduce edge doubling while keeping the glow, or `Dagda-clear.zip` to remove bloom for a darker picture. Disable the first package before trying the other. Disable both to restore the original lighting.
+
+Thanks to the [community ghosting fix](https://gbatemp.net/threads/shin-megami-tensei-iv-and-iv-a-ghosting-fix.684175/) for the patch locations.
+
 ### Russian text and interface
 
 The importer recognizes the `SMT4A_RU_EN_Audio_MOD.zip` edition linked in [issue 6](https://github.com/K1ngst0m/Dagda/issues/6). Use the original ZIP and select Russian text with `--text-locale ru`. It reads a single set of messages, tables, artwork and fonts. The game keeps its USA v2 code and existing movies, scripts and DLC. Select Russian separately for the interface and game text under Languages, or use `--ui-locale ru --text-locale ru`. The interface works without the optional game translation.

@@ -146,6 +146,9 @@ def package():
             out = tree / source.relative_to(ROOT)
             out.parent.mkdir(exist_ok=True,parents=True)
             shutil.copy(source, out)
+        for name in ("Dagda-focus.zip", "Dagda-clear.zip"):
+            source = ROOT / "examples" / "mods" / name
+            shutil.copyfile(source, tree / source.relative_to(ROOT))
         if args.fonts:
             dest = exe / "Contents/Resources/fonts" if mac else tree / "fonts"
             dest.mkdir(parents=True)
