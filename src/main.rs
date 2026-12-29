@@ -53,7 +53,7 @@ const HELP: &str = "dagda --game <USA v2 .3ds or .cci> [--data <directory>] [--r
     --diagnose   Save a local support ZIP for this run. Use --logs to open the reports folder.
     --record NEW_FILE --data DIR    Record live guest input until exit or restart. Play with --raw-replay.
     [--dlc FILE | --no-dlc] [--jp-donor FILE] [--voice-locale en|ja] [--movie-policy auto|en|ja]
-    [--text-locale LOCALE] [--ui-locale en|ja|zh-Hans]
+    [--text-locale LOCALE] [--ui-locale en|ja|zh-Hans|ru]
     [--profile profile.toml | --safe-mode] [--manage-mods]
     --prepare --game FILE [--dlc FILE] [--jp-donor FILE] [--install-mod ZIP] [--install-textures ZIP_OR_FOLDER]
     --backup | --list-backups | --restore <id>    Manage saves under --data

@@ -20,7 +20,39 @@ const FONTS: &[&str] = &[
 ];
 const TITLE_NAME: &str = "Dagda USA v2";
 const ARCHIVE: bool = true;
-const TRANSLATIONS: &[install::Translation] = &[];
+// The two console layouts share a text set. Keep USA v2 code, scripted
+// events, the packed game archive, films and any separately installed DLC.
+const TRANSLATIONS: &[install::Translation] = &[install::Translation {
+    id: "smt-iva-ru",
+    version: "1.0",
+    locale: "ru",
+    archive: "3c81b2cc631545a7d941713a178d7090d98f04359149f2f0c29dc2422860162d",
+    mirror: Some((
+        "NINTENDO 3DS/luma/titles/000400000019A200/romfs/",
+        971450725,
+    )),
+    code: CODE_SHA,
+    resources: "9aacc077e4eea237f7d5ce8edb5798930a5abc7ff156c8ac4167c7519b05eb23",
+}];
+
+#[test]
+fn russian_mirror_never_installs_a_guest_executable() -> Result<()> {
+    let t = &TRANSLATIONS[0];
+    let manifest: Manifest = toml::from_str(&t.manifest())?;
+    install::check_manifest(&manifest)?;
+    assert!(manifest.code_patch.is_none());
+    assert_eq!(manifest.language.unwrap().locale, "ru");
+    assert!(install::permitted_size(971450725));
+    assert!(!install::permitted_size(971450726));
+    assert!(install::translation(&"0".repeat(64)).is_none());
+    Ok(())
+}
+fn normalize_archive(_: &mut fs::File, _: &dyn Fn(u8) -> bool) -> Result<Option<fs::File>> {
+    Ok(None)
+}
+fn extended_patch(_: &[u8], _: &[u8]) -> Result<Option<Vec<u8>>> {
+    Ok(None)
+}
 const EXTRA_EXTENSIONS: &[&str] = &[];
 pub type Extra = ();
 fn inspect_extra(_: &Path, _: &Path, _: fs::File, _: &dyn Fn(u8) -> bool) -> Result<Option<Extra>> {

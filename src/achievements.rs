@@ -4,73 +4,40 @@ use crate::{
     game::{Game, Page},
     Options,
 };
-use std::ffi::{c_char, c_int, c_void, CStr};
+use std::ffi::CStr;
 use zakuro_core::memory::Memory;
-
-type Reader = unsafe extern "C" fn(u32, *mut u8, u32, *mut c_void) -> u32;
-unsafe extern "C" {
-    fn rl_ach_set_info(id: *const c_char, version: *const c_char);
-    fn rl_ach_init(console: *const c_char, reader: Option<Reader>, data: *mut c_void) -> c_int;
-    fn rl_ach_frame();
-    fn rl_ach_save_loaded();
-    fn rl_ach_event(name: *const c_char);
-    fn rl_ach_casual(reason: *const c_char);
-    fn rl_ach_shutdown();
-}
-
+#[path = "../engine/adapters/achievements.rs"]
+mod sdk;
 pub struct Session {
     tracker: Tracker,
-    modified: bool,
+    sdk: sdk::Channel,
 }
-
 impl Session {
     pub fn start(options: &Options) -> Option<Self> {
-        let set = |key| std::env::var_os(key).is_some_and(|s| !s.is_empty());
-        let launcher = set("RL_SESSION");
-        // A replay must never reach a player's profile, even if the process
-        // inherited a launcher session and Test Mode was requested as well.
-        if options.verify
-            || (launcher && (options.headless || options.replay.is_some()))
-            || (!launcher && !set("RL_ACH_TEST"))
-        {
+        if options.verify || options.record.is_some() {
             return None;
         }
-        let version = concat!(env!("CARGO_PKG_VERSION"), "\0");
-        // The SDK is process-global. run_with owns it on the main thread,
-        // across soft restarts. All strings have static storage, no callbacks.
-        unsafe {
-            rl_ach_set_info(c"dagda".as_ptr(), version.as_ptr().cast());
-            rl_ach_init(c"".as_ptr(), None, std::ptr::null_mut());
-            if cfg!(debug_assertions)
-                || options.clock.is_some()
-                || options.trace
-                || options.frames.is_some()
-                || options.replay.is_some()
-            {
-                rl_ach_casual(c"debug".as_ptr());
-            }
-        }
+        let sdk = sdk::Channel::start(
+            c"dagda",
+            options.headless || options.replay.is_some(),
+            options.clock.is_some() || options.trace || options.frames.is_some(),
+        )?;
         Some(Self {
+            sdk,
             tracker: Tracker::default(),
-            modified: false,
         })
     }
-
     pub fn boot(&mut self, modified: bool) {
         self.tracker.reset();
-        if modified && !self.modified {
-            unsafe { rl_ach_casual(c"mods".as_ptr()) };
-            self.modified = true;
-        }
+        self.sdk.mods(modified);
     }
-
     pub fn tick(&mut self, m: &Memory, game: &Game) {
-        unsafe { rl_ach_frame() };
+        self.sdk.frame();
         let view = game.view;
         // Load mode 9 is the successful read, after the confirmation and
         // archive access. A cursor over a slot (mode 4) isn't a load.
         if self.tracker.loading(view.page, view.mode) {
-            unsafe { rl_ach_save_loaded() };
+            self.sdk.loaded();
         }
         if view.page == Page::Load && view.mode == 9 {
             // The live record briefly becomes a level-one placeholder as
@@ -90,14 +57,7 @@ impl Session {
             p.whisper = view.page == Page::Whisper;
             p
         });
-        self.tracker
-            .observe(current, |name| unsafe { rl_ach_event(name.as_ptr()) });
-    }
-}
-
-impl Drop for Session {
-    fn drop(&mut self) {
-        unsafe { rl_ach_shutdown() };
+        self.tracker.observe(current, |name| self.sdk.event(name));
     }
 }
 

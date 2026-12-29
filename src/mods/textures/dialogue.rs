@@ -4,6 +4,7 @@ use zakuro_gpu::pack::{DialogueSheet, Pack, Picture};
 
 const NAMES: u64 = 0x329A_B6F3_C8A0_5953;
 const PUNCTUATION: u64 = 0x199C_3A6A_BD88_63F1;
+const PREFIX: u64 = 0x71B5_988C_6C5B_B384;
 const BODY: u64 = 0xD1C9_4625_8B1C_2E01;
 
 const MARKS: &[(u32, u8)] = &[
@@ -59,7 +60,7 @@ pub(crate) const SHEETS: &[DialogueSheet] = &[
         25..=50 => Some(b'a' + (i - 25) as u8),
         _ => None,
     }),
-    sheet(0x71B5_988C_6C5B_B384, |i| match i {
+    sheet(PREFIX, |i| match i {
         94..=103 => Some(b'0' + (i - 94) as u8),
         104 => Some(b'A'),
         _ => None,
@@ -70,6 +71,24 @@ pub(crate) const SHEETS: &[DialogueSheet] = &[
 ];
 
 pub(crate) fn complete(pack: &mut Pack) {
+    if mido::support::diagnostics::enabled() {
+        mido::support::diagnostics::facts(&[
+            ("dialogue_body_indexed", pack.indexed_sheet(BODY) as u64),
+            ("dialogue_prefix_indexed", pack.indexed_sheet(PREFIX) as u64),
+            (
+                "dialogue_marks_indexed",
+                pack.indexed_sheet(PUNCTUATION) as u64,
+            ),
+            ("dialogue_donor_indexed", pack.indexed_sheet(NAMES) as u64),
+            (
+                "dialogue_speaker_indexed",
+                pack.indexed_sheet(SHEETS[0].hash) as u64,
+            ),
+        ]);
+    }
+    // The A and digits immediately preceding the body occupy a separate
+    // sheet. Only transfer their matching cells when that sheet is absent.
+    pack.derive_atlas(PREFIX, NAMES, (256, 128), prefix);
     pack.derive_atlas(PUNCTUATION, NAMES, (256, 128), |out, src| {
         // The other cells are kana and full-width symbols. Keep them
         // untouched even when an ASCII symbol looks similar.
@@ -79,6 +98,13 @@ pub(crate) fn complete(pack: &mut Pack) {
     });
     pack.derive_atlas(BODY, NAMES, (256, 128), |out, src| latin(out, src, true));
     pack.derive_atlas(NAMES, BODY, (256, 128), |out, src| latin(out, src, false));
+}
+
+fn prefix(out: &mut [u8], src: &Picture) {
+    for digit in 0..10 {
+        cell(out, src, usize::from(b'0' - b' ') + digit, 94 + digit);
+    }
+    cell(out, src, usize::from(b'A' - b' '), 104);
 }
 
 fn latin(out: &mut [u8], src: &Picture, to_body: bool) {
@@ -120,6 +146,11 @@ fn two_font_orders_share_only_matching_letters() {
     latin(&mut out.texels, &src, true);
     for (i, want) in [(0, 34), (24, 58), (25, 65), (50, 90), (51, 255)] {
         assert_eq!(out.texels[at(i)], want);
+    }
+    let mut first = page(253);
+    prefix(&mut first.texels, &src);
+    for (i, want) in [(0, 253), (93, 253), (94, 16), (103, 25), (104, 33)] {
+        assert_eq!(first.texels[at(i)], want);
     }
     let mut back = page(254);
     latin(&mut back.texels, &out, false);

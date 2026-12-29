@@ -1110,9 +1110,9 @@ impl Menu {
                         2 => (&mut self.staged.movie_policy, &["auto", "en", "ja"]),
                         3 => (
                             &mut self.staged.text_locale,
-                            &["en", "ja", "zh-Hans", "ko", "fr", "de", "es", "it"],
+                            &["en", "ja", "zh-Hans", "ko", "fr", "de", "es", "it", "ru"],
                         ),
-                        4 => (&mut self.staged.ui_locale, &["en", "ja", "zh-Hans"]),
+                        4 => (&mut self.staged.ui_locale, &["en", "ja", "zh-Hans", "ru"]),
                         5 if d == Accept => {
                             if let Err(e) = self.staged.write(&self.data) {
                                 self.notice = e.to_string();

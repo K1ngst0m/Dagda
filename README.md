@@ -92,6 +92,10 @@ Save first. Open **L3 or F1 → Mods → Manage mods**. Choose **Browse with con
 
 **In use** shows what loaded this session. Review pending changes and choose **Apply and restart**. If two packages conflict, your previous setup stays in place. Switch one off and retry. For a missing dependency, enable it first. In **Manage mods → Change load order**, select the required package and move it above the one that needs it.
 
+### Russian text and interface
+
+The importer recognizes the `SMT4A_RU_EN_Audio_MOD.zip` edition linked in [issue 6](https://github.com/K1ngst0m/Dagda/issues/6). Use the original ZIP and select Russian text with `--text-locale ru`. It reads a single set of messages, tables, artwork and fonts. The game keeps its USA v2 code and existing movies, scripts and DLC. Select Russian separately for the interface and game text under Languages, or use `--ui-locale ru --text-locale ru`. The interface works without the optional game translation.
+
 ### RecompLauncher
 
 Easy Setup checks your game files. Choose an optional Dagda mod ZIP or tick a bundled mod to install it. In **Startup**, select **Manage mods** to review packages before playing, or **Safe mode** to skip custom settings, mods and Japanese resources. Switch back to **Play** for normal startup.
