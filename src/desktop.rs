@@ -805,6 +805,9 @@ impl Desktop {
                     // not queue a four-tick command for the resumed game.
                     extra = Pad::empty();
                     if self.menu_event(&event)? {
+                        if self.menu.restart.is_none() {
+                            stop_reason("menu");
+                        }
                         return Ok(false);
                     }
                     continue;
@@ -868,6 +871,11 @@ impl Desktop {
                         ..
                     } => {
                         if !self.menu.busy {
+                            stop_reason(if matches!(event, Event::Quit { .. }) {
+                                "sdl-quit"
+                            } else {
+                                "window-close"
+                            });
                             return Ok(false);
                         }
                         if !self.menu.open {
@@ -2174,4 +2182,11 @@ fn localized_guest_menus() -> crate::Result<()> {
         );
     }
     Ok(())
+}
+
+// Record an accepted request only. Save I/O can defer a close, and a
+// settings restart returns through the same polling interface as a quit.
+fn stop_reason(reason: &'static str) {
+    eprintln!("desktop_stop={reason}");
+    ::mido::support::backend("desktop-stop", reason);
 }

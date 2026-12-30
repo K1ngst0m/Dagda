@@ -407,6 +407,9 @@ fn run_with(
         }
         let Some((restart, prefs)) = play(&mut options, &mut before_poll, &mut achievements)?
         else {
+            // completed= is emitted before guest and GPU teardown.
+            ::mido::support::stage("session released");
+            eprintln!("session_released=true");
             return Ok(());
         };
         // All guest handles and textures have now been dropped. Keep the
