@@ -134,7 +134,7 @@ pub fn mount(
         files: BTreeMap::new(),
     };
     let films = match p.movie_policy.as_str() {
-        "auto" => p.voice_locale == "ja",
+        "auto" => p.voice_locale == "ja" && p.text_locale != "ru",
         "ja" => true,
         "en" => false,
         _ => return Err("Invalid movie policy".into()),

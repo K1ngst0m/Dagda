@@ -21,7 +21,7 @@ const FONTS: &[&str] = &[
 const TITLE_NAME: &str = "Dagda USA v2";
 const ARCHIVE: bool = true;
 // The two console layouts share a text set. Keep USA v2 code, scripted
-// events, the packed game archive, films and any separately installed DLC.
+// events, the packed game archive and any separately installed DLC.
 const TRANSLATIONS: &[install::Translation] = &[install::Translation {
     id: "smt-iva-ru",
     version: "1.0",
@@ -32,6 +32,7 @@ const TRANSLATIONS: &[install::Translation] = &[install::Translation {
         971450725,
     )),
     code: CODE_SHA,
+    movie_tree: Some("d88e54ed5c27be94cd6ccfe473b05751f2d7011dceafcd4d8503ae511eba77d5"),
     resources: "9aacc077e4eea237f7d5ce8edb5798930a5abc7ff156c8ac4167c7519b05eb23",
 }];
 
@@ -41,6 +42,13 @@ fn russian_mirror_never_installs_a_guest_executable() -> Result<()> {
     let manifest: Manifest = toml::from_str(&t.manifest())?;
     install::check_manifest(&manifest)?;
     assert!(manifest.code_patch.is_none());
+    let fresh = t.movie_tree.unwrap();
+    assert_eq!(
+        install::installed_translation(t.archive).unwrap().1,
+        t.resources
+    );
+    assert_eq!(install::installed_translation(fresh).unwrap().1, fresh);
+    assert!(install::translation(fresh).is_none());
     assert_eq!(manifest.language.unwrap().locale, "ru");
     assert!(install::permitted_size(971450725));
     assert!(!install::permitted_size(971450726));

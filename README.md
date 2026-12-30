@@ -100,7 +100,7 @@ Thanks to the [community ghosting fix](https://gbatemp.net/threads/shin-megami-t
 
 ### Russian text and interface
 
-The importer recognizes the `SMT4A_RU_EN_Audio_MOD.zip` edition linked in [issue 6](https://github.com/K1ngst0m/Dagda/issues/6). Use the original ZIP and select Russian text with `--text-locale ru`. It reads a single set of messages, tables, artwork and fonts. The game keeps its USA v2 code and existing movies, scripts and DLC. Select Russian separately for the interface and game text under Languages, or use `--ui-locale ru --text-locale ru`. The interface works without the optional game translation.
+The importer recognizes the `SMT4A_RU_EN_Audio_MOD.zip` edition linked in [issue 6](https://github.com/K1ngst0m/Dagda/issues/6). Use the original ZIP and select Russian text with `--text-locale ru`. Reinstall the same ZIP if you installed it with v0.5.0. Set Movies to Auto for the 22 included Russian-subtitled videos with their English audio. An explicit English or Japanese movie selection overrides these videos. The game keeps its USA v2 code, scripts and DLC. Select Russian separately for the interface and game text under Languages, or use `--ui-locale ru --text-locale ru`. The interface works without the optional game translation.
 
 ### RecompLauncher
 
