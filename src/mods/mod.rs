@@ -50,6 +50,9 @@ fn russian_mirror_never_installs_a_guest_executable() -> Result<()> {
 fn normalize_archive(_: &mut fs::File, _: &dyn Fn(u8) -> bool) -> Result<Option<fs::File>> {
     Ok(None)
 }
+fn check_code_options(_: &Options, _: &str) -> Result<()> {
+    Ok(())
+}
 fn extended_patch(_: &[u8], _: &[u8]) -> Result<Option<Vec<u8>>> {
     Ok(None)
 }
