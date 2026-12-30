@@ -69,6 +69,8 @@ fn font(data: &Path, bold: bool) -> Result<FontArc> {
         format!("/usr/share/fonts/noto/NotoSans-{weight}.ttf").into(),
         format!("/usr/share/fonts/dejavu/{file}.ttf").into(),
         format!("/usr/share/fonts/truetype/dejavu/{file}.ttf").into(),
+        format!("/usr/share/fonts/dejavu-sans-fonts/{file}.ttf").into(),
+        format!("/usr/share/fonts/liberation-sans-fonts/LiberationSans-{weight}.ttf").into(),
         win.join(if bold {
             "Fonts/arialbd.ttf"
         } else {
