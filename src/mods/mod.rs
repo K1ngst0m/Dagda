@@ -191,3 +191,29 @@ fn example_manifest(name: &str) -> Result<&'static str> {
         _ => return Err("Unknown built-in mod".into()),
     })
 }
+
+#[test]
+#[ignore = "Requires the original SMT4A_RU_EN_Audio_MOD.zip in DAGDA_TEST_RU_ZIP"]
+fn russian_install_reinstall_and_remove() -> Result<()> {
+    let zip = PathBuf::from(std::env::var_os("DAGDA_TEST_RU_ZIP").ok_or("Missing translation")?);
+    let tmp = tempfile::tempdir()?;
+    let dir = tmp.path();
+    for _ in 0..2 {
+        install::install(dir, Some(&zip), &[])?;
+        let catalog = install::Catalog::read(dir)?;
+        assert_eq!(catalog.packages.len(), 1);
+        let package = catalog.directory(dir, "smt-iva-ru").ok_or("missing package")?;
+        let films = package.join("romfs/moflex");
+        assert_eq!(fs::read_dir(films)?.count(), 22);
+        assert!(!package.join("code.bin").exists());
+    }
+    let mut batch = Batch::new(dir);
+    let mut edit = install::Update::begin(dir, &mut batch)?;
+    let installed = edit.next.directory(dir, "smt-iva-ru").unwrap();
+    edit.next.packages.retain(|p| p.id != "smt-iva-ru");
+    edit.publish(None, None)?;
+    batch.finish()?;
+    assert!(install::Catalog::read(dir)?.packages.is_empty());
+    assert!(!installed.exists());
+    Ok(())
+}
