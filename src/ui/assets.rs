@@ -240,6 +240,27 @@ fn roster_uses_the_group_index_even_with_extra_sprite_tiles() {
     assert!(roster_faces(&data[..180]).is_none());
 }
 
+#[test]
+fn dlc_battle_face_follows_its_sheet_even_when_the_slot_still_has_the_previous_uv() {
+    let mut sheet = vec![0u8; 104];
+    sheet[..12].copy_from_slice(b"201\0stbustup");
+    sheet[28] = 48;
+    sheet[36] = 88;
+    sheet[40] = 1;
+    sheet[68..76].copy_from_slice(&[116, 0, 2, 0, 91, 0, 145, 0]);
+    let mut art = Art::default();
+    art.mount_portraits(HashMap::from([(624, (vec![], sheet))]));
+    assert_eq!(art.combat_focus(624), Some([116, 2]));
+    art.faces.insert(624, [77, 5]);
+    assert_eq!(art.combat_focus(624), Some([116, 2]));
+
+    // Base game portraits continue to follow live battle coordinates.
+    art.roster_faces.insert(559, [60, 12]);
+    art.faces.insert(559, [77, 5]);
+    assert_eq!(art.combat_focus(559), Some([77, 5]));
+}
+
+#[cfg_attr(test, derive(Default))]
 pub(super) struct Art {
     pub font: Option<BitmapFont>,
     pub difficulty: [String; 5],
@@ -407,6 +428,16 @@ impl Art {
         }
         self.add_ons = portraits;
     }
+    // The observed UV belongs to a battle slot. During a swap it can still
+    // describe the previous occupant. A DLC sheet has its own face tile.
+    pub(super) fn combat_focus(&self, id: u16) -> Option<[u8; 2]> {
+        self.roster_faces
+            .get(&id)
+            .filter(|_| self.add_ons.contains_key(&id))
+            .or_else(|| self.faces.get(&id))
+            .copied()
+    }
+
     pub fn portrait(&mut self, t: &Title, id: u16) {
         if self.portraits.contains_key(&id) {
             return;

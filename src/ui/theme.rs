@@ -430,7 +430,7 @@ impl Ui {
         self.crop_face(
             id,
             dest,
-            self.art.faces.get(&id).copied(),
+            self.art.combat_focus(id),
             if id == 0 { 53 } else { 89 },
             portrait_tint(ailments),
             isolated,
