@@ -100,6 +100,10 @@ pub(crate) fn portrait_key(m: &Memory, id: u16) -> Option<u16> {
     demon_model(m, id)?.checked_add(1)
 }
 pub fn demon_record(m: &Memory, id: u16) -> Option<u32> {
+    // The base bank retains placeholder level and race even when its model is valid.
+    if let Some(p) = crate::dlc::record(m, 0x35c, 0xb4, 0, id) {
+        return Some(p);
+    }
     let t = table(m, 0, 0)?;
     if t.stride != 0xb4 {
         return None;
@@ -118,6 +122,9 @@ pub fn demon_record(m: &Memory, id: u16) -> Option<u32> {
     None
 }
 pub fn demon_name(m: &Memory, id: u16) -> Option<String> {
+    if let Some(name) = crate::dlc::demon_name(m, id) {
+        return Some(name);
+    }
     let t = table(m, 1, 1)?;
     if t.stride != 32 || id as u32 >= t.count {
         return None;
@@ -129,6 +136,9 @@ pub fn demon_name(m: &Memory, id: u16) -> Option<String> {
     (!s.is_empty()).then_some(s)
 }
 pub fn skill_name(m: &Memory, id: u16) -> String {
+    if let Some(name) = crate::dlc::skill_name(m, id) {
+        return name;
+    }
     let p = m.plain_read32(0x57f7d4 + id as u32 * 4).unwrap_or(0);
     let s = words::<68>(m, p & !3)
         .map(|bytes| text(&m.text_codec, &bytes[(p & 3) as usize..]))

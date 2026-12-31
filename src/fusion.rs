@@ -196,7 +196,7 @@ pub fn recommended(m: &Memory, camp: &crate::menu::Camp) -> Option<List> {
             list.help = crate::menu::help(m);
             Some(list)
         }
-        8 => inspect(m, false),
+        8 => inspect(m, None),
         _ => None,
     }
 }
@@ -276,11 +276,17 @@ fn missing_material(
     m: &Memory,
     result: u16,
     stock: &[Option<crate::battle::Unit>],
+    recipes: &crate::dlc::Recipes,
 ) -> Option<bool> {
     Some(
-        recipe(m, result)?.iter().any(|id| {
-            !stock.iter().flatten().any(|u| u.id == *id) && registered(m, *id) != Some(true)
-        }),
+        recipes
+            .get(&result)
+            .cloned()
+            .or_else(|| recipe(m, result))?
+            .iter()
+            .any(|id| {
+                !stock.iter().flatten().any(|u| u.id == *id) && registered(m, *id) != Some(true)
+            }),
     )
 }
 fn card(m: &Memory, id: u16, level: Option<u16>, hidden: bool) -> Option<Entry> {
@@ -340,14 +346,18 @@ fn components(m: &Memory, ptr: u32) -> Option<List> {
 // When opened from the pair / component screen the status controller
 // uses tab 4 or 5 for the result. Its visible sheet is at +0x518.
 // Hidden recipes still have real skill and biography records in memory.
-fn inspect(m: &Memory, special: bool) -> Option<List> {
+fn inspect(m: &Memory, special: Option<&crate::dlc::Recipes>) -> Option<List> {
     let status = m
         .plain_read32(0x588fe8)
         .filter(|p| (0x100000..0x40000000).contains(p))?;
     let key = m.plain_read32(status.checked_add(0x598)?)?;
     let id = key as u16;
-    let masked =
-        special && !registered(m, id)? && missing_material(m, id, &crate::menu::roster(m))?;
+    let masked = match special {
+        Some(recipes) => {
+            !registered(m, id)? && missing_material(m, id, &crate::menu::roster(m), recipes)?
+        }
+        None => false,
+    };
     match m.plain_read32(status + 0x518)? {
         0x18 if masked => Some(crate::database::profile(m, id, crate::i18n::PROFILE, 0, 0)),
         0x18 => crate::database::status_tab(m, status, 5),
@@ -502,14 +512,14 @@ pub fn leaving_picker(m: &Memory) -> bool {
     };
     m.plain_read32(ptr + 0x20) == Some(25) && m.plain_read32(ptr + 0x34) == Some(1)
 }
-pub fn list(m: &Memory) -> Option<List> {
+pub fn list(m: &Memory, recipes: &crate::dlc::Recipes) -> Option<List> {
     let ptr = m
         .plain_read32(0x57f290)
         .filter(|v| (0x100000..0x40000000).contains(v))?;
     let state = m.plain_read32(ptr + 0x400)?;
     match state {
         3 => questions(m, ptr),
-        35 => inspect(m, m.plain_read32(ptr + 0x404)? == 27),
+        35 => inspect(m, (m.plain_read32(ptr + 0x404)? == 27).then_some(recipes)),
         28 => components(m, ptr),
         11 | 27 => {
             let special = state == 27;
@@ -541,7 +551,7 @@ pub fn list(m: &Memory) -> Option<List> {
             for i in start..n.min(start + cols) {
                 let id = half(&ids, i * 2);
                 let new = !registered(m, id)?;
-                let hidden = special && new && missing_material(m, id, &stock)?;
+                let hidden = special && new && missing_material(m, id, &stock, recipes)?;
                 entries.push(card(m, id, None, hidden)?);
                 labels.push(if new {
                     crate::i18n::NEW.into()

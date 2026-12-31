@@ -247,6 +247,7 @@ pub(super) struct Art {
     pub sheets: HashMap<&'static str, Pixmap>,
     pub portraits: HashMap<u16, Option<(Pixmap, tiny_skia::IntRect)>>,
     bust_sheet: Vec<u8>,
+    add_ons: crate::dlc::Portraits,
     split_busts: HashMap<u16, Option<crate::projection::BookPose>>,
     pub roster_faces: HashMap<u16, [u8; 2]>,
     pub faces: HashMap<u16, [u8; 2]>,
@@ -358,6 +359,7 @@ impl Art {
             portraits: HashMap::new(),
             roster_faces: roster_faces(&bust_sheet).unwrap_or_default(),
             bust_sheet,
+            add_ons: Default::default(),
             split_busts: HashMap::new(),
             faces: HashMap::new(),
             places: HashMap::new(),
@@ -396,6 +398,15 @@ impl Art {
             }
         }
     }
+    pub fn mount_portraits(&mut self, portraits: crate::dlc::Portraits) {
+        for (&key, (_, sheet)) in &portraits {
+            // Each DLC sheet has just one group, numbered zero locally.
+            if let Some(face) = roster_faces(sheet).and_then(|map| map.get(&0).copied()) {
+                self.roster_faces.insert(key, face);
+            }
+        }
+        self.add_ons = portraits;
+    }
     pub fn portrait(&mut self, t: &Title, id: u16) {
         if self.portraits.contains_key(&id) {
             return;
@@ -403,8 +414,11 @@ impl Art {
         if self.portraits.len() >= 64 {
             self.portraits.clear();
         }
-        let pic = portrait_source(t, id)
-            .and_then(|d| stex(&d))
+        let pic = self
+            .add_ons
+            .get(&id)
+            .and_then(|(image, _)| stex(image))
+            .or_else(|| portrait_source(t, id).and_then(|d| stex(&d)))
             .and_then(|img| {
                 let bounds = ink_bounds(&img)?;
                 Some((img, bounds))
@@ -418,7 +432,11 @@ impl Art {
         pack: Option<&zakuro_gpu::pack::Pack>,
     ) -> Option<Pixmap> {
         let hd = pack.and_then(|p| {
-            let file = portrait_source(t, id)?;
+            let file = self
+                .add_ons
+                .get(&id)
+                .map(|(image, _)| image.clone())
+                .or_else(|| portrait_source(t, id))?;
             let raw = if file.first() == Some(&17) {
                 decompress(&file)?
             } else {
@@ -437,14 +455,21 @@ impl Art {
             Some(img)
         });
         let (base, _) = self.portraits.get(&id)?.as_ref()?;
-        assemble_bust(&self.bust_sheet, id, hd.as_ref().unwrap_or(base))
+        let (sheet, group) = self
+            .add_ons
+            .get(&id)
+            .map_or((&self.bust_sheet, id), |(_, s)| (s, 0));
+        assemble_bust(sheet, group, hd.as_ref().unwrap_or(base))
     }
     pub fn book_pose(&mut self, id: u16) -> Option<crate::projection::BookPose> {
         let (img, _) = self.portraits.get(&id)?.as_ref()?;
-        *self
-            .split_busts
-            .entry(id)
-            .or_insert_with(|| split_bust(&self.bust_sheet, id, img))
+        *self.split_busts.entry(id).or_insert_with(|| {
+            let (sheet, group) = self
+                .add_ons
+                .get(&id)
+                .map_or((&self.bust_sheet, id), |(_, s)| (s, 0));
+            split_bust(sheet, group, img)
+        })
     }
 }
 

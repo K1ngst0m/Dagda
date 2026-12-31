@@ -138,6 +138,9 @@ pub struct Ui {
     pub active: bool,
 }
 impl Ui {
+    pub fn mount_portraits(&mut self, portraits: crate::dlc::Portraits) {
+        self.art.mount_portraits(portraits);
+    }
     pub fn new(
         data: &Path,
         title: &zakuro_fs::Title,

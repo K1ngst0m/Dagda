@@ -201,6 +201,7 @@ pub struct Game {
     pub hold_grid: bool,
     pub title_notice: Option<u8>,
     pub dlc: crate::dlc::Panel,
+    pub recipes: crate::dlc::Recipes,
     pub dds_message: bool,
     pub skill_change: Option<crate::inventory::List>,
     pub partner_offer: Option<crate::inventory::List>,
@@ -507,8 +508,10 @@ impl Game {
                 next.count = info.entries.len() as u8;
                 next.ready = info.open;
             }
-            let list = crate::inventory::sort_menu(mem)
-                .or_else(|| camp.as_ref().and_then(|c| crate::inventory::list(mem, c)));
+            let list = crate::inventory::sort_menu(mem).or_else(|| {
+                camp.as_ref()
+                    .and_then(|c| crate::inventory::list(mem, c, &self.recipes))
+            });
             // The same sorting dialog is shared by several camp pages.
             // Keep the underlying artwork in the owner's coordinate system.
             // L/R can leave the list unavailable for 18 ticks, while

@@ -629,6 +629,11 @@ fn play_session(
     } else {
         None
     };
+    let add_ons = dlc::MenuData::mounted(&system.dlc, ui.is_some())?;
+    observer.recipes = add_ons.recipes;
+    if let Some(ui) = ui.as_mut() {
+        ui.mount_portraits(add_ons.portraits);
+    }
     let dump_height = dump_height().unwrap_or(ui::H);
     let dump_size = (
         (dump_height as f32 * options.aspect).round() as u32,

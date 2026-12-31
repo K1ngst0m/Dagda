@@ -373,7 +373,7 @@ fn field_effect_needs_a_valid_recipient() {
     assert!(field_effect(0, &r, &roster));
     assert!(field_effect(140, &r, &[]));
 }
-pub fn list(m: &Memory, camp: &crate::menu::Camp) -> Option<List> {
+pub fn list(m: &Memory, camp: &crate::menu::Camp, recipes: &crate::dlc::Recipes) -> Option<List> {
     // In the field skill list L/R jumps straight to one user's skills.
     // The same status controller also owns its nested order editor.
     if camp.group == 2 && camp.state == 24 {
@@ -406,7 +406,7 @@ pub fn list(m: &Memory, camp: &crate::menu::Camp) -> Option<List> {
         return crate::journal::read(m);
     }
     if matches!(camp.group, 8 | 10 | 11) && camp.state > 6 {
-        if let Some(list) = crate::fusion::list(m) {
+        if let Some(list) = crate::fusion::list(m, recipes) {
             return Some(list);
         }
     }

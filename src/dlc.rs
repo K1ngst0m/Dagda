@@ -132,6 +132,131 @@ pub fn record(m: &Memory, offset: u32, stride: u32, id_at: u32, id: u16) -> Opti
     None
 }
 
+// The guest loads add-on names into aocApplication, but the artwork and
+// UniteTable rows live in each mounted content's separate RomFS.
+pub type Recipes = std::collections::HashMap<u16, Vec<u16>>;
+pub type Portraits = std::collections::HashMap<u16, (Vec<u8>, Vec<u8>)>;
+
+#[derive(Default)]
+pub struct MenuData {
+    pub recipes: Recipes,
+    pub portraits: Portraits,
+}
+
+fn read_recipes(bytes: &[u8], recipes: &mut Recipes) -> Option<()> {
+    use crate::{data::half, game::word};
+    if bytes.len() < 16 || &bytes[..4] != b"TBCR" || word(bytes, 8) == 0 {
+        return None;
+    }
+    let at = word(bytes, 4).checked_add(word(bytes, 12))? as usize;
+    let table = bytes.get(at..)?;
+    if table.len() < 16 || &table[..4] != b"TBL1" || word(table, 8) != 28 {
+        return None;
+    }
+    let size = word(table, 4) as usize;
+    if size > 512 * 28 || size % 28 != 0 {
+        return None;
+    }
+    for row in table.get(16..16 + size)?.chunks_exact(28) {
+        let result = half(row, 26);
+        let parents: Vec<_> = (1..13)
+            .map(|i| half(row, 2 * i))
+            .take_while(|&id| id != 0)
+            .collect();
+        if (1..=0x500).contains(&result)
+            && parents.len() >= 2
+            && parents.iter().all(|&v| v <= 0x500)
+        {
+            recipes.insert(result, parents);
+        }
+    }
+    Some(())
+}
+
+impl MenuData {
+    pub fn mounted(packages: &[Dlc], draw: bool) -> Result<Self> {
+        let mut data = Self::default();
+        for package in packages {
+            mido::mods::check_dlc(
+                package,
+                TITLE,
+                [i18n::DLC_REGION, i18n::DLC_ENCRYPTED, i18n::DLC_DAMAGED],
+                |index, fs, part| {
+                    if index == 0 {
+                        return Ok(());
+                    }
+                    let read = |path: &str| {
+                        let file = fs.lookup(path).ok()?;
+                        let start = fs.file_data_offset(&file);
+                        let end = start.checked_add(file.data_size)?;
+                        part.get(start as usize..end as usize)
+                    };
+                    if let Some(table) = read("tbl/UniteTable.tbb") {
+                        read_recipes(table, &mut data.recipes);
+                    }
+                    if !draw {
+                        return Ok(());
+                    }
+                    let root = fs.root()?;
+                    let Some((_, tex)) = fs
+                        .subdirs(&root)
+                        .into_iter()
+                        .find(|(_, dir)| dir.name == "tex")
+                    else {
+                        return Ok(());
+                    };
+                    for (_, dir) in fs.subdirs(&tex) {
+                        let Some(model) = dir
+                            .name
+                            .strip_prefix("stbustup")
+                            .and_then(|s| s.parse::<u16>().ok())
+                        else {
+                            continue;
+                        };
+                        let Some(key) = model.checked_add(1) else {
+                            continue;
+                        };
+                        if data.portraits.contains_key(&key) {
+                            continue;
+                        }
+                        let Some(image) =
+                            read(&format!("tex/stbustup{model:03}/st_bu_en{model:03}.cmp"))
+                        else {
+                            continue;
+                        };
+                        let Some(sheet) = read(&format!("tex/stbustup{model:03}.ttd")) else {
+                            continue;
+                        };
+                        if image.len() <= 1024 * 1024
+                            && sheet.len() <= 65536
+                            && sheet.starts_with(b"201\0stbustup")
+                        {
+                            data.portraits.insert(key, (image.to_vec(), sheet.to_vec()));
+                        }
+                    }
+                    Ok(())
+                },
+            )?;
+        }
+        Ok(data)
+    }
+}
+
+// USA v2 stores the numeric ID before each text field. Neither bank
+// is indexed by the demon/skill number.
+pub fn demon_name(m: &Memory, id: u16) -> Option<String> {
+    let p = record(m, 0x374, 40, 0, id)?;
+    let row = crate::game::words::<40>(m, p)?;
+    let name = crate::data::text(&m.text_codec, &row[2..]);
+    (!name.is_empty()).then_some(name)
+}
+pub fn skill_name(m: &Memory, id: u16) -> Option<String> {
+    let p = record(m, 0x42c, 32, 0, id)?;
+    let row = crate::game::words::<32>(m, p)?;
+    let name = crate::data::text(&m.text_codec, &row[2..]);
+    (!name.is_empty()).then_some(name)
+}
+
 pub fn launcher() -> bool {
     !crate::content::local_session(true)
 }
@@ -170,6 +295,56 @@ impl Panel {
 mod tests {
     use super::*;
     use zakuro_fs::testing::{cia, ncch};
+    #[test]
+    fn mounted_names_override_placeholders_only_while_the_bank_is_live() {
+        use zakuro_core::memory::{MemoryRegion, MemoryState, Permission};
+        let mut m = Memory::new(false, 0x0400_0000);
+        let block = m.phys.allocate(MemoryRegion::Application, 0x3000).unwrap();
+        m.map(
+            0x570000,
+            block.addr,
+            0x3000,
+            Permission::RW,
+            MemoryState::Private,
+        );
+        let app = 0x571000;
+        assert!(m.write32_privileged(0x570280, app));
+        for (offset, stride, bank, id) in [(0x374, 40, 0x572000, 44), (0x42c, 32, 0x572100, 91)] {
+            assert!(m.write32_privileged(app + offset, 2));
+            assert!(m.write32_privileged(app + offset + 4, bank));
+            assert!(m.write32_privileged(bank, 999));
+            assert!(
+                m.write32_privileged(bank + stride, id | (u32::from_le_bytes(*b"OK\0\0") << 16))
+            );
+        }
+        assert_eq!(crate::battle::demon_name(&m, 44).as_deref(), Some("OK"));
+        assert_eq!(crate::battle::skill_name(&m, 91), "OK");
+        assert!(demon_name(&m, 45).is_none());
+        assert!(skill_name(&m, 92).is_none());
+        assert!(m.write32_privileged(0x570280, 0));
+        assert!(demon_name(&m, 44).is_none() && skill_name(&m, 91).is_none());
+    }
+
+    #[test]
+    fn special_fusion_uses_result_id_and_stops_at_terminator() {
+        let mut file = vec![0u8; 76];
+        file[..4].copy_from_slice(b"TBCR");
+        file[4] = 32;
+        file[8] = 2;
+        file[32..36].copy_from_slice(b"TBL1");
+        file[36] = 28;
+        file[40] = 28;
+        for (i, value) in [(0, 44u16), (1, 498), (2, 428), (3, 487), (5, 99), (13, 497)] {
+            file[48 + 2 * i..50 + 2 * i].copy_from_slice(&value.to_le_bytes());
+        }
+        let mut recipes = Recipes::new();
+        for end in 0..file.len() {
+            assert!(read_recipes(&file[..end], &mut recipes).is_none());
+        }
+        assert!(recipes.is_empty());
+        read_recipes(&file, &mut recipes).unwrap();
+        assert_eq!(recipes, Recipes::from([(497, vec![498, 428, 487])]));
+    }
 
     fn add_on() -> Vec<u8> {
         let mut table = [0u8; 96];
