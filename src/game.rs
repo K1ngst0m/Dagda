@@ -400,9 +400,12 @@ impl Game {
                     changed = true;
                 }
             }
-        } else if let Some(ref data) =
-            title.filter(|b| recent(self.seen_title) && word(b, 8) < 5 && b[0x10] == 0)
-        {
+        } else if let Some(ref data) = title.filter(|b| {
+            // New Game retains its cursor while difficulty and opening text own the screen.
+            // Load and the other rows use the same flag during their own transitions.
+            let row = word(b, 8);
+            recent(self.seen_title) && row < 5 && b[0x10] == 0 && (row != 0 || b[0x3d] == 0)
+        }) {
             next.page = Page::Title;
             next.row = word(data, 8) as u8;
             next.ready = data[0x60] != 0;
