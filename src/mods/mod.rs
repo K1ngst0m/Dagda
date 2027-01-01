@@ -202,7 +202,9 @@ fn russian_install_reinstall_and_remove() -> Result<()> {
         install::install(dir, Some(&zip), &[])?;
         let catalog = install::Catalog::read(dir)?;
         assert_eq!(catalog.packages.len(), 1);
-        let package = catalog.directory(dir, "smt-iva-ru").ok_or("missing package")?;
+        let package = catalog
+            .directory(dir, "smt-iva-ru")
+            .ok_or("missing package")?;
         let films = package.join("romfs/moflex");
         assert_eq!(fs::read_dir(films)?.count(), 22);
         assert!(!package.join("code.bin").exists());
@@ -231,21 +233,58 @@ fn russian_picker_applies_the_verified_movie_generation() -> Result<()> {
         ..Default::default()
     };
     for _ in 0..2 {
-        let mut picker = Selection::reload(data, &data.join("profile.toml"))?;
-        picker.import_file(data, archive.clone())?;
-        let start = std::time::Instant::now();
-        while !picker.review().is_some_and(|(id, _)| id == "smt-iva-ru") {
-            if let Some(result) = picker.poll_file() {
-                result?;
-            }
-            assert!(start.elapsed().as_secs() < 120);
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        picker.command(data, 1, false, true)?;
+        let picker = reviewed_zip(data, &archive, "smt-iva-ru")?;
         picker.apply(&options)?.finish()?;
         let catalog = install::Catalog::read(data)?;
         let package = catalog.directory(data, "smt-iva-ru").unwrap();
         assert_eq!(fs::read_dir(package.join("romfs/moflex"))?.count(), 22);
     }
+    Ok(())
+}
+
+#[cfg(test)]
+fn reviewed_zip(data: &Path, archive: &Path, id: &str) -> Result<Selection> {
+    let mut picker = Selection::reload(data, &data.join("profile.toml"))?;
+    picker.import_file(data, archive.to_owned())?;
+    let start = std::time::Instant::now();
+    while !picker.review().is_some_and(|(name, _)| name == id) {
+        if let Some(result) = picker.poll_file() {
+            result?;
+        }
+        assert!(start.elapsed().as_secs() < 120);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    picker.command(data, 1, false, true)?;
+    Ok(picker)
+}
+
+#[test]
+fn changed_zip_with_same_id_and_version_is_rejected() -> Result<()> {
+    use std::io::{Seek, Write};
+    let tmp = tempfile::tempdir()?;
+    let data = tmp.path();
+    let archive = data.join("wardrobe.zip");
+    let mut file = bundled::bundled("wardrobe")?;
+    file.rewind()?;
+    std::io::copy(&mut file, &mut fs::File::create(&archive)?)?;
+    let picker = reviewed_zip(data, &archive, "wardrobe")?;
+    // A ZIP comment changes the source digest while keeping the manifest intact.
+    let mut zip = fs::OpenOptions::new().write(true).open(&archive)?;
+    zip.seek(std::io::SeekFrom::End(-2))?;
+    zip.write_all(b"\x01\x00!")?;
+    drop(zip);
+    let options = crate::Options {
+        data: data.to_owned(),
+        ..Default::default()
+    };
+    let error = picker
+        .apply(&options)
+        .err()
+        .expect("changed ZIP was accepted");
+    assert!(
+        error.to_string().contains("changed after selection"),
+        "{error}"
+    );
+    assert!(install::Catalog::read(data)?.packages.is_empty());
     Ok(())
 }
