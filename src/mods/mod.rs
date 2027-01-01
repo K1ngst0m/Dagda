@@ -55,8 +55,43 @@ fn russian_mirror_never_installs_a_guest_executable() -> Result<()> {
     assert!(install::translation(&"0".repeat(64)).is_none());
     Ok(())
 }
-fn normalize_archive(_: &mut fs::File, _: &dyn Fn(u8) -> bool) -> Result<Option<fs::File>> {
-    Ok(None)
+// GameBanana WIP 89786. Every replacement is byte-identical to one of
+// three USA models. Keep the four pl04_210 CGFX resources in their
+// original format instead of replacing them with incompatible BCH data.
+fn normalize_archive(
+    file: &mut fs::File,
+    progress: &dyn Fn(u8) -> bool,
+) -> Result<Option<fs::File>> {
+    use std::io::Write;
+    const SIZE: u64 = 148919;
+    const SHA: &str = "c6c09569e7cbf6c34e87faa29433d28c86b15c1f5e0e879fb431ab59394f8adc";
+    if file.metadata()?.len() != SIZE
+        || mido::mods::browser::read_archive(file, SIZE, std::io::sink(), progress)? != SHA
+    {
+        return Ok(None);
+    }
+    let mut manifest = format!(
+        "api = 1\nid = 'default-godslayer'\nversion = '1.0'\ncode_sha256 = '{CODE_SHA}'\n[models]\n"
+    );
+    for line in include_str!("../../profiles/godslayer.models").lines() {
+        let mut parts = line.split_whitespace();
+        let stem = parts.next().unwrap();
+        for part in parts {
+            let source = &part[..2];
+            manifest.push_str(&format!(
+                "'player/{stem}{part}.bam' = 'player/pl08_000{source}0.bam'\n"
+            ));
+        }
+    }
+    let mut out = zip::ZipWriter::new(tempfile::tempfile()?);
+    out.start_file(
+        "mod.toml",
+        zip::write::SimpleFileOptions::default()
+            .last_modified_time(zip::DateTime::default())
+            .compression_method(zip::CompressionMethod::Stored),
+    )?;
+    out.write_all(manifest.as_bytes())?;
+    Ok(Some(out.finish()?))
 }
 fn check_code_options(_: &Options, _: &str) -> Result<()> {
     Ok(())
@@ -64,7 +99,7 @@ fn check_code_options(_: &Options, _: &str) -> Result<()> {
 fn extended_patch(_: &[u8], _: &[u8]) -> Result<Option<Vec<u8>>> {
     Ok(None)
 }
-const EXTRA_EXTENSIONS: &[&str] = &[];
+const EXTRA_EXTENSIONS: &[&str] = &["7z"];
 pub type Extra = ();
 fn inspect_extra(_: &Path, _: &Path, _: fs::File, _: &dyn Fn(u8) -> bool) -> Result<Option<Extra>> {
     Ok(None)
@@ -286,5 +321,31 @@ fn changed_zip_with_same_id_and_version_is_rejected() -> Result<()> {
         "{error}"
     );
     assert!(install::Catalog::read(data)?.packages.is_empty());
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires the original Godslayer archive and USA game"]
+fn godslayer_picker_reinstalls_the_same_models() -> Result<()> {
+    let archive = PathBuf::from(std::env::var("DAGDA_TEST_GODSLAYER")?);
+    let tmp = tempfile::tempdir()?;
+    let data = tmp.path();
+    let options = crate::Options {
+        data: data.to_owned(),
+        game: std::env::var("DAGDA_TEST_GAME")?.into(),
+        verify: true,
+        ..Default::default()
+    };
+    for _ in 0..2 {
+        reviewed_zip(data, &archive, "default-godslayer")?
+            .apply(&options)?
+            .finish()?;
+        let catalog = install::Catalog::read(data)?;
+        assert_eq!(catalog.packages.len(), 1);
+        let dir = catalog.directory(data, "default-godslayer").unwrap();
+        let m: Manifest = toml::from_str(&fs::read_to_string(dir.join("mod.toml"))?)?;
+        assert_eq!(m.models.len(), 315);
+        assert!(m.models.keys().all(|k| !k.contains("pl04_210")));
+    }
     Ok(())
 }

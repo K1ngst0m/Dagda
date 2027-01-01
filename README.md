@@ -90,6 +90,8 @@ Close the emulator and save your current progress. Open **F1 → Save backups �
 
 Save first. Open **L3 or F1 → Mods → Manage mods**. Choose **Browse with controller** to find a package ZIP. A matching ID updates the installed copy. **Uninstall mod** removes a managed package.
 
+The original [Default Godslayer appearance archive](https://gamebanana.com/wips/89786) (`000400000019a200_753a0.7z`) installs through the same picker without extraction. Dagda maps 315 outfit parts to the matching models in the USA game. Four `pl04_210` parts retain their original appearance because their model format differs. Other 7z archives are unsupported.
+
 **In use** shows what loaded this session. Review pending changes and choose **Apply and restart**. If two packages conflict, your previous setup stays in place. Switch one off and retry. For a missing dependency, enable it first. In **Manage mods → Change load order**, select the required package and move it above the one that needs it.
 
 ### Optional screen effects

@@ -32,9 +32,9 @@
       "id": "mod",
       "role": "other",
       "optional": true,
-      "label": "Install a Dagda mod ZIP (optional)",
-      "help": "One package per ZIP. Choose another to add more. Switch packages on or off in the Mods menu. Only install mods you trust.",
-      "formats": [{"type":"file","extensions":["zip"]}]
+      "label": "Dagda mod ZIP or Godslayer 7z (optional)",
+      "help": "Select a Dagda ZIP or the original Default Godslayer Appearance 7z. Choose another to add more. Switch packages on or off in the Mods menu. Only install mods you trust.",
+      "formats": [{"type":"file","extensions":["zip","7z"]}]
     },
     {
       "id": "textures",

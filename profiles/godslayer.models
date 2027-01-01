@@ -1,0 +1,98 @@
+pl01_000 bd0 hd0 hd1 lg0 lg1
+pl01_001 bd0 hd0 hd1 lg0 lg1
+pl01_002 bd0 hd0 hd1 lg0 lg1
+pl01_010 bd0 hd0 hd1 lg0 lg1
+pl01_011 bd0 hd0 hd1 lg0 lg1
+pl01_012 bd0 hd0 hd1 lg0 lg1
+pl01_020 bd0 hd0 lg0 lg1
+pl01_021 bd0 hd0 lg0 lg1
+pl01_022 bd0 hd0 lg0 lg1
+pl01_100 bd0 hd0 lg0 lg1
+pl01_101 bd0 hd0 lg0 lg1
+pl01_102 bd0 hd0 lg0 lg1
+pl01_110 bd0 hd0 lg0 lg1
+pl01_111 bd0 hd0 lg0 lg1
+pl01_112 bd0 hd0 lg0 lg1
+pl01_120 bd0 hd0 lg0 lg1
+pl01_121 bd0 hd0 lg0 lg1
+pl01_122 bd0 hd0 lg0 lg1
+pl02_000 bd0 hd0 lg0 lg1
+pl02_001 bd0 hd0 lg0 lg1
+pl02_002 bd0 hd0 lg0 lg1
+pl02_010 bd0 hd0 lg0 lg1
+pl02_011 bd0 hd0 lg0 lg1
+pl02_012 bd0 hd0 lg0 lg1
+pl02_020 bd0 hd0 lg0 lg1
+pl02_021 bd0 hd0 lg0 lg1
+pl02_022 bd0 hd0 lg0 lg1
+pl03_000 bd0 hd0 lg0 lg1
+pl03_001 bd0 hd0 lg0 lg1
+pl03_002 bd0 hd0 lg0 lg1
+pl03_010 bd0 hd0 lg0 lg1
+pl03_011 bd0 hd0 lg0 lg1
+pl03_012 bd0 hd0 lg0 lg1
+pl03_100 bd0 hd0 lg0 lg1
+pl03_101 bd0 hd0 lg0 lg1
+pl03_102 bd0 hd0 lg0 lg1
+pl03_110 bd0 hd0 lg0 lg1
+pl03_111 bd0 hd0 lg0 lg1
+pl03_112 bd0 hd0 lg0 lg1
+pl04_010 bd0 hd0 lg0 lg1
+pl04_011 bd0 hd0 lg0 lg1
+pl04_012 bd0 hd0 lg0 lg1
+pl04_130 bd0 hd0 lg0 lg1
+pl04_131 bd0 hd0 lg0 lg1
+pl04_132 bd0 hd0 lg0 lg1
+pl04_200 bd0 hd0 lg0 lg1
+pl04_201 bd0 hd0 lg0 lg1
+pl05_000 bd0 hd0 lg0 lg1
+pl05_100 bd0 hd0 lg0 lg1
+pl05_200 bd0 bd1 hd0 lg0 lg1
+pl05_300 bd0 hd0 lg0
+pl06_000 hd0
+pl06_001 hd0
+pl06_002 hd0
+pl06_010 hd0
+pl06_011 hd0
+pl06_012 hd0
+pl06_020 hd0
+pl06_021 hd0
+pl06_022 hd0
+pl06_030 hd0
+pl06_031 hd0
+pl06_032 hd0
+pl06_040 hd0
+pl06_041 hd0
+pl06_042 hd0
+pl06_050 hd0
+pl06_051 hd0
+pl06_052 hd0
+pl07_000 bd0 hd0 hd1 lg0 lg1
+pl07_001 bd0 hd0 hd1 lg0 lg1
+pl07_002 bd0 hd0 hd1 lg0 lg1
+pl07_010 bd0 hd0 hd1 lg0 lg1
+pl07_011 bd0 hd0 hd1 lg0 lg1
+pl07_012 bd0 hd0 hd1 lg0 lg1
+pl07_020 hd1 lg1
+pl07_021 bd0 hd0 hd1 lg0 lg1
+pl07_022 bd0 hd0 hd1 lg0 lg1
+pl07_100 bd0 hd0 lg0
+pl07_101 bd0 hd0 lg0
+pl07_102 bd0 hd0 lg0
+pl08_000 hd0 lg0 lg1
+pl08_001 bd0 hd0 lg0
+pl08_002 bd0 hd0 lg0
+pl08_100 bd0 hd0 lg0
+pl09_000 bd0 lg0 lg1
+pl09_100 bd0 hd0 lg0 lg1
+pl09_200 bd0 hd0
+pl09_300 bd0 hd0 lg0
+pl09_400 hd0
+pl09_500 hd0
+pl09_600 hd0
+pl09_700 bd0
+pl09_800 bd0
+pl09_900 bd0
+pl10_100 bd0 lg0
+pl10_200 bd0 lg0
+pl10_300 bd0 lg0
