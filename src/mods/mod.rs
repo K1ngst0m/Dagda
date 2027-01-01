@@ -217,3 +217,35 @@ fn russian_install_reinstall_and_remove() -> Result<()> {
     assert!(!installed.exists());
     Ok(())
 }
+
+#[test]
+#[ignore = "Requires DAGDA_TEST_RU_ZIP and DAGDA_TEST_GAME"]
+fn russian_picker_applies_the_verified_movie_generation() -> Result<()> {
+    let archive = PathBuf::from(std::env::var("DAGDA_TEST_RU_ZIP")?);
+    let tmp = tempfile::tempdir()?;
+    let data = tmp.path();
+    let options = crate::Options {
+        data: data.to_owned(),
+        game: std::env::var("DAGDA_TEST_GAME")?.into(),
+        verify: true,
+        ..Default::default()
+    };
+    for _ in 0..2 {
+        let mut picker = Selection::reload(data, &data.join("profile.toml"))?;
+        picker.import_file(data, archive.clone())?;
+        let start = std::time::Instant::now();
+        while !picker.review().is_some_and(|(id, _)| id == "smt-iva-ru") {
+            if let Some(result) = picker.poll_file() {
+                result?;
+            }
+            assert!(start.elapsed().as_secs() < 120);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        picker.command(data, 1, false, true)?;
+        picker.apply(&options)?.finish()?;
+        let catalog = install::Catalog::read(data)?;
+        let package = catalog.directory(data, "smt-iva-ru").unwrap();
+        assert_eq!(fs::read_dir(package.join("romfs/moflex"))?.count(), 22);
+    }
+    Ok(())
+}
