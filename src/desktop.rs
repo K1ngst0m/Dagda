@@ -1866,6 +1866,26 @@ fn virtual_pad_round_trip(host: &mut Desktop) -> crate::Result<()> {
     spare.set_virtual_button(1, true)?;
     assert!(host.poll(None)?);
     assert!(host.input.buttons.contains(Pad::B));
+    spare.set_virtual_button(1, false)?;
+    assert!(host.poll(None)?);
+    host.menu.page = crate::preferences::Page::Buttons;
+    host.menu.row = 0;
+    host.menu.listening = true;
+    host.menu.remap(None, Some(Button::East));
+    assert_eq!(host.menu.buttons[0], Button::East);
+    host.menu.prefs.write(&host.menu.data)?;
+    let restored = Menu::new(crate::preferences::Preferences::load(&host.menu.data)?, host.menu.data.clone());
+    assert_eq!(restored.buttons, host.menu.buttons);
+    spare.set_virtual_button(1, true)?;
+    assert!(host.poll(None)?);
+    assert!(host.input.buttons.contains(Pad::A));
+    assert!(!host.input.buttons.contains(Pad::B));
+    spare.set_virtual_button(1, false)?;
+    assert!(host.poll(None)?);
+    // A tap spans the next poll, just like the default South binding.
+    assert!(host.input.buttons.contains(Pad::A));
+    assert!(host.poll(None)?);
+    assert!(!host.input.buttons.contains(Pad::A));
     drop(spare);
     drop(second);
     assert!(host.poll(None)?);

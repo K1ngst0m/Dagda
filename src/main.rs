@@ -639,6 +639,7 @@ fn play_session(
         (dump_height as f32 * options.aspect).round() as u32,
         dump_height,
     );
+    let mut field_icon = None;
     if options.headless {
         if let Some(ui) = ui.as_mut() {
             ui.resize(dump_size, options.aspect);
@@ -647,6 +648,7 @@ fn play_session(
                 let mut menu = preferences::Menu::new(options.prefs.clone(), options.data.clone());
                 menu.pad_prompts = true;
                 ui.input_source(&menu);
+                ui.field_icons(&mut system, &menu, &mut field_icon);
             }
         }
     }
@@ -908,6 +910,9 @@ fn play_session(
         }
         system.set_input(input);
         let faults = system.memory.fault_summary().len();
+        if let (Some(ui), Some(host)) = (&ui, &desktop) {
+            ui.field_icons(&mut system, &host.menu, &mut field_icon);
+        }
         let outcome = system.run_frame();
         let guest_end = (bench || metrics.is_some()).then(std::time::Instant::now);
         map_actions.finish();

@@ -19,6 +19,7 @@ mod results;
 mod roster;
 mod scaled;
 mod settings;
+mod signs;
 mod theme;
 mod typography;
 mod whisper;
