@@ -90,7 +90,7 @@ Close the emulator and save your current progress. Open **F1 → Save backups �
 
 ### Manage mods
 
-Save first. Open **L3 or F1 → Mods → Manage mods**. Choose **Browse with controller** to find a package ZIP. A matching ID updates the installed copy. **Uninstall mod** removes a managed package.
+Save first. Open **L3 or F1 → Mods → Manage mods**. Choose **Browse with controller** or **Choose file** and select the original archive. Save before choosing **Apply and restart**. A matching ID updates the installed copy. **Uninstall mod** removes a managed package.
 
 The original [Default Godslayer appearance archive](https://gamebanana.com/wips/89786) (`000400000019a200_753a0.7z`) installs through the same picker without extraction. Dagda maps 315 outfit parts to the matching models in the USA game. Four `pl04_210` parts retain their original appearance because their model format differs. Other 7z archives are unsupported.
 
@@ -108,7 +108,7 @@ The importer recognizes the `SMT4A_RU_EN_Audio_MOD.zip` edition linked in [issue
 
 ### RecompLauncher
 
-Easy Setup checks your game files. Choose an optional Dagda mod ZIP or tick a bundled mod to install it. In **Startup**, select **Manage mods** to review packages before playing, or **Safe mode** to skip custom settings, mods and Japanese resources. Switch back to **Play** for normal startup.
+Easy Setup checks your game files. Choose an optional Dagda mod ZIP or the original Godslayer 7z, or tick a bundled mod to install it. In **Startup**, select **Manage mods** to review packages before playing, or **Safe mode** to skip custom settings, mods and Japanese resources. Switch back to **Play** for normal startup.
 
 The launcher and F1 share language, display and sound settings. **Follow Launcher** opens full screen in Big Picture. Press L3 and choose **Quit game** to return to the library.
 

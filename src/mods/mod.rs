@@ -348,5 +348,14 @@ fn godslayer_picker_reinstalls_the_same_models() -> Result<()> {
         assert_eq!(m.models.len(), 315);
         assert!(m.models.keys().all(|k| !k.contains("pl04_210")));
     }
+    let installed = fs::read(data.join("mods/installed.toml"))?;
+    let copy = data.join("changed.7z");
+    let mut bytes = fs::read(&archive)?;
+    fs::write(&copy, &bytes)?;
+    let picker = reviewed_zip(data, &copy, "default-godslayer")?;
+    bytes[0] ^= 1;
+    fs::write(&copy, bytes)?;
+    assert!(picker.apply(&options).is_err());
+    assert_eq!(fs::read(data.join("mods/installed.toml"))?, installed);
     Ok(())
 }

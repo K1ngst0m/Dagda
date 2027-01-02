@@ -706,6 +706,9 @@ impl Menu {
             ],
             Page::Mods => {
                 let mut rows = self.mods.rows();
+                if let Some(row) = rows.iter_mut().find(|r| r.0 == crate::i18n::PACK_ZIP) {
+                    *row = (crate::i18n::CHOOSE_FILE.into(), "ZIP / 7z".into());
+                }
                 if !self.recovering && self.mods.in_list() {
                     if !self.mods.editable()
                         && rows
@@ -1460,6 +1463,7 @@ pub enum Picker {
     Dlc,
     Game,
     Donor,
+    Mod,
     Textures,
     Folder,
 }
@@ -1477,10 +1481,27 @@ pub fn picker(
         Picker::Dlc => ("USA DLC", "cia"),
         Picker::Game => ("SMT IV: Apocalypse (USA v2)", "3ds;cci"),
         Picker::Donor => (donor_label.as_ref(), "cia;3ds;cci"),
+        Picker::Mod => ("ZIP / 7z", "zip;7z"),
         Picker::Textures => (zip_label.as_ref(), "zip"),
         Picker::Folder => ("", ""),
     };
     mido::profile::pick_file(window, &all, events, name, pattern)
+}
+
+#[test]
+fn mod_dialog_includes_godslayer_without_changing_texture_import() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut menu = Menu::new(Preferences::default(), dir.path().into());
+    menu.toggle();
+    menu.page = Page::Mods;
+    menu.mods.manage();
+    menu.row = menu
+        .rows()
+        .iter()
+        .position(|(label, formats)| label == crate::i18n::CHOOSE_FILE && formats == "ZIP / 7z")
+        .unwrap();
+    menu.action(Direction::Accept);
+    assert!(menu.pick_mod);
 }
 
 #[test]

@@ -607,7 +607,7 @@ impl Desktop {
                 match crate::preferences::picker(
                     &mut self.events,
                     Some(self.canvas.window()),
-                    crate::preferences::Picker::Textures,
+                    crate::preferences::Picker::Mod,
                     &self.menu.prefs.ui_locale,
                 ) {
                     Ok(Some(path)) => {
