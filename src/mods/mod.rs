@@ -63,13 +63,23 @@ fn normalize_archive(
     file: &mut fs::File,
     progress: &dyn Fn(u8) -> bool,
 ) -> Result<Option<fs::File>> {
-    use std::io::Write;
+    use std::io::{Read, Seek, Write};
     const SIZE: u64 = 148919;
     const SHA: &str = "c6c09569e7cbf6c34e87faa29433d28c86b15c1f5e0e879fb431ab59394f8adc";
+    let mut signature = [0; 6];
+    file.rewind()?;
+    if file.metadata()?.len() < 6 {
+        return Ok(None);
+    }
+    file.read_exact(&mut signature)?;
+    file.rewind()?;
+    if signature != *b"7z\xbc\xaf\x27\x1c" {
+        return Ok(None);
+    }
     if file.metadata()?.len() != SIZE
         || mido::mods::browser::read_archive(file, SIZE, std::io::sink(), progress)? != SHA
     {
-        return Ok(None);
+        return Err("Unsupported 7z. Choose the original Default Godslayer Appearance archive (000400000019a200_753a0.7z).".into());
     }
     let mut manifest = format!(
         "api = 1\nid = 'default-godslayer'\nversion = '1.0'\ncode_sha256 = '{CODE_SHA}'\n[models]\n"
@@ -353,7 +363,7 @@ fn godslayer_picker_reinstalls_the_same_models() -> Result<()> {
     let mut bytes = fs::read(&archive)?;
     fs::write(&copy, &bytes)?;
     let picker = reviewed_zip(data, &copy, "default-godslayer")?;
-    bytes[0] ^= 1;
+    bytes[42] ^= 1;
     fs::write(&copy, bytes)?;
     assert!(picker.apply(&options).is_err());
     assert_eq!(fs::read(data.join("mods/installed.toml"))?, installed);

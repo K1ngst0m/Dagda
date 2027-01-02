@@ -1489,9 +1489,12 @@ pub fn picker(
 }
 
 #[test]
-fn mod_dialog_includes_godslayer_without_changing_texture_import() {
+fn managed_mod_dialog_offers_zip_and_7z() {
     let dir = tempfile::tempdir().unwrap();
     let mut menu = Menu::new(Preferences::default(), dir.path().into());
+    menu.install_mods(
+        crate::mods::Selection::reload(dir.path(), &dir.path().join("profile.toml")).unwrap(),
+    );
     menu.toggle();
     menu.page = Page::Mods;
     menu.mods.manage();
