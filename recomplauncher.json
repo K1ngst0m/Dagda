@@ -152,7 +152,8 @@
       "choices": [
         {"label":"Follow voices","set":{"movie_policy":"\"auto\""}},
         {"label":"English","set":{"movie_policy":"\"en\""}},
-        {"label":"日本語","set":{"movie_policy":"\"ja\""}}
+        {"label":"日本語","set":{"movie_policy":"\"ja\""}},
+        {"label":"Japanese audio + English subtitles","set":{"movie_policy":"\"ja-en\""}}
       ],
       "defaults": {"movie_policy":"\"auto\""},
       "help": "Japanese requires FINAL in setup.",

@@ -8,7 +8,9 @@ const MOVIES: &str = include_str!("../../profiles/ja-movies.paths");
 const TEXT: &str = include_str!("../../profiles/ja-text.paths");
 
 pub fn enabled(p: &Preferences) -> bool {
-    p.voice_locale == "ja" || p.movie_policy == "ja" || p.text_locale == "ja"
+    p.voice_locale == "ja"
+        || matches!(p.movie_policy.as_str(), "ja" | "ja-en")
+        || p.text_locale == "ja"
 }
 
 fn index(t: &Title) -> Result<BTreeMap<String, FileEntry>> {
@@ -135,7 +137,7 @@ pub fn mount(
     };
     let films = match p.movie_policy.as_str() {
         "auto" => p.voice_locale == "ja" && p.text_locale != "ru",
-        "ja" => true,
+        "ja" | "ja-en" => true,
         "en" => false,
         _ => return Err("Invalid movie policy".into()),
     };
@@ -180,6 +182,24 @@ pub fn mount(
             for (path, data) in translated_files(cache, paths, base, &jp, &dst, &src)? {
                 owners.insert(format!("romfs/{}", path.to_ascii_lowercase()), "@ja".into());
                 content.insert(path, data);
+            }
+            continue;
+        }
+        if name == "movies" && p.movie_policy == "ja-en" {
+            digest.update(b"ja-en-v1");
+            for path in paths {
+                let us = &dst[path];
+                let source = &src[path];
+                let video = base
+                    .read_romfs(us, 0, us.data_size.try_into()?)
+                    .ok_or_else(|| damaged(0))?;
+                let audio = jp
+                    .read_romfs(source, 0, source.data_size.try_into()?)
+                    .ok_or_else(|| damaged(1))?;
+                let mixed = super::movies::combine(video.to_vec(), audio)
+                    .ok_or_else(|| format!("Cannot combine Japanese audio with {path}"))?;
+                owners.insert(format!("romfs/{path}"), "@donor".into());
+                content.insert(path.to_owned(), mixed);
             }
             continue;
         }

@@ -54,6 +54,8 @@ dagda --game /path/to/smt4a-usa-v2.3ds \
   --ui-locale zh-Hans
 ```
 
+With a Japanese base copy selected, choose **Languages → Movies → JP audio + EN subs** or add `--movie-policy ja-en`. This keeps the USA video and its English subtitles for all 12 voiced cutscenes. The shorter Japanese track in scene 004 ends with about 1.43 seconds of padding. Set **Voice** separately for dialogue outside movies. **Follow voices** retains its previous behavior.
+
 - Press **`F1`** (or `F6` / L3) anytime for settings, language, controls, mods, and save backups.
 - Use `--safe-mode` to start without mods or donor overrides, or `--data DIR` for a portable profile folder.
 - For manual backups, keep `user/savedata` and `user/extdata` together.

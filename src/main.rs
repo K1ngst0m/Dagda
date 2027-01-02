@@ -52,7 +52,7 @@ const HELP: &str = "dagda --game <USA v2 .3ds or .cci> [--data <directory>] [--r
     [--aspect 5:3|16:9|21:9|16:10] [--no-interpolation] [--fullscreen] [--headless --frames N] [--console] [--trace] [--replay inputs.txt | --raw-replay inputs.txt] [--dump 100,200] [--clock milliseconds]
     --diagnose   Save a local support ZIP for this run. Use --logs to open the reports folder.
     --record NEW_FILE --data DIR    Record live guest input until exit or restart. Play with --raw-replay.
-    [--dlc FILE | --no-dlc] [--jp-donor FILE] [--voice-locale en|ja] [--movie-policy auto|en|ja]
+    [--dlc FILE | --no-dlc] [--jp-donor FILE] [--voice-locale en|ja] [--movie-policy auto|en|ja|ja-en]
     [--text-locale LOCALE] [--ui-locale en|ja|zh-Hans|ru]
     [--profile profile.toml | --safe-mode] [--manage-mods]
     --prepare --game FILE [--dlc FILE] [--jp-donor FILE] [--install-mod ZIP_OR_7Z] [--install-textures ZIP_OR_FOLDER]
@@ -246,7 +246,7 @@ impl Options {
                 }
             }
             if !matches!(prefs.voice_locale.as_str(), "en" | "ja")
-                || !matches!(prefs.movie_policy.as_str(), "ja" | "en" | "auto")
+                || !matches!(prefs.movie_policy.as_str(), "ja" | "en" | "auto" | "ja-en")
             {
                 return Err("Invalid voice or movie language".into());
             }

@@ -652,7 +652,11 @@ impl Menu {
                 ),
                 (
                     crate::i18n::MOVIES.into(),
-                    crate::i18n::language(&self.staged.movie_policy),
+                    if self.staged.movie_policy == "ja-en" {
+                        "JP audio + EN subs".into()
+                    } else {
+                        crate::i18n::language(&self.staged.movie_policy)
+                    },
                 ),
                 (
                     crate::i18n::GAME_TEXT.into(),
@@ -1107,7 +1111,10 @@ impl Menu {
                             return false;
                         }
                         1 => (&mut self.staged.voice_locale, &["en", "ja"]),
-                        2 => (&mut self.staged.movie_policy, &["auto", "en", "ja"]),
+                        2 => (
+                            &mut self.staged.movie_policy,
+                            &["auto", "en", "ja", "ja-en"],
+                        ),
                         3 => (
                             &mut self.staged.text_locale,
                             &["en", "ja", "zh-Hans", "ko", "fr", "de", "es", "it", "ru"],
@@ -1491,6 +1498,9 @@ fn languages_are_staged_and_require_idle_restart() {
     menu.row = 1;
     menu.action(Right);
     assert_eq!(menu.prefs.voice_locale, "en");
+    menu.row = 2;
+    menu.action(Left);
+    assert_eq!(menu.rows()[2].1, "JP audio + EN subs");
     menu.row = 5;
     menu.busy = true;
     assert!(!menu.action(Accept));
@@ -1498,6 +1508,7 @@ fn languages_are_staged_and_require_idle_restart() {
     assert!(menu.action(Accept));
     assert_eq!(menu.restart, Some(Restart::Game));
     assert_eq!(Preferences::load(dir.path()).unwrap().voice_locale, "ja");
+    assert_eq!(Preferences::load(dir.path()).unwrap().movie_policy, "ja-en");
 }
 
 #[test]

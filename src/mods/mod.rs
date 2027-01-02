@@ -1,6 +1,7 @@
 //! One immutable, per-launch content tree. User saves and installed packages
 //! stay outside this tree and are never renamed or overlaid by profiles.
 mod donor;
+mod movies;
 mod japanese;
 
 pub fn verify_base_resources(path: &Path) -> Result<()> {
